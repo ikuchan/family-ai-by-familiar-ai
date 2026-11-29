@@ -138,6 +138,9 @@ ACTIONS: "dict[str, str]" = {
         "（待って・待てぃは動作を止めてほしいだけで、これには当たらない）"
     ),
     "lift_quiet": "もう話していいよという言葉を受けて、黙るのを解く",
+    # 出-eb（2026-11-30・本人の決定 A）：11/29「こっちは聞いてねえ」を黙る依頼と読み 30 分黙った。返さずに流す（黙らない）。
+    # 説明に「黙る」の字を使わない（出-cn：字面が合って黙る依頼より選ばれた）。jev-1.14.0 で言い方を 4 通り比べた。
+    "pass": "返さずに流す（パジュには話しかけていない・聞いていない・呼んでいないと言われた）",
     "look": "首を向けて見る",
     "see": "目の前を見る",
     "search_deferred": (
@@ -185,7 +188,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
         *_COMMON,
     ),
     # 黙る（`silent`）は並べない（出-cn）。「黙って」と字面が合い、黙る依頼より選ばれた（実験 3 で外すと 18 回中 18 回 quiet）。
-    "speaking": ("quiet", "lift_quiet", "ask_back"),
+    "speaking": ("quiet", "lift_quiet", "pass", "ask_back"),
     "look": ("look", "see", *_COMMON),
     "research": ("search_deferred", "deep_research", "recall", *_COMMON),
     "家族の情報源": (
@@ -384,7 +387,12 @@ def guess_action(meaning: "dict[str, Any]", action: "dict[str, Any] | None") -> 
     m = str(meaning.get("choice") or "")
     if m not in MEANINGS or m in _NO_GUESS or m in ("claim", "deny"):
         return ""
-    acts = [(k, p) for k, p in _probs(action).items() if k in ACTIONS and k not in _COMMON]
+    # 流す（出-eb）は「はい」で投げる動作ではないので見立てにしない。
+    acts = [
+        (k, p)
+        for k, p in _probs(action).items()
+        if k in ACTIONS and k not in _COMMON and k != "pass"
+    ]
     return max(acts, key=lambda kv: kv[1])[0] if acts else ""
 
 
@@ -547,4 +555,6 @@ def decide(meaning: "dict[str, Any]", action: "dict[str, Any] | None") -> Outcom
         p, why = probs[final], "いちばん確率の高い動作"
     if p < ASK_LINE:
         return Outcome("ask_back", why=f"動作が割れた（{final} {p:.2f}）")
+    if final == "pass":
+        return Outcome("silent", why="呼んでいないと言われた→流す")  # 黙る依頼にしない（出-eb）
     return Outcome(final, why=why)

@@ -104,3 +104,38 @@ def test_the_talking_voices_carry_the_manner(monkeypatch):
         assert MANNER in getattr(cfg, f"voice_{axis}"), axis
     for axis in ("seeking", "safety", "rest"):
         assert MANNER not in getattr(cfg, f"voice_{axis}"), axis
+
+
+# ── 尋ねる一言に、何の話かを添える（出-ea・2026-11-30・本人の決定 A）────────────
+# 11/29 20:45 に bond で「お疲れさまです。少しだけお話ししてもいいですか？」とだけ話しかけ、「なんですか」に
+# 「はい、なんでしょう？」と返した。尋ね方の指示しか無く、何を話すつもりかを持っていなかった。
+
+TOPIC = "何の話かを一言添える"
+
+
+def test_the_light_talk_names_its_topic():
+    prompt = _light_prompt(talking=True)
+    assert TOPIC in prompt and "中身の無い前置きだけにしない" in prompt
+    # 話題は書き手に渡した材料からだけ選び、無ければ黙る（作り話の予定を言わない・見直しの指摘）。
+    assert "載っていないことは作らない" in prompt and "添える話題が無ければ空にして黙る" in prompt
+    assert "いつも通りなら空にして黙る" in prompt
+
+
+def test_the_self_line_does_not_get_the_topic_rule():
+    """**反証の側**：話しかけない情動の独り言には付けない（この試験が頼みの文を見分けている）。"""
+    assert TOPIC not in _light_prompt(talking=False)
+
+
+def test_the_main_llm_talk_line_names_its_topic():
+    b = reply_budget.decide(effort="low", researched=False, w_count=3, origin="情動", talking=True)
+    assert TOPIC in b.line()
+
+
+def test_the_talking_voices_stay_a_feeling(monkeypatch):
+    """内声は Jev が読む気持ちの文なので、書き方の決まり（話題を添える）は入れない（頼みの文と長さの行にだけ置く）。"""
+    from familiar_agent.config import DriveConfig
+
+    for key in ("VOICE_BOND", "VOICE_ESTEEM"):
+        monkeypatch.delenv(key, raising=False)
+    cfg = DriveConfig()
+    assert TOPIC not in cfg.voice_bond and TOPIC not in cfg.voice_esteem

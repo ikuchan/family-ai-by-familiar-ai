@@ -21,7 +21,7 @@ def test_speaking_is_a_meaning_of_its_own():
     name, desc = um.MEANINGS["speaking"]
     assert name == "話しかけ方の依頼"
     assert "静かにして" in desc and "待って" in desc  # 待っては当たらないと書く
-    assert um.ACTIONS_BY_MEANING["speaking"] == ("quiet", "lift_quiet", "ask_back")
+    assert um.ACTIONS_BY_MEANING["speaking"] == ("quiet", "lift_quiet", "pass", "ask_back")
 
 
 def test_time_no_longer_holds_silence():
@@ -32,7 +32,7 @@ def test_time_no_longer_holds_silence():
 
 def test_the_length_is_asked_with_speaking():
     qs = um.fanout_questions(music=False, camera=False, family=[], silenced=False)
-    assert set(qs["action_speaking"]["criteria"]) == {"quiet", "ask_back"}
+    assert set(qs["action_speaking"]["criteria"]) == {"quiet", "pass", "ask_back"}
     assert qs["quiet_minutes"]["type"] == "choice"
     lifted = um.fanout_questions(music=False, camera=False, family=[], silenced=True)
     assert "lift_quiet" in lifted["action_speaking"]["criteria"]
