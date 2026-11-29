@@ -550,6 +550,10 @@ class ArbiterInput:
     family_now: str = ""  # 家族のいまの様子（`[家族のいまの様子]`・知-ad）
     current_speaker: str = ""
     silenced: bool = False
+    #: 入口で黙るのを解いた言葉か（出-dz）。意味で読み直さず軽く返す。
+    lifted: bool = False
+    #: 黙っていたあいだに聞いたことの数（情-h の `Request.heard_while_silent`）。解いた言葉の求めで、あれば主LLM が返す。
+    heard_while_silent: int = 0
     self_understanding: str = ""
     self_image: str = ""
     season_env: str = ""
@@ -792,6 +796,21 @@ class Arbiter:
             return await self._affect_by_rule(inp, started)
         if inp.origin == "発話" and not inp.tool_return and inp.confirm_question:
             return await self._confirm_by_rule(inp, started)
+        if inp.origin == "発話" and not inp.tool_return and inp.lifted:
+            # 入口で黙るのを解いた言葉（出-dz・2026-11-29 本人の決定 A）。解く頼みとして済んでいるので意味で読み直さず、軽く
+            # 返すだけにする。読み直すと、解いたあとで「解く」が選択肢に無く「黙る」を選び、また黙った（11/29 20:46 に 3 回）。
+            # 黙っていたあいだに聞いたことがあれば、まとめの求めなので主LLM が返す（道具の要る問いが溜まっていることがある）。
+            return await self._utterance_final(
+                inp,
+                "reply_full" if inp.heard_while_silent else "reply_light",
+                m="入口で解いた",
+                got={},
+                name="",
+                why="入口で黙るのを解いた",
+                guess="",
+                heard="",
+                started=started,
+            )
         if inp.origin == "発話" and not inp.tool_return and inp.heard_check_action:
             heard = await self._heard_by_rule(inp, started)
             if heard is not None:
@@ -1277,7 +1296,11 @@ class Arbiter:
         judge = (
             final in _SILENCE_JUDGED
             and not fields
-            and m != "聞き取りの確認"
+            and m
+            not in (
+                "聞き取りの確認",
+                "入口で解いた",
+            )  # 解いた言葉には必ず返す（黙ると解けたか分からない・出-dz）
             and inp.origin == "発話"
             and not inp.returned
             and not inp.typed

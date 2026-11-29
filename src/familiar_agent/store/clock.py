@@ -70,14 +70,14 @@ def now_local_iso() -> str:
     return datetime.now().isoformat()
 
 
-def now_local_str() -> str:
+def now_local_str(at: "datetime | None" = None) -> str:
     """プロンプト表示用の現在時刻＝OS のローカル時刻にタイムゾーンを付記した文字列。
 
     例：`2026-11-15（日）19:50 JST(+0900)`。DB は UTC で持つが、プロンプト上は OS が持つ
     タイムゾーンを添えて見せる。曜日が無いと、日時だけでは曜日に合う言葉を選べない（出-ds）。
-    `%a` は言語の設定で変わるので、曜日は表から引く。
+    `%a` は言語の設定で変わるので、曜日は表から引く。`at` を渡せば、その時刻で書く（呼び手が持つ「いま」・出-ec）。
     """
-    t = datetime.now().astimezone()
+    t = (at or datetime.now()).astimezone()
     return f"{t:%Y-%m-%d}（{_WEEKDAYS[t.weekday()]}）{t:%H:%M} " + t.strftime("%Z(%z)")
 
 

@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from ..config import DriveConfig
 from ..core import state_json
 from ..core.helpers import strip_code_fence
+from ..store import clock
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,9 @@ _OBJECT = re.compile(r"\{.*\}", re.S)
 
 PROMPT = """あなたは家庭のロボット。家族に聞かれる前に、自分から次のことを調べた。
 
+[いま]
+{now}
+
 [調べた結果]
 {results}
 
@@ -51,6 +55,9 @@ PROMPT = """あなたは家庭のロボット。家族に聞かれる前に、�
 家族に知らせる値打ちがあるかを決める。値打ちがあるのは、家族が気にかけていそうなことで、新しい結果や情報が分かった
 とき（試合の結果、天気の変わり目など）。調べても分からなかった、前から知られていること、家族に関係が薄いことは
 値打ちが無い。もう知らせ待ちにあるか知らせたことと同じなら、値打ちは無い。
+調べた結果のページは書かれた日のもので、古いことがある。[いま] より前の日のこと（過ぎた日の天気など）は、新しい情報として
+書かれていても、過ぎた日のことは値打ちが無い。知らせる中身の日は、[いま] の今日から見た言い方（今日・明日・あさって・
+◯日（曜日））で書き、ページの「明日」「今週末」をそのまま写さない。
 
 出力は JSON だけにする（説明は書かない）：
 {{"tell": true か false, "what": "知らせる中身（1〜2 文・事実だけ）", "hours": 何時間で古くなるか（数）}}
@@ -123,6 +130,8 @@ async def keep(agent, results: str, *, now: datetime) -> bool:
         return False
     known = _fresh(items, now)
     prompt = PROMPT.format(
+        # 今日の日時（出-ec）。無いと、土曜より前に書かれたページの「土曜は雨」を日曜に新しい知らせとして置いた（11/29）。
+        now=clock.now_local_str(now),
         results=results[:2000],
         known="\n".join(f"- {x['what']}" for x in known) or "（無い）",
     )

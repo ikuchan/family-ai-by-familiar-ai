@@ -362,6 +362,9 @@ class Trigger:
     # `会話入力` だけが使う。耳の入口（音楽の言葉だけ通す／タイマーの言葉だけ通す）で捨てた（ウの 3 の改め）。画面には
     # 知らせず、捨てた声の点数も測らない（いままでの声の門と同じ・2026-11-14 本人の決定）。
     ear_dropped: bool = False
+    #: `会話入力` だけが使う。入口で黙るのを解いた言葉（出-dz）。調停は意味で読み直さず軽く返す（読み直すと、解いたあとなので
+    #: 選択肢に「解く」が無く、「黙る」を選んでまた黙った・11/29）。
+    lifted: bool = False
 
 
 class InformationProcessing:
@@ -2711,6 +2714,10 @@ class InformationProcessing:
         self._req.waited = getattr(self, "_pending_waited", "") if kind == "発話" else ""
         self._req.rang = bool(getattr(self, "_pending_rang", False)) if kind == "発話" else False
         self._pending_waited, self._pending_rang = "", False
+        self._req.lifted = (
+            bool(getattr(self, "_pending_lifted", False)) if kind == "発話" else False
+        )
+        self._pending_lifted = False
         self._req.cue_rang = False
         self._req.cue_played = False
         self._req.skills = []  # 窓の外で選んだスキルは、その求めのあいだだけ（環-au）
@@ -3820,6 +3827,7 @@ class InformationProcessing:
             trigger
         )  # 答えのあとまで待たせたか（環-aw 第 1 段 項目 9）
         self._pending_rang = trigger.rang
+        self._pending_lifted = trigger.lifted  # 入口で黙るのを解いた（出-dz）
         task = asyncio.create_task(self._utterance_iteration(trigger.query, trigger.voice))
 
         def _stop(f: "asyncio.Future[str]") -> None:
@@ -4153,6 +4161,8 @@ class InformationProcessing:
             timer_ctx=timer_frame,  # 軽く返す文にも残りの時間を（ウの 3）
             current_speaker=self._current_speaker_name(),
             silenced=bool(silence_note),
+            lifted=self._req.lifted,  # 出-dz
+            heard_while_silent=len(self._req.heard_while_silent),
             talking=self._talking(),
             suggestion_ctx=self._suggestion_frame() if self._talking() else "",  # 知-aq
             # 「いま何の曲？」に答えるときだけ読む（出-bf）。端末の求めには家の音楽を見せない（端-c c6b・端末の Spotify は別物）
@@ -4969,6 +4979,7 @@ class InformationProcessing:
                 # Jev を待つあいだに依頼が変わっていたら（期限・別の「黙って」）、解かずに控える。
                 lifted = self._paju().silence_request() == req and await self._release_silence()
             if lifted:
+                trigger.lifted = trigger.kind == "会話入力"  # 出-dz：調停に読み直させない
                 if trigger.kind == "会話入力":
                     # 通した言葉（名前つきの「話していいよ」・名前つきのタイマーの操作の言葉・Jev が許しと読んだ声）への返事を声に
                     # するため、窓を開ける（出-as 段 6）。開けないと、返事が「窓が切れた後」になって独り言になる。
@@ -5399,6 +5410,9 @@ class InformationProcessing:
                 else ("Jev が許しと読んだ言葉（タイマーごと）" if released else "解く言葉"),
                 len(query),
             )
+            # 出-dz：Jev が許しと読んで解いた「話していいよ」だけ、調停に読み直させない。名前つきの操作の言葉（止めて・再開）は
+            # 動作が要るので、いままでどおり調停が読む。
+            trigger.lifted = released
             await self._paju().open_window(at)
             trigger.window_session = self._wake_window().session  # 窓で受けた（環-ar 段 B）
             self._pending_heard = self._take_muted()  # 解く言葉の求めがまとめの求めになる

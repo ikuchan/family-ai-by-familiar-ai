@@ -212,7 +212,7 @@ flowchart TD
   CORE -->|12| C
   CORE -->|23| DIF
   CORE -->|13| GMD
-  CORE -->|33| O
+  CORE -->|34| O
   CORE -->|20| RES
   CORE -->|3| REST
   CORE -->|3| SS

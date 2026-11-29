@@ -294,3 +294,27 @@ def test_a_nan_hours_falls_back_to_the_default(_box):
     (item,) = _box[prefetch.STATE_KEY]
     hours = DriveConfig().prefetch_default_hours
     assert datetime.fromisoformat(item["until"]) == NOW + timedelta(hours=hours)
+
+
+def test_the_judge_is_told_today_and_drops_past_days():
+    """出-ec：判定の頼みに今日の日時と曜日を載せ、過ぎた日のことは知らせない・今日から見た言い方にする、と頼む。
+
+    11/29（日）に土曜より前に書かれた天気のページを調べ、「11月28日(土)は雨」を「週末の天気が変わりました」として置き、
+    夜に「明日の土曜日は雨」と知らせた。頼みに今日の日付が無く、過ぎた日のことか分からなかった。
+    """
+    from familiar_agent.store import clock
+
+    agent = _agent(json.dumps({"tell": False}))
+    _keep(agent, results="- 11月28日(土)は雨")
+    prompt = agent._utility_backend.prompts[0]
+    assert f"[いま]\n{clock.now_local_str(NOW)}" in prompt
+    assert "過ぎた日のことは値打ちが無い" in prompt
+    assert "今日から見た言い方" in prompt
+
+
+def test_now_local_str_formats_the_given_time():
+    """**反証の側**：渡した時刻で書く（いまの時刻で書いていれば、11/25 の曜日にならない）。"""
+    from familiar_agent.store import clock
+
+    assert clock.now_local_str(NOW).startswith(f"{NOW.astimezone():%Y-%m-%d}（")
+    assert clock.now_local_str(NOW) != clock.now_local_str()
