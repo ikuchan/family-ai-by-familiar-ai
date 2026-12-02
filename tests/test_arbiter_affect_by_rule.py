@@ -1,6 +1,6 @@
 """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-seeking は調べに行くだけ（Jev に聞かない）。safety は見るか調べるか、bond は軽く／考えて話しかけるか、esteem はそれに
+seeking は調べに行くだけ（Jev に聞かない）。safety は見るか調べるか、bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）、esteem は話しかける 2 つに
 調べるを足して Jev に聞く。確信度は使わない（本人）。結果が届いた反復は完了の道（段 4-2）を通る。
 """
 
@@ -64,7 +64,12 @@ def test_safety_asks_look_or_search_and_ignores_confidence():
 
 def test_bond_talks_lightly_or_thinks():
     d, jev = _run("bond", jev=_jev_picks("talk_light"))
-    assert set(jev.ask.await_args.args[1]["action"]["criteria"]) == {"talk_light", "talk_full"}
+    # 黙るは出-ee（2026-12-02）で足した（`test_a_bond_firing_may_stay_quiet_after_talking`）。
+    assert set(jev.ask.await_args.args[1]["action"]["criteria"]) == {
+        "talk_light",
+        "talk_full",
+        "silent",
+    }
     assert (d.branch, d.text) == ("light", "パパ、おかえり")
     d, _ = _run("bond", jev=_jev_picks("talk_full"))
     assert d.branch == "full"

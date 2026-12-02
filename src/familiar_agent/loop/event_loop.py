@@ -3381,6 +3381,26 @@ class InformationProcessing:
             logger.warning("event-loop 遊びのおすすめの枠を作れなかった", exc_info=True)
             return ""
 
+    def _note_self_talk(self, talked: bool) -> None:
+        """話しかける軸（bond・esteem）の求めで声が出たら、その時刻を残す（出-ee）。人への返事と独り言は数えない。
+
+        `talked` は声の前に読んだ「自分から話しかけた声か」（`_talking()`・端末でない・録音でない）。
+        """
+        if not talked:
+            return
+        from ..core import self_talk
+
+        if not self_talk.store_talked_at(datetime.now(timezone.utc)):
+            logger.warning("event-loop 自分から話しかけた時刻を残せなかった")
+
+    def _self_talk_note(self) -> str:
+        """bond の求めで Jev に渡す「前に自分から話しかけたのは N 分前。」（出-ee）。ほかの求めと、残っていなければ空。"""
+        if self._req.trigger_kind != "情動" or self._req.fired_axis != "bond":
+            return ""
+        from ..core import self_talk
+
+        return self_talk.note(datetime.now(timezone.utc), self_talk.last_talked_at())
+
     def _note_suggestion_offered(self, said: str) -> None:
         """声にした返事に、すすめたい曲の名前が入っていたら「勧めた」と印をつける（知-aa 段 4）。
 
@@ -4157,6 +4177,7 @@ class InformationProcessing:
             fired_axis=str(
                 getattr(self._req, "fired_axis", "") or ""
             ),  # 情動を軸で決める（出-ay 段 4-3）
+            self_talk_note=self._self_talk_note(),  # 出-ee
             timer_active=timer_active,  # 操作の言葉の守り（出-aa）
             timer_ctx=timer_frame,  # 軽く返す文にも残りの時間を（ウの 3）
             current_speaker=self._current_speaker_name(),
@@ -4765,6 +4786,9 @@ class InformationProcessing:
             getattr(self, "_request_generation", 0),
             self._req_device(),
         )  # 殻だけの器（試験）でも落ちない
+        # 自分から話しかけた声かは、声の前に読む。声のあいだに次の求めが始まると `_req` が書き換わる（出-ee・見直しの指摘）。
+        # 録音の声（時間切れの一言）は話しかけに数えない。
+        talked = self._talking() and not device and not recording
         # `recording`＝録音済みの声で言う（時間切れの一言・環-aw 第 1 段 項目 8）。門と電子音と状態図は声と同じに通す。
         if not await self._say_aloud(
             text, careful=self._careful_voice(branch), recording=recording
@@ -4772,6 +4796,7 @@ class InformationProcessing:
             logger.warning("event-loop 録音 %s を鳴らせなかったので、黙って閉じる", recording)
             return text, "沈黙"
         self._note_suggestion_offered(text)
+        self._note_self_talk(talked)
         self._stamp_said()
         await self._extend_window_for_conversation()  # 返事から窓の長さぶん（出-as 段 4）
         if gen != getattr(self, "_request_generation", 0) and (device or self._req_device()):

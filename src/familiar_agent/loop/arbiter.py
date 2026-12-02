@@ -566,6 +566,8 @@ class ArbiterInput:
     returned: "tuple[tuple[str, bool, str], ...]" = ()
     #: 情動の求めで発火した軸（seeking・safety・bond・esteem）。情動を軸で決めるのに使う（出-ay 段 4-3）。
     fired_axis: str = ""
+    #: 「前に自分から話しかけたのは N 分前。」（`core/self_talk.note`・出-ee）。bond の求めだけ。Jev の [いま湧いたこと] の頭に載せる。
+    self_talk_note: str = ""
     #: いまの音楽の様子を読む口（非同期・出-bf）。「いま何の曲？」に答えるときだけ呼ぶ。無ければ読めなかったとして答える。
     music_status: "Callable[[], Awaitable[dict | None]] | None" = None
     #: 音楽が鳴っているか（知-bq）。鳴っているあいだは、曲名の無い play_music（止まっていた続きをかける）を使わない。
@@ -617,8 +619,14 @@ _COMPLETION_TEXT: "dict[str, str]" = {
 _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
     "seeking": ("search_deferred",),
     "safety": ("look", "search_deferred"),
-    "bond": ("talk_light", "talk_full"),
+    # bond の黙るは、少し前に自分から話しかけていたとき（出-ee・2026-12-02・本人の決定 A）。前の話しかけの間は
+    # `self_talk_note` が [いま湧いたこと] の頭に載せる。
+    "bond": ("talk_light", "talk_full", "silent"),
     "esteem": ("talk_light", "talk_full", "search_deferred"),
+}
+#: 情動の 2 回目だけの説明（完了の `_COMPLETION_TEXT` より先に引く）。jev-1.14.0 で言い方を 3 通り比べて選んだ（出-ee）。
+_AFFECT_TEXT: "dict[str, str]" = {
+    "silent": "黙る（前に自分から話しかけてから、まだ間がない）",
 }
 #: すすめた曲への返事の動作 → `music_suggestion_reply` に渡す返事（出-ay 段 4-4f）。
 _SUGGESTION_REPLIES: "dict[str, str]" = {
@@ -748,6 +756,8 @@ class Arbiter:
             heading = _HEADING_DEVICE
         else:
             heading = _HEADING_REPLY
+        # 前に自分から話しかけた間（出-ee）。起点の言葉の上に置く（試した置き方のまま）。
+        self_talk = f"{inp.self_talk_note}\n" if inp.origin == "情動" and inp.self_talk_note else ""
         notes = (_CAPPED_NOTE if inp.capped else "") + (
             _THINKING_NOTE.format(round=inp.thinking_round) if inp.thinking_round > 1 else ""
         )
@@ -755,7 +765,7 @@ class Arbiter:
             f"[いま起きたこと]\n{_JEV_LEAD[path]}\n{notes}\n"
             f"[いま]\n{inp.now_ctx or '（分からない）'}\n\n"
             f"[いま誰が居るか]\n{inp.present_ctx or '（分からない）'}\n\n"
-            f"{heading}\n{inp.utterance}\n\n"
+            f"{heading}\n{self_talk}{inp.utterance}\n\n"
             f"[いまの作業状態]\n{inp.workspace_ctx or _NO_WORKSPACE}"
         )
 
@@ -1031,7 +1041,10 @@ class Arbiter:
             questions = {
                 "action": choice(
                     f"自分の内から求めが起きた（{inp.fired_axis}）。パジュは次にどうするか",
-                    {a: _COMPLETION_TEXT.get(a, _action_note(a) or a) for a in actions},
+                    {
+                        a: _AFFECT_TEXT.get(a) or _COMPLETION_TEXT.get(a, _action_note(a) or a)
+                        for a in actions
+                    },
                 )
             }
             answer = await _ask(self._jev, state, questions)
