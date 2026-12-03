@@ -246,3 +246,31 @@ def test_held_empty_results_are_not_replaced_by_this_requests():
 
     asyncio.run(go())
     assert "いまの求めの結果" not in seen["user"]
+
+
+def test_the_deep_model_gets_the_time_the_original_request_was_said():
+    """確かめて始めたときは、「はい」の時刻ではなく、元の頼みの言葉が出た時刻と、その日の日付を渡す（出-ef・見直しの指摘）。"""
+    from datetime import datetime, timezone
+
+    ip = _spent(_ip())
+    ip._req.began_at = datetime(2026, 12, 3, 14, 58, tzinfo=timezone.utc)  # 日本時間 12/03 23:58
+    deep = ip._deep_offer_material()
+    assert deep is not None and deep["heard_at"].startswith("2026-12-03T14:58")
+    ip._req.request_text = "はい"
+    ip._req.began_at = datetime(2026, 12, 3, 15, 1, tzinfo=timezone.utc)  # 「はい」は 12/04 00:01
+    seen: dict = {}
+
+    async def fake(client, **kw):
+        seen.update(kw)
+        return dr.Answer(text="答え。", failed=False, why="", seconds=1.0)
+
+    async def go():
+        ip._req.lookups.append(Lookup(index=1, action="deep_research", query="q", generation=0))
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(dr, "research", fake)
+            await ip._run_lookup_body("deep_research", dict(deep), "q", None, 1)
+        await ip.close()
+
+    asyncio.run(go())
+    assert "言葉が出た時刻：2026-12-03（木）23:58" in seen["user"]
+    assert "今日の日付：2026-12-03" in seen["user"]

@@ -1774,7 +1774,7 @@ class InformationProcessing:
         return is_anthropic(cfg) and isinstance(key, str) and bool(key)
 
     async def _run_deep(
-        self, query: str, *, request: str = "", found: "str | None" = None
+        self, query: str, *, request: str = "", found: "str | None" = None, heard_at: str = ""
     ) -> "tuple[str, bool]":
         """別モデルに深く調べさせる（出-dh・2026-11-02・本人の決定）。返りは（完了の文, 失敗か）。
 
@@ -1805,8 +1805,14 @@ class InformationProcessing:
         )
         # 確かめて始めたとき（出-dh 段 2）は、預かった前の求めの調べものの結果（いまの求めの器には無い）。
         found = self._search_results() if found is None else str(found)
+        # 言葉が出た時刻（出-ef）。確かめて始めたとき（出-dh 段 2）は、預かった元の頼みの時刻（いまの求めは「はい」の時刻）。
+        # 今日の日付も同じ時刻から取る（夜中をまたいでも食い違わない）。
+        at = self._req.began_at
+        with contextlib.suppress(ValueError):
+            at = datetime.fromisoformat(heard_at) if heard_at else at
         user = dr.user_message(
-            today=clock.today_local().isoformat(),
+            today=(at or datetime.now(timezone.utc)).astimezone().date().isoformat(),
+            heard=clock.now_local_str(at) if at else "",
             # 確かめて始めたとき（出-dh 段 2）は、預かった元の頼み（いまの求めの言葉は「はい」）。
             request=request or str(self._req.request_text or query),
             recent=self._recent_for_judges(),
@@ -1894,6 +1900,7 @@ class InformationProcessing:
             out, failed = await self._run_deep(
                 query,
                 request=str(tool_input.get("request") or ""),
+                heard_at=str(tool_input.get("heard_at") or ""),
                 found=tool_input.get(
                     "found"
                 ),  # 預けて始めたときは、空でも前の求めの結果（いまの求めの器ではない）
@@ -6209,7 +6216,12 @@ class InformationProcessing:
             or self._paju().offer_waiting()  # 答えが申し出で終わった（出-dj）。問いを 2 つ続けない
         ):
             return None
-        return {"request": str(self._req.request_text or ""), "found": self._search_results()}
+        return {
+            "request": str(self._req.request_text or ""),
+            "found": self._search_results(),
+            # 元の頼みの言葉が出た時刻（出-ef・「はい」の時刻ではなく）。
+            "heard_at": self._req.began_at.isoformat() if self._req.began_at else "",
+        }
 
     async def _offer_deep(self, deep: dict, *, gen: "int | None" = None) -> None:
         """パジュから「もっと詳しく、時間をかけて調べましょうか？」と問い、申し出として預ける（出-dh 段 2・本人の決定ア）。

@@ -384,3 +384,40 @@ def test_a_recent_or_undated_event_is_still_kept():
     for d in ("2026-12-03", "2026-11-30", "", "そのうち"):
         raw = f'{{"tell": true, "what": "試合は2-1の勝ち", "date": "{d}", "hours": 12}}'
         assert prefetch._parse(raw, today=TODAY) == ("試合は2-1の勝ち", 12.0), d
+
+
+# ── ほかの道具（12/04 本人「Tavily 以外のツールの検討は」→ すすめて） ─────────────
+
+
+def test_deep_research_is_told_when_the_words_were_said_and_how_to_date_results():
+    """深く調べる道具（Anthropic の Web 検索・日で絞る引数は無い）には頼みの言葉で渡す：言葉が出た時刻（年〜分）、いつの事実かを
+    先に決めること、結果の日を見る順。"""
+    from familiar_agent.tools import deep_research as dr
+
+    user = dr.user_message(
+        today="2026-12-03",
+        heard="2026-12-03（木）07:42 JST(+0900)",
+        request="試合の結果は",
+        recent="",
+        results="",
+    )
+    assert "言葉が出た時刻：2026-12-03（木）07:42" in user
+    system = dr.system_prompt("名前：パジュ\n", self_text="", target=400, limit=800, adult=True)
+    assert "いつの事実" in system
+    assert (
+        system.index("本文に出てくる試合")
+        < system.index("最終更新日")
+        < system.index("ページの更新日")
+    )
+    # **反証の側**：時刻が無ければ行を足さない（自分から深く調べることは無いが、呼び手が時刻を持たないとき）。
+    bare = dr.user_message(today="2026-12-03", heard="", request="x", recent="", results="")
+    assert "言葉が出た時刻" not in bare
+
+
+def test_the_page_reader_reads_dates_in_order():
+    from familiar_agent.tools.deferred_fetch import DeferredFetchTool
+
+    text = DeferredFetchTool(AsyncMock()).get_tool_definitions()[0]["description"]
+    assert (
+        text.index("本文に出てくる試合") < text.index("最終更新日") < text.index("ページの更新日")
+    )
