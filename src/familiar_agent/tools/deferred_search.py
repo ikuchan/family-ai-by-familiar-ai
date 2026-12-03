@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from ..core.structured_ask import ask_yes_no
@@ -31,6 +33,74 @@ _SOURCE_TO_TOOL = {
     "tavily": "tavily_search",
 }
 
+#: 「いつの事実か」を外す書き方（出-ef・2026-12-04 本人の決定：既定は指定し、指定なしで調べるべきときだけ外す）。
+NO_PERIOD = "なし"
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+#: 期間で絞れる担い手。入っている Brave の MCP は query・count・offset しか受けない（tavily-mcp 0.2.22 は start_date・end_date）。
+_FILTERS_BY_DATE = "tavily"
+
+
+def period_of(
+    tool_input: dict, source: str, *, today: date, default_days: int
+) -> "tuple[date, date] | None":
+    """調べる事実（試合・出来事・予報の対象）の日の幅（はじめ, 終わり）。「なし」なら None（出-ef）。
+
+    日は 1 つでも 2 つ（はじめ〜終わり）でもよく、先の日（明日の予報）でもよい。書かれていればどの担い手でも持つ（Brave で外れて
+    Tavily へ移ったときに使う）。書かれていない・読めない・逆さのときは、既定で指定する：Tavily（日によって変わること）なら今日
+    までの `default_days` 日。Brave（変わらない事実）は日で絞れないので絞らない。ページの日付への写し方は `_args_for`。
+    """
+    when = str(tool_input.get("when", "") or "").strip()
+    if NO_PERIOD in when or when.lower().startswith("none"):
+        return None
+    written = written_days(when)
+    if written is not None:
+        return written
+    if source != _FILTERS_BY_DATE:
+        return None
+    return today - timedelta(days=default_days), today
+
+
+def written_days(when: str) -> "tuple[date, date] | None":
+    """`when` に書かれた日の幅（1 つなら同じ日）。書かれていない・読めない・逆さなら None。"""
+    days = []
+    for g in _DAY.findall(when or "")[:2]:
+        try:
+            days.append(date.fromisoformat(g))
+        except ValueError:
+            return None
+    if not days or days[0] > days[-1]:
+        return None
+    return days[0], days[-1]
+
+
+def _args_for(
+    tool: str, query: str, period: "tuple[date, date] | None", *, today: date, margin_days: int
+) -> dict:
+    """検索の道具へ渡す引数。日付で絞れない道具（Brave へ移ったとき）には問いだけを渡す（12/03 は問いの文の日付が効かなかった）。
+
+    Tavily の `start_date`・`end_date` が見るのはページのメタデータの日付で、結果の日を決める手がかりのいちばん下（本人：本文の
+    出来事の日付 → 本文の最終更新日 → メタデータの更新日）。なので粗い下限にだけ使う：はじめは出来事の日より `margin_days` 日前
+    （前の日に出た予報・予告も入る）、終わりはいまの次の日（出来事の後に更新されたページも入る）。はじめは昨日までに丸める
+    （Tavily ははじめの日を世界時で見て、日本の今日を「先」として 400 で断った・2026-12-04）。前の年のページはこれで外れ、
+    期間の外の出来事は照らしの判定が本文の日付で外す。
+    """
+    if period is None or tool != _SOURCE_TO_TOOL[_FILTERS_BY_DATE]:
+        return {"query": query}
+    start = min(period[0] - timedelta(days=margin_days), today - timedelta(days=1))
+    return {
+        "query": query,
+        "start_date": start.isoformat(),
+        "end_date": (today + timedelta(days=1)).isoformat(),
+    }
+
+
+def asked_with_period(query: str, period: "tuple[date, date] | None") -> str:
+    """照らしの判定に渡す問い。期間があれば、調べる事実の日を添える（出-ef・照らしが本文の日付で前の年のページを外す）。"""
+    if period is None:
+        return query
+    return f"{query}（調べる事実の日：{period[0].isoformat()}〜{period[1].isoformat()}）"
+
+
 _SAME_INTENT_PROMPT = (
     "次の2つの検索クエリは同じ調査の意図ですか？ yes か no だけ答えてください。\nA: {a}\nB: {b}"
 )
@@ -50,8 +120,18 @@ class DeferredSearchTool:
         utility_backend: Any = None,
         context: Any = None,
         judge: "Callable[[str, str, str], Awaitable[Checked | None]] | None" = None,
+        *,
+        default_days: int = 7,
+        margin_days: int = 7,
+        today: "Callable[[], date] | None" = None,
     ) -> None:
         self._search_fn = search_fn
+        # いつの事実かを書かなかったときの既定の幅（出-ef・`config.AgentConfig.search_default_days`）と、今日（家の暦）。
+        self._default_days = default_days
+        self._margin_days = (
+            margin_days  # ページの日付の下限を出来事の日より前へ広げる幅（`_args_for`）
+        )
+        self._today = today or (lambda: datetime.now().astimezone().date())
         # 返りが問いに合うかを照らす口（知-an）。(問い, 返りの文, 返した道具) → 合う結果だけの文と読みに行く
         # ページ（知-bm）、1 件も合わなければ None。渡さなければ照らさない。
         self._judge = judge
@@ -111,6 +191,8 @@ class DeferredSearchTool:
                     "担い手は問いで選ぶ：いまの情報（天気・ニュース・値段・時刻表・試合の結果など、日によって変わること）は "
                     "Tavily。変わらない事実（意味・由来・歴史・人や物の説明など）は Brave。Brave の結果に答えが無ければ、"
                     "合いそうなページを機械が読んで一緒に届ける。"
+                    " 結果の出来事の日は、本文に出てくる試合・出来事の日付、本文に書かれた最終更新日、ページの更新日の順で見る"
+                    "（出-ef）。"
                     " 結果が届いたターンでは必ず say() を使って自分の言葉（だよ・みたい口語）で報告すること。"
                 ),
                 "input_schema": {
@@ -123,7 +205,18 @@ class DeferredSearchTool:
                         "source": {
                             "type": "string",
                             "enum": ["brave", "tavily"],
-                            "description": "担い手（省略時: brave）。日によって変わることなら tavily、変わらない事実なら brave",
+                            "description": "担い手（省略時: brave。ただし when に日を書けば tavily）。日によって変わることなら tavily、変わらない事実なら brave",
+                        },
+                        # 出-ef（2026-12-04 本人の決定）：既定は指定する。12/03 に問いの文へ日付を入れても去年の同じ日の
+                        # 試合を拾った。期間は文でなく検索の引数で渡す（Tavily の start_date・end_date）。
+                        "when": {
+                            "type": "string",
+                            "description": (
+                                "いつの事実を調べるか。言葉が出た時刻（heard）と、いま（now）から見て、調べる事実（試合・"
+                                "出来事・予報の対象）の日の幅を「YYYY-MM-DD〜YYYY-MM-DD」で書く。既定は書く。試合やニュースは"
+                                "現地の日付が日本とずれるので、前に 2〜3 日の余裕を持たせる。変わらない事実（意味・由来・"
+                                f"歴史・説明）で、日で絞ると答えが落ちるときだけ「{NO_PERIOD}」"
+                            ),
                         },
                     },
                     "required": ["query"],
@@ -192,14 +285,28 @@ class DeferredSearchTool:
                 )
 
         source = str(tool_input.get("source", "brave"))
+        if "source" not in tool_input and _DAY.search(str(tool_input.get("when", "") or "")):
+            # 担い手を書かずに期間を書いた：日で絞れるのは Tavily だけ（出-ef・仮）。Brave と書いたなら Brave のまま絞らない。
+            source = _FILTERS_BY_DATE
+        period = period_of(tool_input, source, today=self._today(), default_days=self._default_days)
+        # 照らしに添えるのは書かれた日だけ。既定の幅（今日までの 7 日）を添えると、明日の予報を違う日として捨てる（見直しの指摘）。
+        told = (
+            period
+            if period is not None and written_days(str(tool_input.get("when", "") or ""))
+            else None
+        )
         mcp_tool = _SOURCE_TO_TOOL.get(source, "brave_web_search")
+        logger.info(
+            "deferred search 調べる事実の期間：%s",
+            f"{period[0]}〜{period[1]}" if period else "指定なし",
+        )
         user_initiated = self._user_turn
         # Increment synchronously before task starts to prevent race conditions.
         self._running += 1
         self._running_queries.add(query)
         if tool_input.get("_intent_id"):
             self._intent_of[query] = str(tool_input["_intent_id"])  # 検索の相手には渡さない
-        task = asyncio.create_task(self._run(query, mcp_tool, source, user_initiated))
+        task = asyncio.create_task(self._run(query, mcp_tool, source, user_initiated, period, told))
         asyncio.create_task(_cancel_after(task, _SEARCH_TIMEOUT_SEC))
         return (
             f"「{query}」を {source} でバックグラウンド検索中… 次のターンで結果をお知らせします。",
@@ -227,25 +334,36 @@ class DeferredSearchTool:
         return f"\n\n[読んだページ] {url}\n{page}"
 
     async def _run(
-        self, query: str, mcp_tool: str, source: str, user_initiated: bool = False
+        self,
+        query: str,
+        mcp_tool: str,
+        source: str,
+        user_initiated: bool = False,
+        period: "tuple[date, date] | None" = None,
+        told: "tuple[date, date] | None" = None,
     ) -> None:
         logger.debug("deferred search _run started (query=%r mcp_tool=%r)", query, mcp_tool)
         try:
             # 検索の道具は 2 つ（Brave／Tavily）。指定された側が使えなければ、もう片方で
             # 続ける（出-o）。同じ道具を叩き直す再試行はしない——失敗の中身（鍵・上限・
             # 型）は対処できる情報でなく、代わりがあるならそれで続けるのが正しい。
-            r = await self._search_fn(mcp_tool, {"query": query})
+            today = self._today()
+
+            def args(tool: str) -> dict:
+                return _args_for(tool, query, period, today=today, margin_days=self._margin_days)
+
+            r = await self._search_fn(mcp_tool, args(mcp_tool))
             if not r.ok:
                 other = next((t for t in _SOURCE_TO_TOOL.values() if t != mcp_tool), None)
                 logger.warning(
                     "deferred search %s が使えなかった（%s）→ %s", mcp_tool, chars(r.text), other
                 )
                 if other is not None:
-                    r = await self._search_fn(other, {"query": query})
+                    r = await self._search_fn(other, args(other))
                     mcp_tool = other
             if r.ok and self._judge is not None:
                 # 3 択か 2 択かは、頼んだ担い手でなく実際に返した道具で決める（知-bm）
-                checked = await self._judge(query, r.text, mcp_tool)
+                checked = await self._judge(asked_with_period(query, told), r.text, mcp_tool)
                 if checked is None:
                     # 全部外れた（知-an）。もう一方の検索で 1 回だけ調べ直す。外れた返りは届けない——届けると
                     # ループの調べものが済みになり、つなぎも止まる。
@@ -253,9 +371,9 @@ class DeferredSearchTool:
                     logger.info(
                         "deferred search %s の返りが問いに合わない → %s で調べ直す", mcp_tool, other
                     )
-                    r2 = await self._search_fn(other, {"query": query}) if other else None
+                    r2 = await self._search_fn(other, args(other)) if other else None
                     checked = (
-                        await self._judge(query, r2.text, other)
+                        await self._judge(asked_with_period(query, told), r2.text, other)
                         if other is not None and r2 is not None and r2.ok
                         else None
                     )

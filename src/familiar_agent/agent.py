@@ -625,6 +625,8 @@ class EmbodiedAgent:
             self._utility_backend,
             context=self._stance_context,
             judge=self._judge_search,
+            default_days=self.config.search_default_days,
+            margin_days=self.config.search_page_margin_days,
         )
         self._deferred_fetch = DeferredFetchTool(self._mcp_search)
 

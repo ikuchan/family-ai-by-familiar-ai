@@ -149,7 +149,8 @@ async def recent_answer(
     候補は、直近 `answer_recent_hours` の最終版（新しい順・読むだけ）と、この求めの W に載った最終版（`recalled`・W に載った順・
     引き直さないので「思い出した」を書かない）を 1 件ずつ交互に並べたもの。続けて聞いたときの前の答え（直近）と、古い結果
     （W）のどちらも、もう片方に押し出されない。本文で印と畳みを見て落とし（記憶で答えた回・改訂で畳まれた記録）、残りの頭から
-    `answer_candidates_max` 件。Jev に 2 回聞く：どれが答えているか（`judge_answered`）、選ばれた記録の種類といまから出来事
+    `answer_candidates_max` 件。直前（`answer_reask_minutes` 分のうち）に記憶の答えで答えていたら、Jev に聞かずに None
+    （出-ef・聞き直しは調べ直す）。Jev に 2 回聞く：どれが答えているか（`judge_answered`）、選ばれた記録の種類といまから出来事
     まで（`judge_freshness`）。使うのは、過去の結果か、予報・予定で調べてからの経過がいまから出来事までの下限より短いとき
     （＝調べた時から出来事までの半分を過ぎていない）。進行中・過ぎた・読めない・確信が低い・失敗なら None（いまどおり調べる）。
     答えに使う本文は切らない（Jev へ送る文だけを上限に合わせる）。
@@ -161,6 +162,14 @@ async def recent_answer(
         mem = agent.config.memory
         since = now - timedelta(hours=float(mem.answer_recent_hours))
         rows = await asyncio.to_thread(agent._oif.recent_finals, since, now, exclude_id="")
+        # 直前に記憶の答えで答えていたら、続けて記憶では答えない（出-ef・本人の決定 B）。聞き直しは前の答えへの疑いなので、
+        # 同じ記録で答え直さずに調べる（12/03 07:43「本当に引き分け?」に同じ記録で答え直した）。
+        reask = now - timedelta(minutes=float(mem.answer_reask_minutes))
+        if any(
+            r["timestamp"] >= reask and REUSED_MARK in str(r.get("content") or "") for r in rows
+        ):
+            logger.info("event-loop 直前に記憶の答えで答えたので、記憶を使わずに調べる")
+            return None
         recent = {str(r["id"]): r["timestamp"] for r in rows}
         on_w: "dict[str, datetime]" = {}
         for r in recalled or []:

@@ -407,6 +407,9 @@ class MemoryConfig:
     # 直近と W に載った最終版を 1 件ずつ交互に並べ、使えない記録を落としてから上限で切る（`finals.recent_answer`）。
     answer_recent_hours: float = 6.0
     answer_candidates_max: int = 8
+    # 記憶の答えを続けて使わない幅（分・出-ef・2026-12-04 本人の決定 B・値は仮）。この幅のうちに記憶の答えで答えていたら、
+    # 次の調べものは記憶を使わずに調べる（12/03 07:43「本当に引き分け?」に同じ記録で答え直した）。
+    answer_reask_minutes: float = 10.0
     # 無関係排除の主たる足切り＝合成 final score の soft 床（生コサインではない）。
     # 0.05 起点（根拠台帳 §4・確定は5軸スコア分布の計測後）。
     recall_min_score: float = field(default_factory=lambda: _float_env("RECALL_MIN_SCORE", 0.05))
@@ -817,6 +820,12 @@ class AgentConfig:
     # 黙っているあいだの名前つきの声が、また話してよいと許しているとみる Jev のはいの確率の下限（情-u ウ・2026-11-21・
     # 仮（本人の確認待ち））。作り物の言葉 30 個の試しで、許す言葉は 15 個中 13 個が 0.7 以上、許さない言葉は最大 0.67。
     silence_release_min: float = 0.7
+    # 検索で「いつの事実か」を書かなかったときの既定の幅（日・今日まで・出-ef・2026-12-04・値は仮）。日によって変わること
+    # （Tavily）だけに効く。書いてあればその期間、「なし」なら絞らない（`tools.deferred_search.period_of`）。
+    search_default_days: int = 7
+    # 検索の Tavily でページの日付（メタデータ）の下限を、出来事の日より前へ広げる幅（日・出-ef・値は仮）。メタデータの日付は
+    # 結果の日を決める手がかりのいちばん下なので、粗い下限にだけ使う（前の日に出た予報・予告も入れる・前の年のページは外れる）。
+    search_page_margin_days: int = 7
     # Jev へ送る文（state）の字数の上限（出-bw・本人の決定 2026-10-12・仮）。Jev は state といちばん長い問いで 32k 語
     # まで。問いのぶん約 2,000 語を引き、1 字 0.90 語（実測 0.65〜0.90）で割った約 33,000 字に 1 割の余裕を見た。
     # 送る前に測り、超えたら一度で削る。収まらなければ聞かずに倒し先へ倒す。
@@ -1147,6 +1156,9 @@ class DriveConfig:
     prefetch_default_hours: float = 12.0  # 古くなるまで（判定が返さなかったとき）
     prefetch_max_hours: float = 24.0  # 古くなるまでの上限
     prefetch_max_items: int = 10  # 知らせ待ちに置く数（古いほうから捨てる）
+    prefetch_past_days: int = (
+        3  # 出来事の日がこれより前なら置かない（出-ef・前の年の同じ日のページを置いた・仮）
+    )
     prefetch_check_sec: float = 30.0  # T の輪が知らせ待ちを見に行く間隔（輪は 0.5 秒ごと）
     voice_rest: str = field(
         default_factory=lambda: os.environ.get(

@@ -24,7 +24,7 @@ import logging
 import math
 import threading
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from ..config import DriveConfig
 from ..core import state_json
@@ -56,16 +56,25 @@ PROMPT = """あなたは家庭のロボット。家族に聞かれる前に、�
 とき（試合の結果、天気の変わり目など）。調べても分からなかった、前から知られていること、家族に関係が薄いことは
 値打ちが無い。もう知らせ待ちにあるか知らせたことと同じなら、値打ちは無い。
 調べた結果のページは書かれた日のもので、古いことがある。[いま] より前の日のこと（過ぎた日の天気など）は、新しい情報として
-書かれていても、過ぎた日のことは値打ちが無い。知らせる中身の日は、[いま] の今日から見た言い方（今日・明日・あさって・
-◯日（曜日））で書き、ページの「明日」「今週末」をそのまま写さない。
+書かれていても、過ぎた日のことは値打ちが無い。
+調べた結果が「確認できなかった」「はっきりしない」と言っていれば値打ちは無い。
+知らせる中身の日は、[いま] の今日から見た言い方（今日・明日・あさって・◯日（曜日））で書き、ページの「明日」「今週末」を
+そのまま写さない。
+"date" には、知らせる出来事の日を YYYY-MM-DD で書く。日は、本文に出てくる試合・出来事の日付、本文に書かれた最終更新日、
+ページの更新日の順で見る。年は結果の中の年を写し、[いま] の年で補わない（前の年の同じ日のページがある）。結果に年が書かれて
+いなければ空にする。
 
 出力は JSON だけにする（説明は書かない）：
-{{"tell": true か false, "what": "知らせる中身（1〜2 文・事実だけ）", "hours": 何時間で古くなるか（数）}}
+{{"tell": true か false, "what": "知らせる中身（1〜2 文・事実だけ）", "date": "出来事の日", "hours": 何時間で古くなるか（数）}}
 """
 
 
-def _parse(raw: str) -> "tuple[str, float] | None":
-    """返りを（知らせる中身, 古くなるまでの時間）にする。値打ちが無い・読めなければ None。"""
+def _parse(raw: str, today: "date | None" = None) -> "tuple[str, float] | None":
+    """返りを（知らせる中身, 古くなるまでの時間）にする。値打ちが無い・読めなければ None。
+
+    `today` を渡せば、出来事の日（`date`）が今日より `prefetch_past_days` 日を超えて前なら None（出-ef・12/03 07:32 に
+    去年の同じ日の試合を「今日の結果」として置いた。頼みの言葉だけでは 3 回とも置いた）。日が書かれていなければ見ない。
+    """
     m = _OBJECT.search(strip_code_fence(str(raw or "")))
     if m is None:
         return None
@@ -78,8 +87,16 @@ def _parse(raw: str) -> "tuple[str, float] | None":
     what = str(got.get("what") or "").strip()
     if not what:
         return None
-    hours = got.get("hours")
     cfg = DriveConfig()
+    if today is not None:
+        try:
+            on = date.fromisoformat(str(got.get("date") or "").strip())
+        except ValueError:
+            on = None
+        if on is not None and on < today - timedelta(days=cfg.prefetch_past_days):
+            logger.info("先回りして調べた結果：出来事の日が %s で古いので置かない", on)
+            return None
+    hours = got.get("hours")
     if (
         isinstance(hours, bool)
         or not isinstance(hours, (int, float))
@@ -143,7 +160,7 @@ async def keep(agent, results: str, *, now: datetime) -> bool:
     except Exception:  # noqa: BLE001
         logger.warning("先回りの知らせの判定を呼べなかった（置かない）", exc_info=True)
         return False
-    got = _parse(raw)
+    got = _parse(raw, today=now.astimezone().date())
     if got is None or any(x["what"] == got[0] for x in known):
         logger.info("先回りして調べた結果：知らせる値打ちは無い")
         return False

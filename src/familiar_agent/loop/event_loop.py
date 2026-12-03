@@ -233,6 +233,16 @@ class _PendingFinal:
 _MARK_TRIM = "「」『』。．.、,!！ \t\n　"
 
 
+def heard_note(kind: str, at: "datetime | None") -> str:
+    """人の言葉が出た時刻（年〜分）を、[いま] の後ろに添える 1 行（出-ef・2026-12-04 本人の決定）。
+
+    検索で「いつの事実か」を決めるのに使う（調停の書き手と主LLM）。人の言葉の求めでなければ空。
+    """
+    if kind != "発話" or at is None:
+        return ""
+    return f'\n(heard :datetime "{clock.now_local_str(at)}")'
+
+
 def _is_silence_mark(text: str) -> bool:
     """主LLM の文が、黙る印（`SILENCE_MARK`）で終わるか（出-db 段 F）。
 
@@ -861,7 +871,8 @@ class InformationProcessing:
             allow_tts_tags=self._dif.understands_tags,
             origin=self._req.trigger_kind,
             # 見回りの行き先の材料（知-c）。自発の求めだけ。
-            now_note=self._patrol_note() if self._req.trigger_kind == "情動" else "",
+            now_note=(self._patrol_note() if self._req.trigger_kind == "情動" else "")
+            + heard_note(self._req.trigger_kind, self._req.began_at),
             window=window,
             skills=skills,
         )
@@ -4160,6 +4171,7 @@ class InformationProcessing:
             season_env=_season_env_text(),
             present_ctx=present_ctx,
             now_ctx=f'(now :datetime "{clock.now_local_str()}")'
+            + heard_note(self._req.trigger_kind, self._req.began_at)
             + silence_note
             + (self._patrol_note() if self._req.trigger_kind == "情動" else ""),
             capped=capped,

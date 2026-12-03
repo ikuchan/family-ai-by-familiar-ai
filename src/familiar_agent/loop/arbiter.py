@@ -361,8 +361,12 @@ def assemble(
         query = _EXTRA_ACTIONS[action][0]  # 見出しが固定の道具。query が要るものはそのまま
     elif action == "search_deferred" and query and not tool_input:
         source = str(data.get("source", "") or "").strip().lower()
-        if source in ("brave", "tavily"):
-            tool_input = {"query": query, "source": source}  # 担い手を書いたときだけ（知-am）
+        when = str(data.get("when", "") or "").strip()
+        tool_input = {"query": query} if source in ("brave", "tavily") or when else None
+        if tool_input is not None and source in ("brave", "tavily"):
+            tool_input["source"] = source  # 担い手を書いたときだけ（知-am）
+        if tool_input is not None and when:
+            tool_input["when"] = when  # いつの事実か（出-ef）。読み方は `deferred_search.period_of`
     elif action == "family_schedule" and not query:
         query = "1"  # 日数を書き忘れても action は落とさない（今日だけ・主LLM が呼び直せる）
     if action == "set_timer" and tool_input and set(tool_input) == {"id"}:
@@ -1543,6 +1547,11 @@ _FIELD_TEXT = {
     # 数字が要るかでは分けられなかった（知-bm・2026-10-22）。変わるか変わらないかで分ける。
     "source": '"source"：探す担い手。日によって変わること（天気・ニュース・値段・時刻表・結果など）なら "tavily"、'
     '変わらない事実（意味・由来・歴史・説明など）なら "brave"。',
+    # いつの事実か（出-ef・2026-12-04 本人の決定：既定は指定する）。12/03 07:32 に問いの文へ「2026年12月3日」を入れても、
+    # 去年の同じ日の試合のページを拾った。期間は検索の引数で渡す。
+    "when": '"when"：いつの事実を調べるか。[いま] と言葉が出た時刻（heard）から見て、調べる事実（試合・出来事・予報の対象）の日の幅を'
+    '"YYYY-MM-DD〜YYYY-MM-DD" で書く。既定は書く。試合やニュースは現地の日付が日本とずれるので、前に 2〜3 日の余裕を持たせる。'
+    '変わらない事実（意味・由来・歴史・説明）で、日で絞ると答えが落ちるときだけ "なし"。',
     "tool_input": '"tool_input"：道具へそのまま渡す入力（JSON の辞書）。',
     "time_ref": '"time_ref"：人の言葉が指している時期を ISO 8601（例 "2025-08-15T00:00:00"）で。指していなければ空。',
     "time_span_days": '"time_span_days"：その言い方が指す幅を日数で（広い言い方ほど大きい）。',
@@ -1577,7 +1586,7 @@ def _writer_needs(inp: ArbiterInput, data: dict) -> "list[str]":
         elif action not in _NO_WORDS_ACTIONS and not fixed:
             needs.append("query")
         if action == "search_deferred":
-            needs.append("source")
+            needs += ["source", "when"]
     if data.get("refers_time"):
         needs += ["time_ref", "time_span_days"]
     return needs
