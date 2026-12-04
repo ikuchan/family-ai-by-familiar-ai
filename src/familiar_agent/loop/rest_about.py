@@ -47,6 +47,8 @@ class AboutResult:
     unanswered: int
     unwritten: int = 0
     skipped: str = ""
+    #: 足した面のうち、窓の外で聞こえた話のもの（境目 `heard_min_p` を見直すために分けて数える）。
+    heard_added: int = 0
 
 
 def candidates(content: str, actor: "str | None", persons: "list[dict]", done=()) -> "list[dict]":
@@ -71,6 +73,7 @@ async def add_about(
     limit: int,
     min_p: float,
     since,
+    heard_min_p: "float | None" = None,
     until=None,
     rows: "int | None" = None,
     obs_id: "str | None" = None,
@@ -80,6 +83,7 @@ async def add_about(
 
     読む発話は `rows` 件まで（無ければ `about_rows_max`）。問いの上限 `limit` とは別にする（名前の出ない発話を数えない）。
     `obs_id` を渡すとその記録だけを見る。`when` はログの頭（夜の REST か、書いたその場か）。
+    窓の外で聞こえた話は境目を `heard_min_p` にする（無ければ `min_p`・2026-12-05 本人の選択ア）。
     """
     if jev is None or not getattr(jev, "available", False):
         return AboutResult(0, 0, 0, 0, skipped="Jev が使えない")
@@ -91,7 +95,7 @@ async def add_about(
     pending = await asyncio.to_thread(
         oif.about_pending, cap, since=since, until=until, obs_id=obs_id
     )
-    examined = asked = added = unanswered = unwritten = 0
+    examined = asked = added = unanswered = unwritten = heard_added = 0
     for row in pending:
         if asked >= limit:
             break
@@ -112,7 +116,7 @@ async def add_about(
                 text=content,
                 speaker=speaker,
                 person=person,
-                min_p=min_p,
+                min_p=heard_min_p if row.get("heard") and heard_min_p is not None else min_p,
                 to=ABOUT_TO_FAMILY if row.get("heard") else ABOUT_TO_ROBOT,
             )
             if got is None:
@@ -120,19 +124,21 @@ async def add_about(
             elif got:
                 if await asyncio.to_thread(oif.add_about, obs_id, str(p["id"])):
                     added += 1
+                    heard_added += 1 if row.get("heard") else 0
                 else:
                     unwritten += 1  # 埋め込みの無い記録
     logger.log(
         logging.INFO if when == "rest" or asked else logging.DEBUG,
-        "%s about の面：発話 %d 件・問い %d・足した %d・答えなし %d・書けなかった %d",
+        "%s about の面：発話 %d 件・問い %d・足した %d（うち聞こえた話 %d）・答えなし %d・書けなかった %d",
         when,
         examined,
         asked,
         added,
+        heard_added,
         unanswered,
         unwritten,
     )
-    return AboutResult(examined, asked, added, unanswered, unwritten)
+    return AboutResult(examined, asked, added, unanswered, unwritten, heard_added=heard_added)
 
 
 async def add_about_tonight(agent) -> AboutResult:
@@ -144,6 +150,7 @@ async def add_about_tonight(agent) -> AboutResult:
         getattr(agent, "_jev", None),
         limit=cfg.about_per_night,
         min_p=cfg.about_min_p,
+        heard_min_p=cfg.about_heard_min_p,
         since=since,
     )
 
@@ -163,6 +170,7 @@ async def add_about_now(agent, obs_id: str, *, carry_from: str = "") -> AboutRes
         getattr(agent, "_jev", None),
         limit=cfg.about_per_night,
         min_p=cfg.about_min_p,
+        heard_min_p=cfg.about_heard_min_p,
         since=clock.now_utc() - timedelta(days=cfg.about_lookback_days),
         obs_id=obs_id,
         when="書いた場の",

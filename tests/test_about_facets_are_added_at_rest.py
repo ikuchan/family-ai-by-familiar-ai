@@ -297,6 +297,39 @@ def test_overheard_family_talk_is_judged_as_said_to_family():
     assert "[話しかけた相手]\n家族のだれか（ロボットではない）" in jev.states[0]
 
 
+def test_overheard_talk_uses_its_own_lower_threshold():
+    """窓の外で聞こえた話だけ、境目を下げる（2026-12-05 本人の選択ア）。パジュに言った言葉は元の境目のまま。
+
+    本物の聞こえた話は書き起こしが崩れ、Jev のはいが 0.11〜0.68 に留まり、0.7 では 8 日で 1 件も付かなかった。
+    """
+    heard = {
+        "obs_id": "h1",
+        "content": "パパは明日から出張なんだって",
+        "actor": "p-mama",
+        "heard": True,
+    }
+    said = {"obs_id": "s1", "content": "パパは明日から出張なんだって", "actor": "p-mama"}
+    for row, want in ((heard, [("h1", "p-papa")]), (said, [])):
+        oif = _Oif([row])
+        asyncio.run(
+            rest_about.add_about(oif, _Jev(0.5), limit=200, min_p=0.7, heard_min_p=0.45, since=None)
+        )
+        assert oif.added == want
+
+
+def test_the_callers_pass_the_heard_threshold_from_config():
+    from familiar_agent.config import MemoryConfig
+
+    cfg = MemoryConfig()
+    assert cfg.about_heard_min_p < cfg.about_min_p
+    oif = _Oif([{"obs_id": "h1", "content": "パパは出張", "actor": "p-mama", "heard": True}])
+    asyncio.run(rest_about.add_about_now(SimpleNamespace(_oif=oif, _jev=_Jev(0.5)), "h1"))
+    assert oif.added == [("h1", "p-papa")]
+    oif = _Oif([{"obs_id": "h1", "content": "パパは出張", "actor": "p-mama", "heard": True}])
+    got = asyncio.run(rest_about.add_about_tonight(SimpleNamespace(_oif=oif, _jev=_Jev(0.5))))
+    assert oif.added == [("h1", "p-papa")] and got.heard_added == 1
+
+
 def test_the_store_offers_heard_records_with_their_own_words(tmp_path):
     from datetime import datetime, timedelta, timezone
 

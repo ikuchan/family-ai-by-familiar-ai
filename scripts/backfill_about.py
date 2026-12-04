@@ -71,6 +71,7 @@ def main() -> int:
             jev,
             limit=args.limit,
             min_p=cfg.about_min_p,
+            heard_min_p=cfg.about_heard_min_p,
             since=_at(args.since),
             until=_at(args.until) if args.until else None,
         )
