@@ -1,4 +1,4 @@
-"""検索に「いつの事実か」を既定で付け、記憶の答えは続けて使わない（出-ef・2026-12-04・本人の決定）。
+"""検索に「いつの事実か」を既定で付け、疑われた答えは調べ直す（出-ef・2026-12-04・本人の決定）。
 
 12/03 07:32、自分から「（チーム名） 試合結果 2026年12月3日」を Tavily で調べ、返りの多くが去年の同じ日の同じ組み合わせ
 （1 対 1）だった。その記録を 07:43 に記憶の答えとして使い、「本当に引き分け?」と聞き直されても同じ記録で答えた。正しくは
@@ -7,7 +7,8 @@
 
 - 本人の決定：言葉が出た時刻（年〜分）を問いを書く側に渡し、検索ではいつの事実を調べるかを既定で指定する。指定なしで
   調べるべきと判断したときだけ外す。
-- 本人の決定 B：直前に記憶の答えで答えていたら、次の調べものは記憶を使わずに調べる。
+- 本人の決定 B（直前に記憶の答えで答えていたら、次は調べる）は、同じ日に、聞き直しの文脈（同じ人の確かめ直し・違う人の
+  同じ問い・前の答えへの疑い・新しい問い）の推論に置き換えた。疑いなら調べ直し、ほかは前の答えを使える。
 """
 
 from __future__ import annotations
@@ -291,14 +292,14 @@ def test_the_heard_time_is_written_down_to_the_minute():
     assert el.heard_note("発話", None) == ""
 
 
-# ── 記憶の答えを続けて使わない（B） ───────────────────────────
+# ── 聞き直しの文脈で、記憶の答えを使うか決める（B を置き換え・12/04 本人） ─────────────
 
 
 _NOW = datetime(2026, 12, 2, 22, 43, 21, tzinfo=timezone.utc)
 _RECORD = "〔最終版 2026-12-03 07:34:26〜07:34:40〕今日の試合は 1-1 の引き分けで終わった"
 
 
-def _agent(recent):
+def _agent(recent, context="again"):
     from familiar_agent.backends.jev import JevAnswer
 
     a = MagicMock()
@@ -309,7 +310,13 @@ def _agent(recent):
     a._jev = MagicMock(available=True)
     a._jev.ask = AsyncMock(
         side_effect=[
-            JevAnswer(ok=True, answers={"answers": {"choice": "rec", "confidence": 0.9}}),
+            JevAnswer(
+                ok=True,
+                answers={
+                    "answers": {"choice": "rec", "confidence": 0.9},
+                    "context": {"choice": context, "confidence": 0.9},
+                },
+            ),
             JevAnswer(
                 ok=True,
                 answers={
@@ -323,20 +330,43 @@ def _agent(recent):
     a.config.jev_state_max_chars = 28_000
     a.config.memory.answer_recent_hours = 6.0
     a.config.memory.answer_candidates_max = 8
-    a.config.memory.answer_reask_minutes = 10.0
     a.config.memory.answer_remain_hours = {"passed": 0}
     return a
 
 
-def _ask(a):
+def _ask(a, speaker="パパ"):
     from familiar_agent.loop import finals
 
     return asyncio.run(
-        finals.recent_answer(a, question="本当に引き分け?", query="試合結果", now=_NOW)
+        finals.recent_answer(
+            a, question="本当に引き分け?", query="試合結果", now=_NOW, speaker=speaker
+        )
     )
 
 
-def test_right_after_answering_from_memory_it_searches_again():
+_SEARCHED = {"id": "rec", "content": _RECORD, "timestamp": _NOW - timedelta(minutes=9)}
+
+
+def test_a_doubted_answer_is_looked_up_again_even_after_a_real_search():
+    """前の答えが本当に調べた答え（記憶の答えの印が無い）でも、納得していなければ調べ直す。"""
+    a = _agent([_SEARCHED], context="doubt")
+    assert _ask(a) is None
+    assert a._jev.ask.await_count == 1  # 種類と残りは聞かない
+
+
+def test_asking_to_look_again_is_looked_up_again():
+    a = _agent([_SEARCHED], context="look_again")
+    assert _ask(a) is None
+
+
+def test_asking_again_or_another_person_asking_uses_the_answer():
+    """**反証の側**：同じ人の確かめ直しと、違う人の同じ問いは、前の答えで答える（出-dv のまま）。"""
+    for context in ("again", "other", "new"):
+        assert _ask(_agent([_SEARCHED], context=context)) == _RECORD, context
+
+
+def test_a_memory_answer_just_before_no_longer_forces_a_search():
+    """B（直前に記憶で答えたら必ず調べる）は、文脈の推論に置き換えた。"""
     from familiar_agent.loop import finals
 
     reused = {
@@ -344,23 +374,116 @@ def test_right_after_answering_from_memory_it_searches_again():
         "content": f"「試合の結果は」と聞かれ…{finals.REUSED_MARK}前に調べて答えた記録：{_RECORD}",
         "timestamp": _NOW - timedelta(seconds=22),
     }
-    rec = {"id": "rec", "content": _RECORD, "timestamp": _NOW - timedelta(minutes=9)}
-    a = _agent([reused, rec])
-    assert _ask(a) is None
-    a._jev.ask.assert_not_awaited()
+    assert _ask(_agent([reused, _SEARCHED], context="again")) == _RECORD
 
 
-def test_a_memory_answer_long_ago_does_not_stop_using_memory():
-    """**反証の側**：記憶で答えたのが窓の外（10 分より前）なら、いままでどおり記憶で答える。"""
+def test_jev_is_asked_the_context_with_who_is_speaking_now():
+    a = _agent([_SEARCHED], context="again")
+    _ask(a, speaker="ママ")
+    state, questions = a._jev.ask.await_args_list[0].args
+    assert "[いま話している人]\nママ" in state
+    assert set(questions["context"]["criteria"]) == {"again", "other", "doubt", "look_again", "new"}
+    _ask(b := _agent([_SEARCHED]), speaker="")
+    assert "[いま話している人]\n分からない" in b._jev.ask.await_args_list[0].args[0]
+
+
+def test_the_doubted_answer_is_shown_even_when_it_came_from_memory():
+    """疑われるのは直前の答え。記憶で答えた回は候補から落ちるので、いちばん新しいやり取りとして別に見せる（見直しの指摘）。"""
     from familiar_agent.loop import finals
 
     reused = {
         "id": "used",
-        "content": f"…{finals.REUSED_MARK}前に調べて答えた記録：{_RECORD}",
-        "timestamp": _NOW - timedelta(minutes=30),
+        "content": f"「試合の結果は」とパパに聞かれ、{finals.REUSED_MARK}前に調べて答えた記録：1-1",
+        "timestamp": _NOW - timedelta(seconds=22),
     }
-    rec = {"id": "rec", "content": _RECORD, "timestamp": _NOW - timedelta(minutes=40)}
-    assert _ask(_agent([reused, rec])) == _RECORD
+    a = _agent([reused, _SEARCHED], context="doubt")
+    assert _ask(a) is None
+    state = a._jev.ask.await_args_list[0].args[0]
+    assert "[いちばん新しいやり取り]\n「試合の結果は」とパパに聞かれ、" in state
+
+
+def test_the_newest_exchange_is_shown_without_its_course():
+    """経緯（調べた結果）は答えのあとに付くので、外してから見せる（末尾で切ると経緯だけが残る・見直しの指摘）。"""
+    long_course = "。経緯：" + "調べた結果の抜粋。" * 400
+    rec = {
+        "id": "rec",
+        "content": "〔最終版〕「試合の結果は」とパパに聞かれ、「引き分けだよ」と答えた"
+        + long_course,
+        "timestamp": _NOW - timedelta(minutes=1),
+    }
+    a = _agent([rec], context="doubt")
+    _ask(a)
+    state = a._jev.ask.await_args_list[0].args[0]
+    assert "「引き分けだよ」と答えた\n[いま話している人]" in state
+
+
+def test_the_window_lines_are_shown_before_the_saved_final():
+    """窓の会話の最終版は裏で書くので、手元の窓の会話の行を渡されたらそれを見せる（見直しの指摘）。"""
+    from familiar_agent.loop import finals
+
+    a = _agent([_SEARCHED], context="doubt")
+    asyncio.run(
+        finals.recent_answer(
+            a, question="本当に?", query="試合結果", now=_NOW, speaker="パパ",
+            latest="- 07:43:11 パジュ：引き分けだったよ\n- 07:43:20 パパ：本当に?",
+        )
+    )  # fmt: skip
+    state = a._jev.ask.await_args_list[0].args[0]
+    assert "[いちばん新しいやり取り]\n- 07:43:11 パジュ：引き分けだったよ" in state
+
+
+def test_the_asker_is_taken_once_when_the_request_begins(monkeypatch):
+    """言った人は求めの始めに 1 回だけ引く（調べる間・閉じる時に別の家族が話しても変わらない・見直しの指摘）。"""
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from tests.test_event_loop import _agent as loop_agent
+
+    ip = InformationProcessing(loop_agent(stream_returns=[]))
+    monkeypatch.setattr(ip, "_current_speaker_name", lambda: "パパ")
+    asyncio.run(ip._begin_request(kind="発話", text="試合の結果は", utterance="試合の結果は"))
+    assert ip._req.asker == "パパ"
+    asyncio.run(ip._begin_request(kind="情動", text="x"))
+    assert ip._req.asker == ""  # **反証の側**：人の言葉でなければ空
+
+
+def test_the_final_says_who_asked():
+    from familiar_agent.core import final_version
+
+    said = final_version.body(
+        trigger_kind="発話", asked="試合の結果は", added=[], outcome="発話", answer="勝ったよ",
+        block_reason="", who="パパ",
+    )  # fmt: skip
+    # 名前は問いの後ろ（前に置くと、想起の語の頭を名前が取る）。
+    assert said.startswith("「試合の結果は」とパパに聞かれ、")
+    # **反証の側**：誰か分からなければ、いままでの形。
+    bare = final_version.body(
+        trigger_kind="発話", asked="試合の結果は", added=[], outcome="発話", answer="勝ったよ",
+        block_reason="",
+    )  # fmt: skip
+    assert bare.startswith("「試合の結果は」と聞かれ、")
+
+
+def test_closing_a_request_writes_who_asked(monkeypatch):
+    from familiar_agent.loop import finals
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from tests.test_event_loop import _agent as loop_agent
+
+    ip = InformationProcessing(loop_agent(stream_returns=[]))
+    ip._req.trigger_kind = "発話"
+    ip._req.request_text = "試合の結果は"
+    ip._req.asker = "パパ"
+    monkeypatch.setattr(
+        ip, "_current_speaker_name", lambda: "ママ"
+    )  # 閉じる時には別の人が話している
+    monkeypatch.setattr(ip, "_talk_of", lambda _s: None)
+    written: list = []
+
+    async def write(_agent, text, **kw):
+        written.append(text)
+        return "final-1"
+
+    monkeypatch.setattr(finals, "write_final", write)
+    asyncio.run(ip._close_final("発話", "勝ったよ"))
+    assert written and "「試合の結果は」とパパに聞かれ、「勝ったよ」と答えた" in written[0]
 
 
 # ── 先回りの知らせ：前の年の同じ日の出来事は置かない（A） ──────────────

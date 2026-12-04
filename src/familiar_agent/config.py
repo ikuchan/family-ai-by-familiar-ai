@@ -407,9 +407,6 @@ class MemoryConfig:
     # 直近と W に載った最終版を 1 件ずつ交互に並べ、使えない記録を落としてから上限で切る（`finals.recent_answer`）。
     answer_recent_hours: float = 6.0
     answer_candidates_max: int = 8
-    # 記憶の答えを続けて使わない幅（分・出-ef・2026-12-04 本人の決定 B・値は仮）。この幅のうちに記憶の答えで答えていたら、
-    # 次の調べものは記憶を使わずに調べる（12/03 07:43「本当に引き分け?」に同じ記録で答え直した）。
-    answer_reask_minutes: float = 10.0
     # 無関係排除の主たる足切り＝合成 final score の soft 床（生コサインではない）。
     # 0.05 起点（根拠台帳 §4・確定は5軸スコア分布の計測後）。
     recall_min_score: float = field(default_factory=lambda: _float_env("RECALL_MIN_SCORE", 0.05))

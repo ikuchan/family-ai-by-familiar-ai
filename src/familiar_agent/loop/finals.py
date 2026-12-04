@@ -143,16 +143,20 @@ async def recent_answer(
     query: str,
     recalled: "list | None" = None,
     now: "datetime | None" = None,
+    speaker: str = "",
+    latest: str = "",
 ) -> "str | None":
     """いまの問いに、記憶の最終版がもう答えていて、その答えがいまも使えれば、その本文（2026-11-23・本人の決め方）。
 
     候補は、直近 `answer_recent_hours` の最終版（新しい順・読むだけ）と、この求めの W に載った最終版（`recalled`・W に載った順・
     引き直さないので「思い出した」を書かない）を 1 件ずつ交互に並べたもの。続けて聞いたときの前の答え（直近）と、古い結果
     （W）のどちらも、もう片方に押し出されない。本文で印と畳みを見て落とし（記憶で答えた回・改訂で畳まれた記録）、残りの頭から
-    `answer_candidates_max` 件。直前（`answer_reask_minutes` 分のうち）に記憶の答えで答えていたら、Jev に聞かずに None
-    （出-ef・聞き直しは調べ直す）。Jev に 2 回聞く：どれが答えているか（`judge_answered`）、選ばれた記録の種類といまから出来事
+    `answer_candidates_max` 件。Jev に 2 回聞く：どれが答えているかと、どんな文脈で聞かれたか（`judge_answered`・いま話している
+    人 `speaker` と、いちばん新しいやり取り `latest`〔窓の会話の行・無ければ最新の最終版〕を添える）、選ばれた記録の種類といまから出来事
     まで（`judge_freshness`）。使うのは、過去の結果か、予報・予定で調べてからの経過がいまから出来事までの下限より短いとき
-    （＝調べた時から出来事までの半分を過ぎていない）。進行中・過ぎた・読めない・確信が低い・失敗なら None（いまどおり調べる）。
+    （＝調べた時から出来事までの半分を過ぎていない）。前の答えへの疑いか調べ直しの頼みなら、種類を聞かずに None（出-ef・2026-12-04・本人：
+    同じ人の確かめ直しと違う人の同じ問いは前の答えを使い、納得していなければ調べ直す）。進行中・過ぎた・読めない・確信が
+    低い・失敗なら None（いまどおり調べる）。
     答えに使う本文は切らない（Jev へ送る文だけを上限に合わせる）。
     """
     if not (question or "").strip():
@@ -162,14 +166,6 @@ async def recent_answer(
         mem = agent.config.memory
         since = now - timedelta(hours=float(mem.answer_recent_hours))
         rows = await asyncio.to_thread(agent._oif.recent_finals, since, now, exclude_id="")
-        # 直前に記憶の答えで答えていたら、続けて記憶では答えない（出-ef・本人の決定 B）。聞き直しは前の答えへの疑いなので、
-        # 同じ記録で答え直さずに調べる（12/03 07:43「本当に引き分け?」に同じ記録で答え直した）。
-        reask = now - timedelta(minutes=float(mem.answer_reask_minutes))
-        if any(
-            r["timestamp"] >= reask and REUSED_MARK in str(r.get("content") or "") for r in rows
-        ):
-            logger.info("event-loop 直前に記憶の答えで答えたので、記憶を使わずに調べる")
-            return None
         recent = {str(r["id"]): r["timestamp"] for r in rows}
         on_w: "dict[str, datetime]" = {}
         for r in recalled or []:
@@ -191,9 +187,24 @@ async def recent_answer(
         limit = int(getattr(agent.config, "jev_state_max_chars", 28_000))
         asked = f"{question}（調べる語：{query}）" if query and query not in question else question
         client, min_conf = getattr(agent, "_jev", None), float(agent.config.jev_confidence_min)
-        pick = await jev_judges.judge_answered(
-            client, question=asked, candidates=cands, now=now, min_conf=min_conf, limit=limit
+        pick, context = await jev_judges.judge_answered(
+            client,
+            question=asked,
+            candidates=cands,
+            now=now,
+            min_conf=min_conf,
+            limit=limit,
+            speaker=speaker,
+            # 疑われるのは直前の答え。記憶で答えた回は候補から落ちるので別に見せる。窓の会話は最終版を裏で書くので、
+            # 呼び手が渡した窓の会話の行（`latest`）を先に使い、無ければいちばん新しい最終版。
+            latest=latest or (str(rows[0].get("content") or "") if rows else ""),
         )
+        if context in jev_judges.CONTEXT_SEARCH:
+            # 前の答えに納得していない・調べ直しを頼まれた（12/03 07:43「本当に引き分け?」に同じ記録で答え直した・出-ef）。
+            logger.info(
+                "event-loop 前の答えが疑われたか調べ直しを頼まれたので、記憶を使わずに調べる"
+            )
+            return None
         if pick is None:
             logger.info("event-loop 記憶に答えは無い（候補 %d 件・調べる）", len(cands))
             return None

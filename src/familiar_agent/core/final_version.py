@@ -17,6 +17,8 @@ from datetime import datetime, tzinfo
 
 #: 最終版の印。文はこれで始まる（想起の頭「[そばに居た] 」などが前に付くことはある）。
 MARK = "〔最終版 "
+#: 経緯の頭（`course`）。答えのあとに付く。
+COURSE_MARK = "。経緯："
 #: 最終版の向き（記-u 段 1）。窓の最終版も同じ向き。
 DIRECTION = "最終版"
 
@@ -27,13 +29,18 @@ def head(start: datetime, end: datetime, tz: "tzinfo | None" = None) -> str:
     return f"{MARK}{s:%Y-%m-%d %H:%M:%S}〜{e:%H:%M:%S}〕"
 
 
-def _opening(trigger_kind: str, asked: str, added: "list[str]") -> str:
-    """何が起きたか。人の言葉なら「聞かれ」、機器なら「起きて」、情動なら「湧いて」。"""
+def _opening(trigger_kind: str, asked: str, added: "list[str]", who: str = "") -> str:
+    """何が起きたか。人の言葉なら「聞かれ」、機器なら「起きて」、情動なら「湧いて」。
+
+    人の言葉では、誰に聞かれたか（`who`・呼び名）を問いの後ろに書く（出-ef・2026-12-04）。記憶の答えを使う前に、同じ人の
+    確かめ直しか、違う人の同じ問いかを推論するのに要る。問いの前に置くと、想起の語（`keyword_rules`・出てくる順に 20 語）の
+    頭を名前が取るので後ろに置く。分からなければ書かない。
+    """
     if trigger_kind == "機器":
         return f"〔{asked}〕が起きて、"
     if trigger_kind == "情動":
         return f"〔{asked}〕が湧いて、"
-    said = f"「{asked}」と聞かれ、"
+    said = f"「{asked}」と{who}に聞かれ、" if who else f"「{asked}」と聞かれ、"
     return said + "".join(f"「{a}」と言い足され、" for a in added if a)
 
 
@@ -63,9 +70,12 @@ def body(
     answer: str,
     block_reason: str,
     timed_out: bool = False,
+    who: str = "",
 ) -> str:
     """聞かれたことと答え（時刻の頭と経緯を除いた部分）。長すぎて切るときも、ここは必ず残す。"""
-    return _opening(trigger_kind, asked, added) + _answer(outcome, answer, block_reason, timed_out)
+    return _opening(trigger_kind, asked, added, who) + _answer(
+        outcome, answer, block_reason, timed_out
+    )
 
 
 def window_body(lines: "list[str]") -> str:
@@ -98,7 +108,7 @@ def cut_window(head: str, body: str, course: str, limit: int) -> str:
 
 def course(steps: "list[str]") -> str:
     """経緯（調べた結果・見たもの）。無ければ空。"""
-    return ("。経緯：" + "／".join(steps)) if steps else ""
+    return (COURSE_MARK + "／".join(steps)) if steps else ""
 
 
 def compose(

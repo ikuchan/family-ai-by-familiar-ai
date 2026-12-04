@@ -194,7 +194,8 @@ def test_an_aborted_close_is_kept_in_the_window_final():
 
     asyncio.run(go())
     assert "「ごりら」と聞かれ、打ち切った" in _final_text(a)
-    assert "「ごりら」と聞かれ、打ち切った" in ip._window_talk().steps  # 次の書き直しでも消えない
+    steps = ip._window_talk().steps  # 次の書き直しでも消えない（問いの後ろに聞いた人が付く・出-ef）
+    assert any("「ごりら」と聞かれ、打ち切った" in x for x in steps)
 
 
 def test_the_course_of_earlier_requests_stays_in_the_window_final():

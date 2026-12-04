@@ -617,6 +617,8 @@ class InformationProcessing:
             answer=text,
             block_reason=req.block_reason,
             timed_out=timed_out,
+            # 誰に聞かれたか（出-ef・聞き直しが同じ人か違う人かを、記憶の答えの前に推論する）。
+            who=req.asker,
         )
         # 時間切れでは、止めた調べものを「打ち切った」と書く（項目 8）。
         steps = workspace.lookup_lines(req, aborted=aborted or timed_out, with_main=False)
@@ -2051,6 +2053,8 @@ class InformationProcessing:
                 question=self._req.request_text or self._req.utterance or "",
                 query=query,
                 recalled=self._req.recalled,
+                speaker=self._req.asker,
+                latest=self._window_lines(),
             )
             if known is not None:
                 # 調べていないので、検索の回数（1 つの求めで 2 回まで）にも「調べた求め」にも数えない。
@@ -2729,6 +2733,8 @@ class InformationProcessing:
             else None
         )
         self._pending_speaker = ""
+        # 言った人は、言葉が届いたいま 1 回だけ引く（出-ef・調べる間に別の家族が話しても変わらない）。
+        self._req.asker = self._current_speaker_name() if kind == "発話" else ""
         self._req.waited = getattr(self, "_pending_waited", "") if kind == "発話" else ""
         self._req.rang = bool(getattr(self, "_pending_rang", False)) if kind == "発話" else False
         self._pending_waited, self._pending_rang = "", False
@@ -5680,6 +5686,14 @@ class InformationProcessing:
             self._paju().window_owner_at(time.monotonic()) == self._req_device()
             or self._req.window_session == wake.session
         )
+
+    def _window_lines(self) -> str:
+        """いまの求めの窓の会話の行（記憶の答えの前の文脈の判定に見せる・出-ef）。窓の外なら空。
+
+        窓の最終版は裏で書くので、すぐの聞き直しでは DB にまだ無い。手元の行をそのまま渡す。
+        """
+        talk = self._talk_of(self._req.window_session)
+        return talk.render() if talk is not None else ""
 
     def _talk_of(self, session: int) -> "WindowTalk | None":
         """窓の会話の番号 `session` の会話がいまの会話なら、その会話。違えば None（環-ar 段 B）。

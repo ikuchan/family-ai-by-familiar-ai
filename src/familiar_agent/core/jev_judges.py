@@ -490,23 +490,65 @@ REMAIN_CRITERIA = {
 }
 
 
+#: いまの問いが、どんな文脈で聞かれたか（`judge_answered`・出-ef・2026-12-04・本人）。疑いと調べ直しの頼みなら記憶の答えを
+#: 使わずに調べ直し、ほかは記憶の答えの決め方のまま（同じ人の確かめ直しと、違う人の同じ問いは前の答えを使える）。
+CONTEXT_DOUBT = "doubt"
+CONTEXT_LOOK_AGAIN = "look_again"
+#: 記憶の答えを使わずに調べ直す文脈。
+CONTEXT_SEARCH = (CONTEXT_DOUBT, CONTEXT_LOOK_AGAIN)
+#: 文脈の判定に見せる、いちばん新しいやり取りの字数（末尾から。窓の最終版は新しい行が後ろにある）。
+LATEST_MAX_CHARS = 1500
+CONTEXT_ASK = (
+    "いま聞かれたことは、どんな文脈で聞かれたか。いちばん新しいやり取りと選択肢の記録（誰に何を聞かれ、何と答えたか）と、"
+    "いま話している人を見て決める"
+)
+CONTEXT_CRITERIA = {
+    "again": "同じ人が、少し前に聞いたのと同じことを、聞き逃した・念のためにもう一度確かめている",
+    "other": "前に聞いた人とは違う人が、同じことを聞いている",
+    CONTEXT_DOUBT: "前の答えに納得していない・疑っている（「本当？」「違うと思う」「間違ってない？」など）",
+    CONTEXT_LOOK_AGAIN: "「調べ直して」「もう一度調べて」「最新の」と、調べ直しを頼んでいる",
+    "new": "新しく聞いている（前に同じことを聞いたやり取りが無い）",
+}
+
+
 def _now_text(now) -> str:
     """Jev へ渡すいまの時刻。最終版の頭と同じく地方時で書く（`final_version.head`）。"""
     return f"{now.astimezone():%Y-%m-%d %H:%M}"
 
 
 async def judge_answered(
-    client, *, question: str, candidates: "dict[str, str]", now, min_conf: float, limit: int
-) -> "str | None":
+    client,
+    *,
+    question: str,
+    candidates: "dict[str, str]",
+    now,
+    min_conf: float,
+    limit: int,
+    speaker: str = "",
+    latest: str = "",
+) -> "tuple[str | None, str]":
     """いまの問いに、候補の記録（記憶の最終版）のどれがもう十分に答えているか（2026-11-23・調べる前の確かめ）。
 
     選んだ候補の id。候補が無い・「どれも答えていない」・確信度が低い・Jev が使えない／失敗したときは None（調べる＝倒し先）。
     いまの時刻を渡す（「明日」「今日の試合」は記録の時刻といまで別の日を指しうる）。送る字数（見出し・問いの文・選択肢の説明を
     含む）が `limit` を超えるときは、問いと候補を同じ字数まで切る（`final_version.fit`・候補の数は減らさない）。
+
+    同じ頼みで、どんな文脈で聞かれたか（`CONTEXT_CRITERIA`）も聞く（出-ef・2026-12-04・本人）。返りは（選んだ id、文脈）。
+    文脈は確信度で落とさない（疑いを読んだら、確信が低くても調べ直す側へ倒す）。読めなければ空。疑われるのは直前の答えで、
+    記憶で答えた回は候補から落ちるので、いちばん新しいやり取り（`latest`・経緯を外した末尾 `LATEST_MAX_CHARS` 字）を別の欄で
+    見せる。
     """
     if not candidates or not (question or "").strip():
-        return None
-    head = f"[いまの時刻]\n{_now_text(now)}\n[いま聞かれたこと]\n"
+        return None, ""
+    who = speaker or "分からない"
+    # 経緯（調べた結果）は答えのあとに付くので外してから、新しい側を残す（末尾で切ると経緯だけが残りうる）。
+    last = (latest or "").split(final_version.COURSE_MARK)[0].strip()[
+        -LATEST_MAX_CHARS:
+    ] or "（無い）"
+    head = (
+        f"[いまの時刻]\n{_now_text(now)}\n[いちばん新しいやり取り]\n{last}\n"
+        f"[いま話している人]\n{who}\n[いま聞かれたこと]\n"
+    )
     ask = (
         "いま聞かれたことに、選択肢のどの記録がもう十分に答えているか。同じことを聞かれて調べ、その答えを伝えた記録で"
         "あること。言い方が違ってもよいが、指している日や試合が同じであること（「明日」「今日」は、記録の時刻といまの時刻で"
@@ -514,14 +556,31 @@ async def judge_answered(
     )
     none = (
         "どれも答えていない。別のことを聞いている・指している日や試合が違う・答えが足りない・まだ分かっていない・"
-        "「調べ直して」「もう一度」「最新の」と頼まれている"
+        "「調べ直して」「もう一度調べて」「最新の」と頼まれている"
     )
-    # 見出し・問いの文・「答えていない」の説明・候補の id は切れないので、先に上限から引く。
-    fixed = len(head) + len(ask) + len(NOT_ANSWERED) + len(none) + sum(len(k) for k in candidates)
+    # 見出し・問いの文・「答えていない」の説明・文脈の問い・候補の id は切れないので、先に上限から引く。
+    fixed = (
+        len(head)
+        + len(ask)
+        + len(NOT_ANSWERED)
+        + len(none)
+        + len(CONTEXT_ASK)
+        + sum(len(k) + len(v) for k, v in CONTEXT_CRITERIA.items())
+        + sum(len(k) for k in candidates)
+    )
     question, fitted = final_version.fit(question, candidates, limit - fixed)
-    questions = {"answers": choice(ask, {**fitted, NOT_ANSWERED: none})}
-    pick = picked(await _ask(client, head + question, questions), "answers", min_conf)
-    return pick if pick in candidates else None
+    questions = {
+        "answers": choice(ask, {**fitted, NOT_ANSWERED: none}),
+        "context": choice(CONTEXT_ASK, CONTEXT_CRITERIA),
+    }
+    got = await _ask(client, head + question, questions)
+    pick = picked(got, "answers", min_conf)
+    context = picked(got, "context", 0.0) or ""
+    ctx = (getattr(got, "answers", None) or {}).get("context") or {}
+    logger.debug(
+        "記憶の答えの判定：選んだ %s・文脈 %s（確信 %s）", pick, context, ctx.get("confidence")
+    )
+    return (pick if pick in candidates else None), context
 
 
 async def judge_freshness(
