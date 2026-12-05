@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 import re
@@ -24,6 +25,7 @@ from dataclasses import replace as _replace
 from datetime import datetime
 
 from ..core import fact_replace, final_version, measure, schedule_now
+from . import schedule_watch
 from ..core.completion_kind import is_spent
 from ..io.oif import Cue, Recalled, View
 from ..person_memory_manager import AGENT_SELF_ID
@@ -530,6 +532,9 @@ class Workspace:
     #: 記憶の申告（Jev が答える・記-r）の母数と照合に使う対応表＝**過去の記憶の列だけ**（出-n 4）。
     #: 直近の枠は無条件に載せたもので、大事／不要を申告させて根づきを動かす意味がない。
     verdict_map: "dict[str, str]" = field(default_factory=dict)
+    #: 今日の予定の枠（`schedule_now.today_block`・出-eg・12/05 本人の決定ア）。どの読み手の W にも頭に載せる。
+    #: 予定の道具が無い家では空。
+    today_schedule: str = ""
 
     @classmethod
     def build(
@@ -635,7 +640,7 @@ class Workspace:
             basis=self.basis,
         )
         head = self.just_returned_text
-        text = "\n\n".join(p for p in (head, recent, past) if p and p.strip())
+        text = "\n\n".join(p for p in (head, self.today_schedule, recent, past) if p and p.strip())
         # 今日の予定の行に、いまとの関係を添える（出-eg ⑦）。書き手に時刻の引き算を任せない。
         return schedule_now.annotate_now(text)
 
@@ -898,6 +903,9 @@ async def recall(
     )
     ws.returned_actions = returned
     ws.returned_lookups = returned_lookups(req)
+    # 今日の予定は思い出すかどうかに任せず毎回載せる（出-eg・12/05 本人の決定ア）。先読みの本文を DB から 1 回読む
+    # （同期の読みなので、ループを止めないよう外で回す）。
+    ws.today_schedule = schedule_now.today_block(await asyncio.to_thread(schedule_watch.fresh))
     req.recalled = list(memories)  # 調べる前に記憶の答えを探す候補（出-dv・引き直さない）
     return ws
 

@@ -28,6 +28,8 @@ TOOL = "get_family_schedule"
 DAYS = 7  # 本人の決定（2026-10-10）
 INTERVAL_SEC = 3600.0  # 1 時間に 1 回（本人の決定・メモと同じ）
 _STATE_KEY = "family_schedule"
+#: これより前に読んだ本文は、今日の予定として W に載せない（出-eg・見直しの指摘）。先読み 3 回ぶん〔仮〕。
+FRESH_SEC = 3 * INTERVAL_SEC
 #: 予定表のいちばん新しい変更の時刻の行（`calendar_mcp` が返す・知-l）。比べる本文には入れない。
 _UPDATED = "【更新】"
 _RECORD_MAX = 1500
@@ -86,6 +88,23 @@ def stored() -> "str | None":
     return None if data is None else str(data.get("body", ""))
 
 
+def fresh() -> "str | None":
+    """`FRESH_SEC` 以内に読めた本文。古い・まだ読んでいない・読めなければ None（今日の予定の枠・`schedule_now.today_block`）。
+
+    予定表が読めない日が続くと本文は前の範囲のまま残り、今日の行が 0 件になって「入っていない」と言い切ってしまう。
+    """
+    data = _state()
+    if data is None or not data.get("read_at"):
+        return None
+    try:
+        read_at = datetime.fromisoformat(str(data["read_at"]))
+    except ValueError:
+        return None
+    if (_now() - read_at).total_seconds() > FRESH_SEC:
+        return None
+    return str(data.get("body", ""))
+
+
 def _save_state(body: "str | None", newest: "datetime | None" = None) -> None:
     db = get_db()
     with db.lock:
@@ -128,10 +147,8 @@ async def check_schedule(ip) -> bool:
     before = _state() or {}
     newest = _newest_in(text)
     if body == before.get("body"):
-        if newest is not None and newest.isoformat() != before.get("newest"):
-            _save_state(
-                body, newest
-            )  # 見える予定は同じでも、変更の時刻は覚え直す（次の遅れを測るため）
+        # 見える予定は同じでも、読めた時刻（`fresh` が見る）と変更の時刻（次の遅れを測る）は覚え直す。
+        _save_state(body, newest if newest is not None else _parsed(before.get("newest")))
         return False
     content = f"家族のこれから {DAYS} 日の予定：\n{body or '予定は入っていない。'}"
     # **先に記録してから覚える**（`notes_watch` と同じ。逆だと記録で落ちたときに変化が失われる）。
@@ -140,6 +157,13 @@ async def check_schedule(ip) -> bool:
     _save_state(body, newest)
     logger.info("家族の予定を先読みした（%d 字）→ 記憶に記録した", len(body))
     return True
+
+
+def _parsed(text: "str | None") -> "datetime | None":
+    try:
+        return datetime.fromisoformat(text) if text else None
+    except ValueError:
+        return None
 
 
 def _log_lag(newest: "datetime | None", before: "str | None") -> None:

@@ -8,6 +8,9 @@
 - 今日かは月日と曜日で見る（去年の同じ月日の記録が思い出されても添えない）。明日より先の行と、予定でない行には触らない。
 - 終わりが始まり以前の時刻なら、次の日に終わる（夜をまたぐ・何日も続く予定の行は終わりの日を持たない）。
 - 前に添えた書き添えが記録に写っていたら、置き換える（二重にしない）。
+
+今日の行は、先読みした予定から毎回 W の頭に載せる（`today_block`・12/05 本人の決定ア）。09:13 の W には予定表の行が無く、
+前日の記憶の文だけから時刻を思い出していた。
 """
 
 from __future__ import annotations
@@ -65,8 +68,32 @@ def annotate(text: str, now: datetime) -> str:
     return _LINE.sub(add, text or "")
 
 
-def annotate_now(text: str) -> str:
-    """いまの時刻で `annotate` する（W を組むときに使う）。"""
+def _now() -> datetime:
     from ..store import clock
 
-    return annotate(text, clock.now_utc().astimezone(clock.local_tz()))
+    return clock.now_utc().astimezone(clock.local_tz())
+
+
+def annotate_now(text: str) -> str:
+    """いまの時刻で `annotate` する（W を組むときに使う）。"""
+    return annotate(text, _now())
+
+
+#: W の頭に置く今日の予定の見出し（12/05 本人の決定ア）。
+TODAY_HEAD = "[今日の予定（家族の予定表・1 時間ごとに読む）]"
+
+
+def today_block(body: "str | None", now: "datetime | None" = None) -> str:
+    """先読みした予定の本文（`schedule_watch.stored`）から今日の行だけを取り、いまとの関係を添えた枠にする。
+
+    読めていない（予定の道具が無い家・まだ読んでいない・読みが古い）なら空。読めたが今日の行が無ければ「今日始まる予定は
+    入っていない」と書く（書き手が予定を作らないように）。今日かは `annotate` と同じく月日と曜日で見る。予定表の行は始まりの
+    日しか持たないので、前の日から続いている予定は今日の行にならない（「今日始まる」と言うのはそのため）。
+    """
+    if body is None:
+        return ""
+    now = now or _now()
+    head = f"- {now:%m-%d}（{_WEEKDAYS[now.weekday()]}）"
+    lines = [ln for ln in body.splitlines() if ln.startswith(head)]
+    rows = annotate("\n".join(lines), now) if lines else "今日始まる予定は入っていない。"
+    return f"{TODAY_HEAD}\n{rows}"

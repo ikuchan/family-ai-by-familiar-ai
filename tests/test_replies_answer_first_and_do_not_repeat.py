@@ -20,7 +20,7 @@ def test_the_main_llm_answers_what_was_asked_first():
 
 def test_the_light_writer_keeps_greetings_short_and_does_not_repeat():
     text = arbiter._FIELD_TEXT["text"]
-    assert "あいさつ" in text and "一言" in text
+    assert "あいさつには短く" in text and "相づちには一言" in text
     assert "繰り返さない" in text
     assert "名前で呼ばない" in text
 
