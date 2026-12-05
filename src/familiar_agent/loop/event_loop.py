@@ -4254,7 +4254,8 @@ class InformationProcessing:
         check, text = getattr(decision, "heard_check", None), getattr(decision, "text", "")
         if not isinstance(check, dict) or not check or not isinstance(text, str) or not text:
             return  # 辞書でない返り（土台だけの調停の差し替え）は預けない
-        await self._paju().ask_heard({**check, "question": text})
+        # どの求めで聞き返したか（ほかの求めで話したら消す・12/05 会話の③）。
+        await self._paju().ask_heard({**check, "question": text, "request": self._req.request_id})
         logger.info("event-loop 聞き取りの確認を預けた：%s", check.get("action"))
 
     def _confirming(self) -> bool:
@@ -4814,6 +4815,9 @@ class InformationProcessing:
         # 自分から話しかけた声かは、声の前に読む。声のあいだに次の求めが始まると `_req` が書き換わる（出-ee・見直しの指摘）。
         # 録音の声（時間切れの一言）は話しかけに数えない。
         talked = self._talking() and not device and not recording
+        asking = (
+            self._req.request_id
+        )  # 同じ理由で、どの求めの声かも声の前に読む（聞き返しの見立てを消すか・出-eg）
         # `recording`＝録音済みの声で言う（時間切れの一言・環-aw 第 1 段 項目 8）。門と電子音と状態図は声と同じに通す。
         if not await self._say_aloud(
             text, careful=self._careful_voice(branch), recording=recording
@@ -4821,6 +4825,8 @@ class InformationProcessing:
             logger.warning("event-loop 録音 %s を鳴らせなかったので、黙って閉じる", recording)
             return text, "沈黙"
         self._note_suggestion_offered(text)
+        # 聞き返したあと、ほかの求めで話したら、次の「はい」はそれへの答え。見立ては預からない（12/05 会話の③）。
+        await self._paju().drop_heard_outside(asking)
         self._note_self_talk(talked)
         self._stamp_said()
         await self._extend_window_for_conversation()  # 返事から窓の長さぶん（出-as 段 4）

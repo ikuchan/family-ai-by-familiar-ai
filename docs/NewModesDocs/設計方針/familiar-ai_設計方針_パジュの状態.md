@@ -291,7 +291,7 @@ stateDiagram-v2
 | `confirm_asked` | 確認を置いたとき（`ask_confirm`。タイマーとアラームの道具が `agent.ask_confirm` を待つ） | なし、申し出、聞き返し → 確認 |
 | `offer_made` | 申し出を預けたとき（`make_offer`。発話前の検査が申し出で終わると読んだ返事と、深く調べるかの問い） | なし、確認、聞き返し → 申し出 |
 | `heard_asked` | 見立てつきの聞き返しを預けたとき（`ask_heard`） | なし、確認、申し出 → 聞き返し |
-| `answer_cleared` | 答えを使ったとき（`take_confirm`、`take_offer`、`take_heard`、`drop_offer`）、確認の 300 秒と聞き返しの 30 秒が切れたとき、申し出を窓か求めで戻すとき | 確認、申し出、聞き返し → なし |
+| `answer_cleared` | 答えを使ったとき（`take_confirm`、`take_offer`、`take_heard`、`drop_offer`）、聞き返した求めと違う求めでパジュが話したとき（`drop_heard_outside`・出-eg）、確認の 300 秒と聞き返しの 30 秒が切れたとき、申し出を窓か求めで戻すとき | 確認、申し出、聞き返し → なし |
 | `gate_opened` | 写す口（`copy_gate`）が、持ち主の理由が空だと読んだとき | 音楽の言葉だけ通す、タイマーの言葉だけ通す → 開いている |
 | `music_gated` | 写す口が、持ち主の理由が `MUSIC_GATE_REASON` だと読んだとき | 開いている、タイマーの言葉だけ通す → 音楽の言葉だけ通す |
 | `timer_gated` | 写す口が、持ち主の理由がそれ以外（タイマーの名前）だと読んだとき | 開いている、音楽の言葉だけ通す → タイマーの言葉だけ通す |

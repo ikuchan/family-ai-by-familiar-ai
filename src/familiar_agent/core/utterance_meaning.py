@@ -176,6 +176,8 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
     "deny": (),
     "accepted_check": ("state_light", *_COMMON),
     "music": ("play_music", "stop_music", "next_track", "music_volume", "music_now", *_COMMON),
+    # 考えて返すは、いまの時刻・掛けたアラームの時刻を尋ねられたとき（12/05 09:13「今何時かわかってる?」は答える動作が無く
+    # 聞き返し、見立てのアラームを預けて「はい」で掛けた。jev-1.14.0 で答えるを選び、掛ける・止める頼みは変わらなかった）。
     "time": (
         "set_timer",
         "cancel_timer",
@@ -185,6 +187,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
         "cancel_alarm",
         "start_stopwatch",
         "stop_stopwatch",
+        "reply_full",
         *_COMMON,
     ),
     # 黙る（`silent`）は並べない（出-cn）。「黙って」と字面が合い、黙る依頼より選ばれた（実験 3 で外すと 18 回中 18 回 quiet）。
@@ -393,7 +396,15 @@ def guess_action(meaning: "dict[str, Any]", action: "dict[str, Any] | None") -> 
         for k, p in _probs(action).items()
         if k in ACTIONS and k not in _COMMON and k != "pass"
     ]
-    return max(acts, key=lambda kv: kv[1])[0] if acts else ""
+    if not acts:
+        return ""
+    # 返す側は和で比べる（`decide` と同じ）。和がほかの動作にまされば、はいで返す動作を投げ、低い動作（12/05 09:13 の
+    # 頼まれていないアラーム）を預けない。
+    answering = [(k, p) for k, p in acts if k in _ANSWERS]
+    others = [p for k, p in acts if k not in _ANSWERS]
+    if answering and sum(p for _k, p in answering) >= max(others, default=0.0):
+        return max(answering, key=lambda kv: kv[1])[0]
+    return max(acts, key=lambda kv: kv[1])[0]
 
 
 def without(answer: "dict[str, Any] | None", key: str) -> "dict[str, Any]":

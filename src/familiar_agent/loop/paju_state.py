@@ -1013,6 +1013,17 @@ class PajuState(StateChart):
         """申し出だけを消す（申し出でない返事を話した・出-dj）。ほかの問いには触らない。"""
         await self._take("offer")
 
+    async def drop_heard_outside(self, request: "str | None") -> None:
+        """パジュがほかの求めで話したら、聞き返しの見立てを消す（12/05 09:14 の頼まれていないアラーム）。
+
+        「はい」は、パジュがいちばん最後に言ったことへの答えとして読む。聞き返した求めのなかで話した声（聞き返しそのもの）は
+        残す。文で比べないのは、声にするまでに文が整えられることがあるため。
+        """
+        q = self.question
+        if q is not None and q.kind == "heard" and (q.content or {}).get("request") != request:
+            await self._take("heard")
+            logger.info("状態図 聞き返しのあとに別のことを話したので、聞き返しの見立てを消した")
+
     async def take_heard(self) -> "dict | None":
         """聞き返しの見立てを取り出す（使っても使わなくても消す）。30 秒を過ぎていれば None（決定ラ）。"""
         q = await self._take("heard")

@@ -151,3 +151,31 @@ def test_music_takes_the_likeliest_action_whatever_its_confidence():
     """音楽の 2 回目は見込みを見ない（出-cf・10/14 00:46 に「ストップ」を確信度不足で聞き返した・本人の決定ウ）。"""
     got = um.decide(_a("music", 0.9), _a("stop_music", 0.45))
     assert got.final == "stop_music"
+
+
+def test_asking_the_time_is_answered_not_asked_back():
+    """いまの時刻を聞かれたら答える（12/05 09:13「…今何時かわかってる?」を時間の依頼と読み、答える動作が無いので聞き返し、
+    見立てのアラームを預けた。本人「全部」直す）。時間の意味の動作に「考えて返す」を並べる（jev-1.14.0 で 2 回とも答えるを
+    選び、タイマー・アラームの頼み 6 文は変わらなかった）。"""
+    assert "reply_full" in um.ACTIONS_BY_MEANING["time"]
+    got = um.decide(_a("time", 0.96), _a("reply_full", 0.6))
+    assert got.final == "reply_full"
+    # 聞き返しに倒れても、返す側の和がまされば、はいで返す（元の問いに答える）。低いアラームは預けない。
+    split = {
+        "choice": "ask_back",
+        "confidence": 0.3,
+        "probabilities": {
+            "ask_back": 0.3,
+            "reply_full": 0.24,
+            "reply_light": 0.2,
+            "set_alarm": 0.26,
+        },
+    }
+    assert um.guess_action(_a("time", 0.96), split) == "reply_full"
+    # **反証の側**：掛ける頼みがまされば、いままでどおりその動作を預ける。
+    timer = {
+        "choice": "ask_back",
+        "confidence": 0.4,
+        "probabilities": {"ask_back": 0.4, "set_timer": 0.5, "reply_full": 0.1},
+    }
+    assert um.guess_action(_a("time", 0.96), timer) == "set_timer"
