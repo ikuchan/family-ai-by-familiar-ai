@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from dataclasses import replace as _replace
 from datetime import datetime
 
-from ..core import fact_replace, final_version, measure
+from ..core import fact_replace, final_version, measure, schedule_now
 from ..core.completion_kind import is_spent
 from ..io.oif import Cue, Recalled, View
 from ..person_memory_manager import AGENT_SELF_ID
@@ -574,9 +574,12 @@ class Workspace:
         窓の中では、窓が開く前のやりとりが [直近のやりとり] ではなく記憶の列に出る（本人の決定ア）。その id でも記憶の
         申告を受けられるよう、対応表を窓の見え方で組み直す（直近として外していた id が、記憶の列の id になる）。
         """
-        self.window_talk = talk.render() if talk is not None else None
+        # 窓の会話の行にも、今日の予定の関係を添える（W と別に渡るので・出-eg ⑦）。
+        self.window_talk = schedule_now.annotate_now(talk.render()) if talk is not None else None
         self.window_ids = frozenset(talk.ids) if talk is not None else frozenset()
-        self.window_blocks = talk.blocks() if talk is not None else ()
+        self.window_blocks = (
+            tuple(schedule_now.annotate_now(b) for b in talk.blocks()) if talk is not None else ()
+        )
         if talk is None:
             return
         rows, _text, _ids = self._recent(max(self.n_arbiter, self.n_main), talk=False)
@@ -632,7 +635,9 @@ class Workspace:
             basis=self.basis,
         )
         head = self.just_returned_text
-        return "\n\n".join(p for p in (head, recent, past) if p and p.strip())
+        text = "\n\n".join(p for p in (head, recent, past) if p and p.strip())
+        # 今日の予定の行に、いまとの関係を添える（出-eg ⑦）。書き手に時刻の引き算を任せない。
+        return schedule_now.annotate_now(text)
 
     @property
     def for_arbiter(self) -> str:
