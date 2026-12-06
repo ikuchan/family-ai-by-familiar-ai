@@ -325,6 +325,10 @@
 | 端末のアプリ | — | Android Debug Bridge | adb | 機体から USB などで端末へアプリを入れ、通信をつなぐ道具。`adb reverse` は、端末の番地への通信を機体へ回す。 |
 | 端末のアプリ | — | OkHttp | — | 端末のアプリが機体の端末の口へ WebSocket でつなぐための部品（4.12.0・2026-11-25 本人の承認）。つなぐときに Origin を付けない。 |
 | 端末のアプリ | — | density-independent pixel | dp | 画面の細かさに依らない長さの単位。短い辺が 600 dp 以上の端末をタブレットとして並べる（課題9 §8.5）。 |
+| 端末のアプリ | — | Live API | — | Gemini の、声で続けて話すための口。短い期限の鍵（ephemeral tokens）はいまこの口にだけ使える（課題9 §9）。パジュの声は別の口（文を渡して音を受ける `generateContent`）で作っている。 |
+| 端末のアプリ | — | Firebase AI Logic | — | 端末から Gemini を、鍵をアプリに入れずに呼ぶための Google の仕組み（課題9 §9・使うかは未定）。 |
+| 端末のアプリ | — | App Check | — | Firebase で、呼んできたのが本物のアプリかを確かめる仕組み。Android の確かめ役は Play Integrity（ストアを通して入れたかなどを見る）か reCAPTCHA Enterprise（課題9 §9）。 |
+| 端末のアプリ | — | Secure Hash Algorithm 1 | SHA-1 | 決まった長さの指紋を作る計算の一つ。Gemini の鍵をアプリに絞るとき、アプリの署名の指紋に使う（課題9 §9）。 |
 | 知覚 | — | WirePlumber | — | 家の音の仕組み（PipeWire）で、機器の使い方の設定と既定の出口を決める部品。設定を覚えたファイルは `~/.local/state/wireplumber/`。 |
 | 知覚 | — | pro-audio | — | WirePlumber での機器の使い方の設定の一つ。機器の口をそのまま出す。YAMAHA YVC-300 では、2026-11-14 の再起動のあと、選べるのが `off` とこれだけだった（知-bv）。 |
 | 知覚 | fp16 | float16 | — | 16 ビットの浮動小数。数の幅が狭く、Ruri では一部の記録が数にならない値（nan）になったので使わない（記-y・`根拠台帳` §68）。 |
