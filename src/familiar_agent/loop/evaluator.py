@@ -41,6 +41,8 @@ Speaker: {user}
 Agent: {agent}
 
 One sentence only."""
+# 日本語の一文は 80 トークンに収まらないことがあり、7 日で 4 件に 1 件が途中で切れて記憶になった（2026-12-06）。
+SUMMARY_MAX_TOKENS = 200
 
 
 class Evaluator:
@@ -120,7 +122,7 @@ class Evaluator:
                 user=user_input[:200],
                 agent=agent_response[:200],
             ),
-            max_tokens=80,
+            max_tokens=SUMMARY_MAX_TOKENS,
             system=self._stance(_Stance.PAJU),
         )
         return result or agent_response[:100]
