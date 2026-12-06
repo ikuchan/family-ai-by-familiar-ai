@@ -34,13 +34,22 @@ def _get_model() -> Any:
     except ImportError:
         logger.debug("speechbrain 未インストール。話者同定を飛ばす")
         return None
+    from ..core.model_resource import _HF_LOAD_LOCK, _restore_default_dtype
+
     try:
         # CPU に置く（知-ae）：Whisper と GPU を取り合わない。ECAPA は小さく、1.5 秒の区切りなら CPU で足りる見込み。
-        _MODEL = EncoderClassifier.from_hparams(
-            source="speechbrain/spkrec-ecapa-voxceleb",
-            savedir=str(_MODEL_DIR),
-            run_opts={"device": "cpu"},
-        )
+        # ほかのモデルと同じ錠の中で読み、重みを float32 にそろえる（出-dr の続き・2026-12-06）。12/04 の起動では、別の
+        # スレッドで bf16 のモデルを読んでいる最中に読んだとみられ、声の特徴が 873 回続けて取れなかった。
+        with _HF_LOAD_LOCK:
+            try:
+                model = EncoderClassifier.from_hparams(
+                    source="speechbrain/spkrec-ecapa-voxceleb",
+                    savedir=str(_MODEL_DIR),
+                    run_opts={"device": "cpu"},
+                )
+            finally:
+                _restore_default_dtype("ECAPA-TDNN")
+        _MODEL = model.float()
         logger.info("ECAPA-TDNN ロード完了")
         return _MODEL
     except Exception as e:

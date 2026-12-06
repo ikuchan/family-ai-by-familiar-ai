@@ -223,7 +223,7 @@ flowchart TD
   DIF -->|10| C
   DIF -->|25| CORE
   DIF -->|10| O
-  DIF -->|5| RES
+  DIF -->|6| RES
   DIF -->|1| SS
   DIF -->|1| UI
   GMD -->|2| BOOT
