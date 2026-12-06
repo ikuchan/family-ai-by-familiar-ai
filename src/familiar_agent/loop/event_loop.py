@@ -193,6 +193,23 @@ _NEVER_HELD_KINDS = ("会話入力",)
 #: 目と首。`look` は首を向けたあとその場で 1 枚撮るので、帰りは `see` と同じ扱い
 #: （誰が出したかを控え、出した側が判断し、写真と見た印を残す・2026-09-16）。
 _CAMERA_ACTIONS = ("see", "look")
+#: 合間の反応へのひとことを軽量LLM に書かせる文（環-bd 段 2）。
+GAP_REPLY_PROMPT = """\
+家族に聞かれたこと：{asked}
+さっき調べながら途中まで答えたこと：{said}
+いま家族が言ったこと：{reaction}
+すること：{task}
+声にするひとことを、話し言葉で 40 字以内で書く。まだ分からないことは言わない。
+書くのは次の形だけ：
+言う：（ひとこと）
+{query_line}"""
+#: 合間の反応で調べ直したとき、置き換えた調べものに付ける結果（環-bd 段 2）。
+REPLACED_BY_REACTION = "（言い直されたので、この調べものはやめて調べ直した）"
+GAP_TASKS = {
+    "軽く返す": "調べものは続けたまま、軽く返す（あいづちか短い返事）。",
+    "調べものを止める": "調べるのをやめて、やめたことを短く伝える。",
+    "調べ直す": "いまの言葉に合わせて調べ直す。調べ直すことを短く伝え、調べる問い（検索の語）も書く。",
+}
 #: 外へ調べる動作。結果が届いたあとなら、続けて調べる前に分かったところまでを話す（環-bd 段 1）。
 _WEB_LOOKUPS = ("search_deferred", "fetch_deferred", "deep_research")
 #: 長すぎる最終版の要約を主LLM に頼む文（記-t 段 1・本人の決定：O の最大に入らなければフルLLM が要約する）。
@@ -2748,6 +2765,7 @@ class InformationProcessing:
         self._req.cue_played = False
         self._req.skills = []  # 窓の外で選んだスキルは、その求めのあいだだけ（環-au）
         self._req.accepted_offer = ""  # 器は求めをまたいで使い回す（出-dj）
+        self._req.said_on_the_way = []  # 閉じる所に届かなかった求めのひとことを持ち越さない（環-bd 段 2）
         self._req.trigger_kind = kind
         # 人が言った瞬間（タイマーの起点・知-n）。寝ていて待つときも、待つ前に取る（「3 分後」を内省の長さだけ遅らせない）
         self._req.began_at = datetime.now(timezone.utc)
@@ -3135,6 +3153,7 @@ class InformationProcessing:
         self._req.lookups.clear()
         self._req.cue = ""
         self._req.told_unsaid = []
+        self._req.said_on_the_way = []
         self._req.added = []
         self._req.added_rang = set()
         self._req.draft = ""
@@ -3750,7 +3769,7 @@ class InformationProcessing:
                     # 調べもの中の入力は、名前があってもなくても、新しい求めを始めず前の求めに添える（出-au 段 3、環-aw 決定ホ）。
                     # ここへ来るのは会話の求めのときだけ（情動・機器の求めのあいだは `_take_trigger` が待たせる・決定ア。
                     # 話しかけない求めは上で打ち切ってあるので、飛んでいるものは無い・決定ジ）。
-                    await self._attach_to_request(trigger)
+                    await self._join_request(trigger)
                 elif trigger.kind == "会話入力":
                     logger.debug("event-loop 駆動体が会話入力を受領")
                     await self._begin_utterance(trigger)
@@ -3818,6 +3837,117 @@ class InformationProcessing:
         self._req.draft = draft
         logger.info("event-loop 言い足されたことで考え直す（%d 件）", len(waiting))
         return await self._iterate()
+
+    async def _join_request(self, trigger: "Trigger") -> None:
+        """調べもの中の求めに届いた言葉。途中のひとことのあとの合間ならすぐ応じ（環-bd 段 2）、そうでなければ言い足しにする。
+
+        合間は、途中のひとことのあと、主LLM が考えていない（外へ調べた結果だけを待っている）あいだ。主LLM が考えている
+        あいだの言葉は、いままでどおり言い足しにして、主LLM が読む。
+        """
+        thinking = any(lk.in_flight and lk.action == "主LLM" for lk in self._req.lookups)
+        if self._req.said_on_the_way and not thinking:
+            await self._react_in_gap(trigger)
+        else:
+            await self._attach_to_request(trigger)
+
+    async def _judge_reaction(self, text: str) -> str:
+        agent = self._agent
+        return await jev_judges.judge_reaction(
+            getattr(agent, "_jev", None),
+            asked=self._req.utterance or self._req.cue,
+            said="\n".join(self._req.said_on_the_way),
+            reaction=text,
+            min_conf=float(getattr(agent.config, "jev_confidence_min", 0.6)),
+            me=self._me(),
+        )
+
+    async def _react_in_gap(self, trigger: "Trigger") -> None:
+        """途中のひとことのあとの合間に届いた反応に、主LLM を呼ばずにすぐ応じる（環-bd 段 2・2026-12-06 本人の決定）。
+
+        反応はいつも言い足しとして求めに残す（返りが届いたとき主LLM が W で読む）。応じ方は Jev が選ぶ：黙って待つ
+        （倒し先）・軽く返す・調べものを止める（言って閉じる）・調べ直す（飛んでいる調べものを外し、新しい問いで調べる）。
+        声にする文と問いは軽量LLM が書く（`_write_gap_reply`）。
+        """
+        await self._attach_to_request(trigger)
+        gen = self._request_generation
+        kind = await self._judge_reaction(trigger.query)
+        if kind == jev_judges.REACT_WAIT or gen != self._request_generation:
+            return
+        say, query = await self._write_gap_reply(kind, trigger.query)
+        if gen != self._request_generation:
+            return
+        if kind == jev_judges.REACT_RESEARCH:
+            in_flight = [
+                lk for lk in self._req.lookups if lk.in_flight and lk.action in _WEB_LOOKUPS
+            ]
+            if not query or not in_flight:
+                logger.info(
+                    "event-loop 調べ直せない（問い %d 字・飛んでいる調べもの %d 件）ので、そのまま待つ",
+                    len(query),
+                    len(in_flight),
+                )
+                return
+            # 置き換える調べものは器を残して閉じる（数と番号を保つ・上限を超えない）。返りは届いても捨てる（台帳から外れる）。
+            for lk in in_flight:
+                lk.result = REPLACED_BY_REACTION
+            self._ledger.close_request(in_flight, state=_intents.CLOSED)
+            self._start_lookup(
+                self._req.utterance or self._req.cue, {"query": query}, action="search_deferred"
+            )
+            logger.info(
+                "event-loop 合間の反応で調べ直す（置き換えた調べもの %d 件）", len(in_flight)
+            )
+        spoken, outcome = "", "沈黙"
+        if say:
+            violation, _verdicts = await self._speech_check_violation(say, "", [], w_id_map={})
+            if violation:
+                logger.info(
+                    "event-loop 合間の反応へのひとことを検査が止めたので言わない：%s", violation
+                )
+            elif gen == self._request_generation:
+                spoken, outcome = await self._speak(say)
+        if gen != self._request_generation:
+            return
+        if kind == jev_judges.REACT_STOP:
+            # 言えても言えなくても、止めてと言われた調べものは止めて閉じる。遅れて届いた返りは捨てる。
+            logger.info("event-loop 合間の反応で調べものを止めて閉じる")
+            said = (spoken or say) if outcome == "発話" else ""
+            await self._finish(said, [], "発話" if said else "沈黙", gen=gen)
+            return
+        if outcome == "発話":
+            await self._record_said(spoken or say)
+        await self._to_state("looking_resumed")  # 頭は返りを待っているへ（耳は聞いたまま）
+
+    async def _write_gap_reply(self, kind: str, reaction: str) -> "tuple[str, str]":
+        """合間の反応へのひとこと（と、調べ直すなら問い）を軽量LLM に書かせる。失敗・時間切れは空。"""
+        agent, req = self._agent, self._req
+        prompt = GAP_REPLY_PROMPT.format(
+            asked=req.utterance or req.cue or "（分からない）",
+            said="\n".join(req.said_on_the_way),
+            reaction=reaction,
+            task=GAP_TASKS[kind],
+            query_line="調べる：（検索の問い）" if kind == jev_judges.REACT_RESEARCH else "",
+        )
+        logger.info("event-loop 合間の反応へのひとことを頼む（%s・%d 字）", kind, len(prompt))
+        logger.debug("event-loop 合間の反応の頼み：%s", prompt)
+        try:
+            from ..core.context_parts import Stance
+
+            reply = await wait_within(
+                agent._utility_backend.complete(
+                    prompt, 200, system=agent._stance_context(Stance.PAJU)
+                ),
+                float(agent.config.timeout_answer_wait_sec),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.warning("event-loop 合間の反応へのひとことを書けなかった", exc_info=True)
+            return "", ""
+        text = str(reply or "")
+        say = re.search(r"言う[：:]\s*(.+)", text)
+        query = re.search(r"調べる[：:]\s*(.+)", text)
+        return (say.group(1).strip() if say else ""), (query.group(1).strip() if query else "")
 
     async def _attach_to_request(self, trigger: "Trigger") -> None:
         """入力を、調べもの中の求めに添える（出-au 段 3・`設計方針_判定の段` §2.4）。名前があっても添える（環-aw 決定ホ）。
@@ -7093,8 +7223,8 @@ class InformationProcessing:
         """調べながら話す（環-bd 段 1・2026-12-06 本人の決定）：続けて調べる前に、分かったところまでを声にする。
 
         発話前の検査に通し、違反なら声にせず捨てる（言い直しは投げない。続きの調べもので答え直せる）。声になったら
-        答えの記録と窓の会話に足す（`_record_said`）。話し終えたら `looking_resumed` で、頭は返りを待っているへ、耳は
-        考えているあいだ聞かないへ戻す（段 1 は聞き方を変えない）。端末の求めと、声にできない求めでは言わない。
+        答えの記録と窓の会話に足す（`_record_said`）。話し終えたら `looking_resumed` で頭は返りを待っているへ戻り、耳は
+        聞いたまま、合間に届いた反応を受ける（段 2・`_react_in_gap`）。端末の求めと、声にできない求めでは言わない。
         """
         if self._req_device() or self._never_speaks() or self._delivery_block_reason():
             # 端末の求め（端末は最初の say を答えとして受ける）と、声にできない求めでは、途中のひとことは言わない。
@@ -7115,13 +7245,14 @@ class InformationProcessing:
         await self._record_said(spoken or text, aborted=aborted)
         if aborted:
             return
+        self._req.said_on_the_way.append(spoken or text)  # 合間の反応にすぐ応じる印（段 2）
         if verdicts is not None:
             # 言った「言いたかったこと」は、閉じるときに畳む（`_finish` の `_fold_told`・出-as 段 7）。
             self._req.told_unsaid = [
                 *self._req.told_unsaid,
                 *unsaid.told(verdicts, decision.w_id_map, decision.memories),
             ]
-        # 頭は返りを待っているへ、耳は考えているあいだ聞かないへ戻る（聞き方はいまのまま）。
+        # 頭は返りを待っているへ戻る。耳は聞いたまま、合間の反応を受ける（段 2）。
         await self._to_state("looking_resumed")
         logger.info("event-loop 調べながら、分かったところまで話した（%d 字）", len(text))
 
@@ -7222,6 +7353,7 @@ class InformationProcessing:
         self._ledger.close_request(self._req.lookups, state=_intents.CLOSED)
         self._req.lookups.clear()
         self._req.told_unsaid = []
+        self._req.said_on_the_way = []
         self._req.added = []
         self._req.added_rang = set()
         self._req.draft = ""

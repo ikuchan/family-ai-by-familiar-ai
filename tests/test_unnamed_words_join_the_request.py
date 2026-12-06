@@ -60,8 +60,9 @@ def test_words_during_a_lookup_join_the_request():
 
 
 def test_the_driver_attaches_instead_of_starting_a_request():
-    src = inspect.getsource(InformationProcessing._drive)
-    assert "_attach_to_request" in src
+    # 駆動体は `_join_request` へ渡し、合間でなければ言い足しにする（環-bd 段 2 で 1 段挟んだ）。
+    assert "_join_request" in inspect.getsource(InformationProcessing._drive)
+    assert "_attach_to_request" in inspect.getsource(InformationProcessing._join_request)
 
 
 def test_words_during_the_main_llm_still_wait():

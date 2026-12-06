@@ -99,14 +99,12 @@ def test_the_spoken_answer_is_recorded_in_one_place():
     assert "self._record_said(" in inspect.getsource(InformationProcessing._say_on_the_way)
 
 
-def test_after_the_words_the_head_waits_and_the_ear_is_closed_again():
-    """段 1 は聞き方を変えない（見直しの指摘）。話し終えると耳は聞くへ戻るので、続きの返りを待つあいだはまた閉じる。"""
+def test_after_the_words_the_head_waits_for_the_next_return():
+    """話し終えたら、頭は返りを待っているへ戻る。耳は聞いたまま（段 2 で合間の反応を受ける・`test_reactions_between_words`）。"""
     from tests.test_paju_state import _ids, _run as _fire
 
-    sm = _fire("request_opened", "decide_began", "speech_began", "speech_ended")
-    assert not sm.is_deaf()  # 話し終えた直後（書き留めている）
     sm = _fire("request_opened", "decide_began", "speech_began", "speech_ended", "looking_resumed")
-    assert sm.is_deaf() and {"thinking", "awaiting"} <= _ids(sm)
+    assert {"thinking", "awaiting"} <= _ids(sm)
 
 
 def test_the_words_send_the_state_back_to_looking():

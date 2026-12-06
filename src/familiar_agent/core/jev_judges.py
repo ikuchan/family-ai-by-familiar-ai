@@ -102,6 +102,41 @@ async def judge_rethink(
     return verdict
 
 
+#: 調べながら話した合間の反応にどう応じるか（環-bd 段 2・2026-12-06 本人の決定）。倒し先は「黙って待つ」。
+REACT_LIGHT = "軽く返す"
+REACT_STOP = "調べものを止める"
+REACT_RESEARCH = "調べ直す"
+REACT_WAIT = "黙って待つ"
+_REACT = {"light": REACT_LIGHT, "stop": REACT_STOP, "research": REACT_RESEARCH, "wait": REACT_WAIT}
+
+
+async def judge_reaction(
+    client, *, asked: str, said: str, reaction: str, min_conf: float, me: "str | None" = None
+) -> str:
+    """途中まで答えて続けて調べている合間に、人が言ったことにどう応じるか（環-bd 段 2）。倒し先は「黙って待つ」。"""
+    me = me or _fallback_me()
+    state = (
+        f"[人が聞いたこと]\n{asked}\n\n"
+        f"[家のロボット（{me}）が、調べながら途中まで答えたこと]\n{said}\n\n"
+        f"[ロボットはまだ続けて調べている。そこへ人が言ったこと]\n{reaction}"
+    )
+    questions = {
+        "react": choice(
+            "人がいま言ったことに、ロボットはどう応じるか",
+            {
+                "light": "軽く返す。あいづち、感想、短い問いかけなどで、調べている中身は変えずに一言返せばよい",
+                "stop": "調べるのをやめる。人が、もういい、分かった、やめて、と言っている",
+                "research": "調べ直す。人が、聞きたいことを正した、変えた、絞った（日付、相手、場所など）",
+                "wait": "黙って待つ。ロボット宛てでない話、意味の取れない声、返事のいらない言葉",
+            },
+        )
+    }
+    pick = picked(await _ask(client, state, questions), "react", min_conf)
+    verdict = _REACT.get(pick or "", REACT_WAIT)
+    logger.info("Jev 判定 合間の反応：%s", verdict)
+    return verdict
+
+
 async def judge_confirm_answer(
     client, *, question: str, text: str, min_conf: float, me: "str | None" = None
 ) -> str:
