@@ -10,6 +10,7 @@ inductive Ev where
   | «request_closed»
   | «speech_ended»
   | «woke»
+  | «looking_resumed»
   | «limit_reached»
   | «window_opened»
   | «tentative_called»
@@ -41,7 +42,7 @@ inductive Ev where
   | «neck_ended»
   deriving DecidableEq, Repr
 
-def Ev.all : List Ev := [.«request_opened», .«quiet_request_opened», .«sleep_began», .«speech_began», .«request_closed», .«speech_ended», .«woke», .«limit_reached», .«window_opened», .«tentative_called», .«window_lapsed», .«tentative_lapsed», .«tentative_dropped», .«confirm_asked», .«offer_made», .«heard_asked», .«answer_cleared», .«music_gated», .«timer_gated», .«gate_opened», .«ring_began», .«ring_ended», .«song_began», .«song_quieted», .«song_ended», .«song_restored», .«silence_began», .«silence_ended», .«thinking_cue_began», .«cue_began», .«voice_began», .«thinking_cue_ended», .«cue_ended», .«voice_ended», .«neck_began», .«neck_ended»]
+def Ev.all : List Ev := [.«request_opened», .«quiet_request_opened», .«sleep_began», .«speech_began», .«request_closed», .«speech_ended», .«woke», .«looking_resumed», .«limit_reached», .«window_opened», .«tentative_called», .«window_lapsed», .«tentative_lapsed», .«tentative_dropped», .«confirm_asked», .«offer_made», .«heard_asked», .«answer_cleared», .«music_gated», .«timer_gated», .«gate_opened», .«ring_began», .«ring_ended», .«song_began», .«song_quieted», .«song_ended», .«song_restored», .«silence_began», .«silence_ended», .«thinking_cue_began», .«cue_began», .«voice_began», .«thinking_cue_ended», .«cue_ended», .«voice_ended», .«neck_began», .«neck_ended»]
 
 inductive Head where
   | «idle»
@@ -81,6 +82,7 @@ def Listening.all : List Listening := [.«hearing», .«deaf»]
 def Listening.step («is_sleeping» : Bool) («silenced_outside» : Bool) («is_head_idle» : Bool) : Listening → Ev → Option Listening
   | .«hearing», .«request_opened» => if !«is_sleeping» then some .«deaf» else none
   | .«hearing», .«speech_began» => some .«deaf»
+  | .«hearing», .«looking_resumed» => some .«deaf»
   | .«deaf», .«speech_ended» => some .«hearing»
   | .«deaf», .«request_closed» => some .«hearing»
   | .«deaf», .«limit_reached» => some .«hearing»

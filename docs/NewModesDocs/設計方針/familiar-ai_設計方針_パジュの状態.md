@@ -147,7 +147,7 @@ stateDiagram-v2
         --
         state 耳 {
             state 考えているあいだ {
-                聞いている --> 聞かない : request_opened（頭が寝ていなければ）、speech_began
+                聞いている --> 聞かない : request_opened（頭が寝ていなければ）、speech_began、looking_resumed
                 聞かない --> 聞いている : speech_ended、request_closed、limit_reached
             }
             --
@@ -239,6 +239,7 @@ stateDiagram-v2
 | `recall_began`、`decide_began`、`wait_began`、`check_began`、`note_began` | メインのループの段に入るとき | 考えているの中で、その子へ移る | 移らない |
 | `speech_began` | 答えの声を出し始めるとき | 考えている → 答えを言っている | 聞いている → 聞かない |
 | `speech_ended` | 答えの声を言い終えたとき（再生に失敗したときも） | 答えを言っている → 書き留めている | 聞かない → 聞いている |
+| `looking_resumed` | 調べながら話したひとことを言い終え、続きの返りを待つとき（`_say_on_the_way`、環-bd 段 1、2026-12-06） | 考えているの中で、返りを待っているへ移る | 聞いている → 聞かない（段 1 は聞き方を変えない。決定ト） |
 | `request_closed` | 求めを閉じたとき。例外や中断で閉じる所に届かなかったときも送る（`_hear_again`） | 何もしていないへ | 聞かない → 聞いている |
 | `limit_reached` | 考えているが上限に届いたとき、電子音を鳴らせなかったとき | 移らない | 聞かない → 聞いている |
 

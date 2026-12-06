@@ -193,6 +193,8 @@ _NEVER_HELD_KINDS = ("会話入力",)
 #: 目と首。`look` は首を向けたあとその場で 1 枚撮るので、帰りは `see` と同じ扱い
 #: （誰が出したかを控え、出した側が判断し、写真と見た印を残す・2026-09-16）。
 _CAMERA_ACTIONS = ("see", "look")
+#: 外へ調べる動作。結果が届いたあとなら、続けて調べる前に分かったところまでを話す（環-bd 段 1）。
+_WEB_LOOKUPS = ("search_deferred", "fetch_deferred", "deep_research")
 #: 長すぎる最終版の要約を主LLM に頼む文（記-t 段 1・本人の決定：O の最大に入らなければフルLLM が要約する）。
 #: 時刻の頭は機械が付けるので、ここでは渡さない。
 _FINAL_SUMMARY_PROMPT = (
@@ -4377,13 +4379,19 @@ class InformationProcessing:
                 return await self._rethink(draft)
 
         if lookup_tc is not None:
-            # 調べものと一緒の `say` は声にしない（出-aq 段 7）。待たせる間は合図の声と電子音が受ける。
+            # 調べものと一緒の `say` は、まだ何も返っていなければ声にしない（出-aq 段 7）。待たせる間は合図の声と電子音が
+            # 受ける。外へ調べた結果が届いたあとなら、分かったところまでを声にしてから続けて調べる（環-bd 段 1）。
             if lookup_tc.name in _CAMERA_ACTIONS:
                 self._req.see_by = "主LLM"
+            so_far = str(say_tc.input.get("text", "")).strip() if say_tc is not None else ""
+            speak_now = bool(so_far) and lookup_tc.name in _WEB_LOOKUPS and self._lookup_returned()
+            # 先に投げてから話す。話すあいだに調べものが進む。
             self._start_lookup(
                 utterance or self._req.cue, dict(lookup_tc.input), action=lookup_tc.name
             )
             logger.info("event-loop 出力=%s（続きは完了で起きる）", lookup_tc.name)
+            if speak_now:
+                await self._say_on_the_way(so_far, decision)
             return ""
 
         if say_tc is not None:
@@ -7032,6 +7040,91 @@ class InformationProcessing:
                     self._req.request_id, self._agent._memory.LOOKUP_STARTED_NOTE
                 )
 
+    async def _write_said(
+        self, content: str, direction: str, perspective: dict, *, aborted: bool
+    ) -> "str | None":
+        """言った・言わなかった文を、いまの求めの子として O に書く（打ち切られた求めなら親を付けない）。書けなければ None。"""
+        with contextlib.suppress(Exception):
+            return await self._agent._oif.write(
+                MI(
+                    id="",
+                    content=content[:500],
+                    timestamp=None,
+                    direction=direction,
+                    parent_id=None if aborted else self._req.request_id,
+                ),
+                **perspective,
+            )
+        return None
+
+    async def _record_said(self, text: str, *, aborted: bool = False) -> "str | None":
+        """声になった答えを「自分が答えた」として O に書き、窓の会話とこの求めの記録に足す（返りは書いた id）。
+
+        閉じるとき（`_finish`）と、調べながら話した途中の声（`_say_on_the_way`・環-bd 段 1）の 1 か所。途中の声も次の反復の
+        W に載り、閉じたあとのやりとりに入る。打ち切られた求めの声は、言った事実だけを書く（次の求めの id を親にしない）。
+        """
+        if not text:
+            if not aborted:
+                self._note_record(None, "答え")
+            return None
+        answer_id = await self._write_said(
+            f"自分が答えた：{text}", "発話", self._agent._observation_perspective(), aborted=aborted
+        )
+        if aborted:
+            return answer_id
+        prefetched = self._req.trigger_kind == "機器" and prefetch.is_turn(self._req.request_text)
+        if self._req.trigger_kind == "発話" or self._talking() or prefetched:
+            # 声になった返事だけを、窓の会話に足す（環-ar 段 A）。声にしなかった文は相手に届いていない。人の言葉への
+            # 返事と、パジュから話しかけた言葉だけで、タイマーなどの知らせは会話の行にしない（確認の問いは
+            # `_ask_confirm_aloud` が足す）。先回りの知らせは、聞いた人が答えやすいので会話の行にする（記-ag 段 3）。
+            to = self._current_speaker_name()
+            self._talk_line(self._me(to), text, str(answer_id or ""))
+        self._note_record(answer_id, "答え")
+        return answer_id
+
+    def _lookup_returned(self) -> bool:
+        """この求めで、外へ調べた結果が 1 つ以上届いているか（失敗と、思い出す・見るなどの返りは数えない・環-bd 段 1）。"""
+        return any(
+            lk.action in _WEB_LOOKUPS and lk.result is not None and not lk.failed
+            for lk in self._req.lookups
+        )
+
+    async def _say_on_the_way(self, text: str, decision: "Decision") -> None:
+        """調べながら話す（環-bd 段 1・2026-12-06 本人の決定）：続けて調べる前に、分かったところまでを声にする。
+
+        発話前の検査に通し、違反なら声にせず捨てる（言い直しは投げない。続きの調べもので答え直せる）。声になったら
+        答えの記録と窓の会話に足す（`_record_said`）。話し終えたら `looking_resumed` で、頭は返りを待っているへ、耳は
+        考えているあいだ聞かないへ戻す（段 1 は聞き方を変えない）。端末の求めと、声にできない求めでは言わない。
+        """
+        if self._req_device() or self._never_speaks() or self._delivery_block_reason():
+            # 端末の求め（端末は最初の say を答えとして受ける）と、声にできない求めでは、途中のひとことは言わない。
+            return
+        gen = self._request_generation
+        violation, verdicts = await self._speech_check_violation(
+            text, decision.recent_frame, decision.memories, w_id_map=decision.w_id_map
+        )
+        if violation or gen != self._request_generation:
+            logger.info(
+                "event-loop 調べながら話すひとことを言わない：%s", violation or "打ち切られた"
+            )
+            return
+        spoken, outcome = await self._speak(text)
+        if outcome != "発話":
+            return
+        aborted = gen != self._request_generation
+        await self._record_said(spoken or text, aborted=aborted)
+        if aborted:
+            return
+        if verdicts is not None:
+            # 言った「言いたかったこと」は、閉じるときに畳む（`_finish` の `_fold_told`・出-as 段 7）。
+            self._req.told_unsaid = [
+                *self._req.told_unsaid,
+                *unsaid.told(verdicts, decision.w_id_map, decision.memories),
+            ]
+        # 頭は返りを待っているへ、耳は考えているあいだ聞かないへ戻る（聞き方はいまのまま）。
+        await self._to_state("looking_resumed")
+        logger.info("event-loop 調べながら、分かったところまで話した（%d 字）", len(text))
+
     async def _finish(
         self,
         text: str,
@@ -7093,30 +7186,17 @@ class InformationProcessing:
         # パジュ自身の面に「誰かに」。声にしなかっただけの独り言（結末「沈黙」）はいままでどおり。
         wanted = outcome == "独白"
         who_id, who_name = self._addressee() if wanted else (None, "")
-        if spoken:
-            content = f"自分が答えた：{text}"
-        elif wanted:
-            content = unsaid.content(who_name, text)
-        else:
-            content = f"考えたが言わなかった：{text}"
-        perspective = (
-            dict(writer_id=AGENT_SELF_ID, participants=[who_id])
-            if who_id and not aborted
-            else agent._observation_perspective()
-        )
         answer_id = None
-        if text:
-            with contextlib.suppress(Exception):
-                answer_id = await agent._oif.write(
-                    MI(
-                        id="",
-                        content=content[:500],
-                        timestamp=None,
-                        direction="発話" if spoken else "独白",
-                        parent_id=None if aborted else self._req.request_id,
-                    ),
-                    **perspective,
-                )
+        if spoken:
+            answer_id = await self._record_said(text, aborted=aborted)
+        elif text:
+            content = unsaid.content(who_name, text) if wanted else f"考えたが言わなかった：{text}"
+            perspective = (
+                dict(writer_id=AGENT_SELF_ID, participants=[who_id])
+                if who_id and not aborted
+                else agent._observation_perspective()
+            )
+            answer_id = await self._write_said(content, "独白", perspective, aborted=aborted)
             if wanted and answer_id:
                 with contextlib.suppress(Exception):
                     agent._oif.set_groundedness(answer_id, unsaid.GROUNDEDNESS)
@@ -7124,14 +7204,8 @@ class InformationProcessing:
             return
         if spoken and self._req.told_unsaid:
             await self._fold_told(list(self._req.told_unsaid))
-        prefetched = self._req.trigger_kind == "機器" and prefetch.is_turn(self._req.request_text)
-        if spoken and text and (self._req.trigger_kind == "発話" or self._talking() or prefetched):
-            # 声になった返事だけを、窓の会話に足す（環-ar 段 A）。声にしなかった文は相手に届いていない。人の言葉への
-            # 返事と、パジュから話しかけた言葉だけで、タイマーなどの知らせは会話の行にしない（確認の問いは
-            # `_ask_confirm_aloud` が足す）。先回りの知らせは、聞いた人が答えやすいので会話の行にする（記-ag 段 3）。
-            to = self._current_speaker_name()
-            self._talk_line(self._me(to), text, str(answer_id or ""))
-        self._note_record(answer_id, "答え" if spoken else "独白")
+        if not spoken:
+            self._note_record(answer_id, "独白")
         # **自分が答えた記録は鎖の外**。何も畳まない。求めの版チェーンは、最後の版
         # （結果が届いた状態）のまま残る。まとめ知識の MI を作る場合は、それが最後の版を
         # 畳む（未実装・`設計方針_求めの版チェーン`）。

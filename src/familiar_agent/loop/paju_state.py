@@ -288,6 +288,8 @@ class PajuState(StateChart):
             wait_began = thinking.to(thinking.awaiting, internal=True)
             check_began = thinking.to(thinking.checking, internal=True)
             note_began = thinking.to(thinking.noting, internal=True)
+            # 調べながら話したひとことを言い終え、続きの返りを待つ（環-bd 段 1・2026-12-06）。
+            looking_resumed = thinking.to(thinking.awaiting, internal=True)
             speech_began = thinking.to(answering)
             speech_ended = answering.to(thinking.noting)
             request_closed = thinking.to(idle) | answering.to(idle)
@@ -305,6 +307,8 @@ class PajuState(StateChart):
                 # 言っているあいだは、いつも聞かない（決定モ）。途中の確認の問いのあとで聞いていても、次の答えでまた閉じる。
                 speech_began = hearing.to(deaf)
                 speech_ended = deaf.to(hearing)
+                # 調べながら話したあと、続きの返りを待つあいだは、また聞かない（環-bd 段 1・聞き方はいまのまま・決定ト）。
+                looking_resumed = hearing.to(deaf)
                 request_closed = deaf.to(hearing)
                 limit_reached = deaf.to(hearing)
 
