@@ -4931,6 +4931,7 @@ class InformationProcessing:
                     ear,
                     len(trigger.query or ""),
                 )
+                self._keep_name_like(trigger, "耳の入口")
                 return self._swallowed(trigger)
             if self._voice_stranger(trigger.voice):
                 # **知らない声は無条件に捨てる**（知-ar）。名前・黙っていての依頼・窓より前。気配として SAFETY だけ上げる。
@@ -4951,6 +4952,7 @@ class InformationProcessing:
                     len(trigger.query or ""),
                     self._paju().describe(),
                 )
+                self._keep_name_like(trigger, "考えているあいだ")
                 return self._swallowed(trigger)
         if trigger.kind == "会話入力":
             if trigger.source == "voice" and is_name_repeat(trigger.query, names):
@@ -4961,6 +4963,7 @@ class InformationProcessing:
                 await (
                     self._nudge_by_name()
                 )  # 窓は開けないが、情動は動かす（出-ch 段 3・本人の決定タ）
+                self._keep_name_like(trigger, "名前の繰り返し")
                 return self._swallowed(trigger)
             trigger.named = heard_name(trigger.query, names)
             if trigger.source == "voice" and not trigger.named:
@@ -5067,6 +5070,8 @@ class InformationProcessing:
                 trigger.no_speech,
                 trigger.logprob,
             )
+            if not trigger.named:
+                self._keep_name_like(trigger, "名前だけ（窓を開けなかった）")
             await self._nudge_by_name()
             return self._swallowed(trigger)
         if trigger.kind == "会話入力":
@@ -5097,6 +5102,7 @@ class InformationProcessing:
                 logger.info("event-loop 窓の外の入力なので捨てる：%s", chars(trigger.query))
                 # 家族の声でほかの家族の名が出たら残す（記-ae 段 4）
                 self._keep_family_talk(trigger)
+                self._keep_name_like(trigger, "窓の外")
                 await self._nudge_by_voice(trigger)
                 return self._swallowed(trigger)
             trigger.window_session = self._wake_window().session  # 窓で受けた（環-ar 段 B）
@@ -5108,6 +5114,7 @@ class InformationProcessing:
                         "event-loop パジュ宛てでないので受けない（%d 字）", len(trigger.query or "")
                     )
                     self._keep_family_talk(trigger)  # 家族どうしの話（記-ae 段 4）
+                    self._keep_name_like(trigger, "パジュ宛てでない")
                     return self._swallowed(trigger)
                 await self._paju().extend_window(self._arrival(trigger))
         if self._muted:
@@ -5545,6 +5552,7 @@ class InformationProcessing:
             logger.info(
                 "event-loop タイマーで耳が閉じているので捨てた（%d 字）", len(trigger.query or "")
             )
+            self._keep_name_like(trigger, "タイマーで耳が閉じている")
             return self._swallowed(trigger)
         await self._note_muted(trigger, now)
         return self._swallowed(trigger)
@@ -6654,6 +6662,46 @@ class InformationProcessing:
         if not getattr(persons, "active_is_explicit", False):
             return None
         return self._agent._pmm.find_person_id_by_name(str(persons.active_name or ""))
+
+    def _keep_name_like(self, trigger: "Trigger", why: str) -> None:
+        """名前に似た語がある捨てた声を、期限まで調停の記録に残す（2026-12-06 本人の選択 3）。
+
+        呼んでも起きなかった声を、あとで本人が分けるため。窓の外の声は記録しない決まり（出-as 段 3）を、期限
+        （`STTConfig.name_like_record_until`）まで一時的に変える。記憶には混ぜず（道「名前に似た声」）、本文はログに出さない。
+        知らない声（客）は残さない（知-ar）。黙っているあいだの声は `_note_muted` が中身ごと残すので、ここでは残さない。
+        """
+        try:
+            self._keep_name_like_now(trigger, why)
+        except Exception:  # noqa: BLE001 — 記録のために声を捨てる道を止めない
+            logger.warning("event-loop 名前に似た声を記録できなかった", exc_info=True)
+
+    def _keep_name_like_now(self, trigger: "Trigger", why: str) -> None:
+        from datetime import date
+
+        from ..core.wake_window import sounds_like_name
+        from ..store import arbiter_records
+
+        until = getattr(getattr(self._agent.config, "stt", None), "name_like_record_until", "")
+        if trigger.source != "voice" or not trigger.query or not isinstance(until, str):
+            return
+        if date.today().isoformat() > until:
+            return
+        if not sounds_like_name(trigger.query, list(self._agent.config.agent_names or [])):
+            return
+        arbiter_records.record(
+            origin="会話入力",
+            utterance=trigger.query,
+            state=(
+                f"無音らしさ={trigger.no_speech} 確かさ={trigger.logprob} "
+                f"在席={'あり' if self._occupied() else 'なし'}"
+            ),
+            questions={},
+            answer={},
+            outcome=why,
+            path="名前に似た声",
+            final="捨てた",
+        )
+        logger.info("event-loop 名前に似た声を記録した（%s・%d 字）", why, len(trigger.query))
 
     def _keep_family_talk(self, trigger: "Trigger") -> None:
         """窓の外の家族の話を「聞こえた」として残す仕事を、裏で立てる（記-ae 段 4・2026-11-23 本人の決定）。

@@ -65,6 +65,15 @@ def _plain(s: str) -> str:
     return "".join(out)
 
 
+def sounds_like_name(text: str, names: "list[str]") -> bool:
+    """文のどこかに、名前の終わりの 2 音があるか（呼んでも起きなかった声を見分ける記録用・2026-12-06）。
+
+    頭が崩れた・落ちた名前や、文の途中の名前も拾う。名前でない語も混じるが、分けるのは本人。
+    """
+    plain = _plain(text).lower()
+    return any(len(p := _plain(n).lower()) >= 2 and p[-2:] in plain for n in names)
+
+
 def _head_at(text: str) -> int:
     """文頭の空白と記号を飛ばした位置（`silence_rules._head` と同じ飛ばし方）。"""
     import unicodedata
