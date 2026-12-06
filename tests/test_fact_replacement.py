@@ -177,3 +177,101 @@ def test_candidates_pair_tonights_topics_with_near_older_ones():
     ]
     # **反証の側**：古い記録が新しい側になる組（その晩に抜いていない）は出ない
     assert not [p for p in got if p.new_obs == old]
+
+
+class _CountingLock:
+    """錠を取った回数を数える（候補探しが錠を長く持たないかを見る）。"""
+
+    def __init__(self, inner):
+        self.inner, self.taken = inner, 0
+
+    def __enter__(self):
+        self.inner.__enter__()
+        self.taken += 1
+        return self
+
+    def __exit__(self, *exc):
+        return self.inner.__exit__(*exc)
+
+
+def test_candidates_are_looked_up_a_few_keys_at_a_time():
+    """候補探しは新しい鍵を少しずつ探し、1 回ごとに錠を手放す（2026-12-06）。
+
+    共有の接続の錠を持ったまま総当たりで比べるので、事実を抜いた直後の候補探しのあいだ、ループが 36〜56 秒止まった
+    （12/03 04:41・18:44、12/05 14:37、12/06 02:29・12:17。ループの側も DB を使うので、錠が空くのを待つ）。
+    **反証の側**：小分けにしても、組は小分けにしないときと同じ。
+    """
+    from unittest.mock import patch
+
+    from familiar_agent.store import fact_keys
+
+    db = get_db()
+    store = RelationStore(
+        StoreContext(db=db, lock=db.lock, person_id=DEFAULT_PERSON_ID, embedder=None)
+    )
+    old, _ = _record_with_key(store, "ママ：サッカーに通ってる", "いちろうの習い事")
+    _stamp(
+        store,
+        old,
+        datetime(2026, 9, 1, tzinfo=timezone.utc),
+        datetime(2026, 9, 2, tzinfo=timezone.utc),
+    )
+    news = []
+    for i in range(5):
+        obs, _key = _record_with_key(store, f"ママ：先月から水泳 {i}", "いちろうの習い事")
+        _stamp(
+            store,
+            obs,
+            datetime(2026, 11, 20, i, tzinfo=timezone.utc),
+            datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc),
+        )
+        news.append(obs)
+    night = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    whole = fact_keys.replace_candidates(store._ctx, night, per_key=3, min_cos=0.9)
+    counting = _CountingLock(db.lock)
+    ctx = StoreContext(db=db, lock=counting, person_id=DEFAULT_PERSON_ID, embedder=None)
+    with patch.object(fact_keys, "REPLACE_KEYS_PER_LOOKUP", 2):
+        parts = fact_keys.replace_candidates(ctx, night, per_key=3, min_cos=0.9)
+    assert counting.taken == 4  # 新しい鍵の番号を引く 1 回＋ 5 本を 2 本ずつ 3 回
+    key = lambda p: (p.new_key, p.old_key)  # noqa: E731
+    assert sorted(map(key, parts)) == sorted(map(key, whole))
+    assert {p.new_obs for p in parts} >= set(news)
+
+
+def test_another_thread_gets_the_lock_during_the_search():
+    """**反証の側**（見直しの指摘）：錠を手放してもすぐ取り直すと、待っている側（ループ）に順番が回らない。探しの途中で
+    別のスレッドが錠を取れることを確かめる。"""
+    import threading
+    import time
+    from unittest.mock import patch
+
+    from familiar_agent.store import fact_keys
+
+    db = get_db()
+    store = RelationStore(
+        StoreContext(db=db, lock=db.lock, person_id=DEFAULT_PERSON_ID, embedder=None)
+    )
+    for i in range(6):
+        obs, _key = _record_with_key(store, f"ママ：先月からピアノ {i}", "じろうの習い事")
+        _stamp(
+            store,
+            obs,
+            datetime(2026, 11, 20, i, tzinfo=timezone.utc),
+            datetime(2026, 11, 25, 2, 0, tzinfo=timezone.utc),
+        )
+    night = datetime(2026, 11, 25, 1, 0, tzinfo=timezone.utc)
+    done = threading.Event()
+    got_during: list[bool] = []
+
+    def other():
+        time.sleep(0.005)
+        with db.lock:
+            got_during.append(not done.is_set())
+
+    with patch.object(fact_keys, "REPLACE_KEYS_PER_LOOKUP", 1):
+        t = threading.Thread(target=other)
+        t.start()
+        fact_keys.replace_candidates(store._ctx, night, per_key=3, min_cos=0.9)
+        done.set()
+        t.join()
+    assert got_during == [True]

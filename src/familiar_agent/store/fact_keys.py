@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -118,11 +119,21 @@ def write(ctx, rows: "list[KeyRow]", model: str) -> "tuple[set[str], int]":
     return done, written
 
 
+#: 候補探しで 1 回に比べる新しい鍵の数（2026-12-06）。共有の接続の錠を持ったまま全部を比べると、事実を抜いた直後に
+#: ループが 36〜56 秒止まった（ループの側も DB を使うので、錠が空くのを待つ）。少しずつ探して、1 回ごとに錠を手放す。
+REPLACE_KEYS_PER_LOOKUP = 8
+#: 1 回ごとに錠を手放したあと、待っている側に渡すために譲る長さ（秒）。
+_YIELD_SEC = 0.02
+
+
 def replace_candidates(ctx, since, *, per_key: int, min_cos: float) -> list:
     """置き換えの候補の組（記-ah 段 2・`core/fact_replace.Pair`）。
 
     `since` より後に抜いた記録の「答えを隠す向き」の鍵の文（話題）ごとに、それより古い別の記録の同じ向きの鍵で、
     近さ（Ruri のコサイン）が `min_cos` 以上のものを、近い順に `per_key` 件まで。どちらの記録も隠れていないものだけ。
+    新しい鍵は `REPLACE_KEYS_PER_LOOKUP` 本ずつ探し、1 回ごとに錠を手放す（あいだに鍵の文が書き直された記録の組は、その晩は
+    取りこぼす。まれなので受け入れる）。1 回の中では、先にベクトルの近さだけで絞って
+    から記録を確かめる（`OFFSET 0` で順を固定する・同じ組のまま 6.1 秒が 1.9 秒になった）。
     """
     from ..core.fact_replace import Pair
 
@@ -132,31 +143,62 @@ def replace_candidates(ctx, since, *, per_key: int, min_cos: float) -> list:
         with conn.cursor() as cur:
             cur.execute(
                 f"""
-                SELECT nk.id AS new_key, nk.sentence AS topic, n.id AS new_obs, n.content AS new_text,
-                       n.timestamp::timestamptz AS new_at,
-                       c.old_key, c.old_obs, c.old_text, c.old_at
+                SELECT nk.id
                 FROM obs_fact_runs r
                 JOIN observations n ON n.id = r.obs_id
                 JOIN obs_fact_keys nk ON nk.obs_id = n.id AND nk.side = '答え'
-                CROSS JOIN LATERAL (
-                    SELECT ok.id AS old_key, o.id AS old_obs, o.content AS old_text,
-                           o.timestamp::timestamptz AS old_at
-                    FROM obs_fact_keys ok
-                    JOIN observations o ON o.id = ok.obs_id
-                    WHERE ok.side = '答え' AND o.id <> n.id AND {live_o}
-                      AND o.content IS DISTINCT FROM n.content  -- 同じ本文の写しで枠を埋めない
-                      AND o.timestamp::timestamptz < n.timestamp::timestamptz
-                      AND 1 - (ok.vector <=> nk.vector) >= %(min_cos)s
-                    ORDER BY ok.vector <=> nk.vector
-                    LIMIT %(per_key)s
-                ) c
                 WHERE r.extracted_at > %(since)s AND {live_n}
                 ORDER BY n.timestamp, nk.id
                 """,
-                {"since": since, "min_cos": float(min_cos), "per_key": int(per_key)},
+                {"since": since},
             )
-            rows = cur.fetchall()
+            new_keys = [int(r["id"] if isinstance(r, dict) else r[0]) for r in cur.fetchall()]
         conn.rollback()  # 読むだけの取引を閉じる（共有の接続に錠を残さない）
+    rows: list = []
+    step = max(1, int(REPLACE_KEYS_PER_LOOKUP))
+    for start in range(0, len(new_keys), step):
+        if start:
+            time.sleep(_YIELD_SEC)  # 待っている側（ループ）に錠を渡す。すぐ取り直すと順番が回らない
+        with ctx.lock:
+            conn = ctx.conn()
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"""
+                    SELECT nk.id AS new_key, nk.sentence AS topic, n.id AS new_obs, n.content AS new_text,
+                           n.timestamp::timestamptz AS new_at,
+                           c.old_key, c.old_obs, c.old_text, c.old_at
+                    FROM obs_fact_keys nk
+                    JOIN observations n ON n.id = nk.obs_id
+                    CROSS JOIN LATERAL (
+                        SELECT ok.id AS old_key, o.id AS old_obs, o.content AS old_text,
+                               o.timestamp::timestamptz AS old_at
+                        FROM (
+                            SELECT id, obs_id, vector <=> nk.vector AS d
+                            FROM obs_fact_keys
+                            WHERE side = '答え' AND obs_id <> n.id
+                              AND 1 - (vector <=> nk.vector) >= %(min_cos)s
+                            OFFSET 0
+                        ) ok
+                        JOIN observations o ON o.id = ok.obs_id
+                        WHERE {live_o}
+                          AND o.content IS DISTINCT FROM n.content  -- 同じ本文の写しで枠を埋めない
+                          AND o.timestamp::timestamptz < n.timestamp::timestamptz
+                        ORDER BY ok.d
+                        LIMIT %(per_key)s
+                    ) c
+                    WHERE nk.id = ANY(%(keys)s) AND nk.side = '答え' AND {live_n}
+                    ORDER BY n.timestamp, nk.id
+                    """,
+                        {
+                            "keys": new_keys[start : start + step],
+                            "min_cos": float(min_cos),
+                            "per_key": int(per_key),
+                        },
+                    )
+                    rows.extend(cur.fetchall())
+            finally:
+                conn.rollback()  # 失敗しても、共有の接続に取引を残さない
     return [
         Pair(
             topic=str(r["topic"]),
