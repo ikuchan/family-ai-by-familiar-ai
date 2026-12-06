@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -89,6 +90,7 @@ from . import __version__
 from ._i18n import _t
 from .core import parsing
 from .core.aio import wait_within
+from .core.stall_watch import StallWatch
 from .core.wake_window import KeyText
 from .errors import FatalStartupError, check_embedding_fatal
 from ._ui_helpers import (
@@ -1291,6 +1293,9 @@ class FamiliarWindow(QMainWindow):
         self._lag_timer.setInterval(int(_GUI_LOOP_LAG_CHECK_SEC * 1000))
         self._lag_timer.timeout.connect(self._report_event_loop_lag)
         self._lag_timer.start()
+        # 主のスレッドが 5 秒止まったら、いる場所を 1 回残す（環-be）。時計が鳴るたびに打つ。
+        self._stall_watch = StallWatch(thread_id=threading.main_thread().ident)
+        self._stall_watch.start()
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(350)
         self._status_timer.timeout.connect(self._refresh_status_card)
@@ -2560,6 +2565,9 @@ class FamiliarWindow(QMainWindow):
 
     def _report_event_loop_lag(self) -> None:
         now = time.perf_counter()
+        watch = getattr(self, "_stall_watch", None)
+        if watch is not None:
+            watch.beat()
         elapsed = now - self._last_lag_tick
         self._last_lag_tick = now
         lag = elapsed - _GUI_LOOP_LAG_CHECK_SEC
@@ -2580,6 +2588,8 @@ class FamiliarWindow(QMainWindow):
 
     async def _shutdown_steps(self) -> None:
         self._lag_timer.stop()
+        if getattr(self, "_stall_watch", None) is not None:
+            self._stall_watch.stop()
         self._status_timer.stop()
         self._cancel_turn(reason="shutdown")
         watch = getattr(self, "_device_watch_task", None)

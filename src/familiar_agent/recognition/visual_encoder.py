@@ -101,9 +101,10 @@ class VisualEncoder(ModelResource):
     async def embed(self, image_path: str) -> list[float] | None:
         """画像を埋め込む。読めなければ `None`。
 
-        GPU の重い呼び出しなのでイベントループの外へ出す（`コード規約` の並行処理）。
+        GPU の重い呼び出しなのでイベントループの外へ出す（`コード規約` の並行処理）。読み終えるのを待つのも外で待つ
+        （環-be）。ループの上で `ensure()` を呼ぶと、起動直後に先読みのスレッドが読み終えるまでループごと止まった。
         """
-        if self.ensure() is None:
+        if await asyncio.to_thread(self.ensure) is None:
             return None
         try:
             return await asyncio.to_thread(self._embed_sync, image_path)

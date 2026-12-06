@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import threading
 import time
 from typing import TYPE_CHECKING
 
@@ -120,14 +121,19 @@ class _WhisperModel(ModelResource):
 # プロセスで1つだけ持つ。読み込みに数秒かかり VRAM も使うので、呼ばれるたびに読み直す
 # わけにはいかない。
 _whisper: "_WhisperModel | None" = None
+#: 器を 1 つだけ作るための錠。起動の先読みと書き起こしが別のスレッドから同時に来ても、重み（VRAM 約 1.9 GiB）を
+#: 二度読まない（器ごとに読む錠を持つので、器が 2 つできると 2 回読む）。
+_WHISPER_LOCK = threading.Lock()
 
 
 def load_whisper_model(cfg):
     """書き起こしモデルを返す（1度だけ読む）。読めなければ `None`。"""
     global _whisper
-    if _whisper is None:
-        _whisper = _WhisperModel(cfg)
-    return _whisper.ensure()
+    with _WHISPER_LOCK:
+        if _whisper is None:
+            _whisper = _WhisperModel(cfg)
+        holder = _whisper
+    return holder.ensure()
 
 
 def ensure_whisper_model(cfg) -> None:
@@ -191,7 +197,8 @@ class STTTool:
             from ..config import STTConfig
 
             cfg = STTConfig()
-        model = load_whisper_model(cfg)
+        # 読み終えるのを待つのもループの外で（環-be）。起動直後は先読みが 30 秒ほどかかる。
+        model = await asyncio.to_thread(load_whisper_model, cfg)
         if model is None:
             return ""
 

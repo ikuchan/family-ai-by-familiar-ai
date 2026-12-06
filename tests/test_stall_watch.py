@@ -1,0 +1,65 @@
+"""主のスレッドが止まったら、止まっている場所を 1 回だけ残す（環-be・2026-12-07）。
+
+起動直後の止まりのうち、見えのエンコーダの待ちで説明できない 10〜17 秒の回（12/05 11:27 など）は、ログの時刻だけでは
+原因を決められなかった。止まっている最中に、主のスレッドがいるコードの場所（ファイル・行・関数の名前だけ・家族の言葉は
+入らない）を読めば分かる。
+"""
+
+from __future__ import annotations
+
+import threading
+
+from familiar_agent.core.stall_watch import StallWatch
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 100.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _stuck_somewhere(entered: threading.Event, release: threading.Event) -> None:
+    entered.set()
+    release.wait(2.0)
+
+
+def _watch_a_stuck_thread():
+    entered, release = threading.Event(), threading.Event()
+    t = threading.Thread(target=_stuck_somewhere, args=(entered, release), daemon=True)
+    t.start()
+    assert entered.wait(1.0)
+    clock = _Clock()
+    watch = StallWatch(thread_id=t.ident, threshold_sec=5.0, clock=clock)
+    watch.beat()
+    return watch, clock, release, t
+
+
+def test_a_stall_names_where_the_thread_is():
+    watch, clock, release, t = _watch_a_stuck_thread()
+    try:
+        clock.now += 6.0
+        where = watch.check()
+        assert where is not None and "_stuck_somewhere" in where
+    finally:
+        release.set()
+        t.join(1.0)
+
+
+def test_a_short_pause_and_a_second_look_say_nothing():
+    """**反証の側**：境目に届かない間は何も言わない。同じ止まりは 1 回だけ。打ち直したら、次の止まりはまた言う。"""
+    watch, clock, release, t = _watch_a_stuck_thread()
+    try:
+        clock.now += 4.0
+        assert watch.check() is None
+        clock.now += 2.0
+        assert watch.check() is not None
+        clock.now += 3.0
+        assert watch.check() is None
+        watch.beat()
+        clock.now += 6.0
+        assert watch.check() is not None
+    finally:
+        release.set()
+        t.join(1.0)

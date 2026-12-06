@@ -257,7 +257,7 @@ flowchart TD
   TIF -->|1| SS
   UI -->|6| BOOT
   UI -->|3| C
-  UI -->|7| CORE
+  UI -->|8| CORE
   UI -->|6| DIF
   UI -->|4| GMD
   UI -->|1| RES
