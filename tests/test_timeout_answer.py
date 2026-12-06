@@ -716,3 +716,20 @@ def test_the_credit_notice_still_does_not_wait_for_the_cue(tmp_path):
         assert asyncio.run(d.say_credit("gemini", gain=0.5)) is True
     play.assert_awaited_once()
     d._music_ducker.assert_not_awaited()
+
+
+def test_words_already_said_on_the_way_are_passed_and_not_repeated():
+    """調べながら話した途中のひとこと（環-bd 段 1）は、時間切れの答えの書き手に「もう言ったこと」として渡し、繰り返させない。"""
+    a, ip = _ip()
+    ip._req.said_on_the_way = ["明日は晴れみたい。もう少し調べるね。"]
+    _answer(ip)
+    prompt = _prompt(a)
+    assert "[もう言ったこと]" in prompt and "明日は晴れみたい。もう少し調べるね。" in prompt
+    assert "繰り返さない" in prompt
+
+
+def test_nothing_said_on_the_way_keeps_the_old_shape():
+    """**反証の側**：途中で何も言っていなければ、「もう言ったこと」の欄は出さない。"""
+    a, ip = _ip()
+    _answer(ip)
+    assert "[もう言ったこと]" not in _prompt(a)

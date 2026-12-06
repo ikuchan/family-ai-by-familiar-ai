@@ -181,8 +181,10 @@ TIMEOUT_ANSWER_PROMPT = """\
 
 [ここまでに分かったこと]
 {drafts}
-
+{said}
 分かったことだけを使って、短く答える。分からないことは分からないと言う。返すのは口に出す言葉だけ。"""
+#: 調べながら話した途中のひとこと（環-bd 段 1）があれば、時間切れの答えの頼みに足す欄。
+TIMEOUT_SAID_BLOCK = "\n[もう言ったこと]\n{said}\n\nもう言ったことは繰り返さない。\n"
 #: 複数来ていたらこの順に採る。**人の言葉が最優先**である（環-f-い-2）。機器が情動より
 #: 先なのは、3本のキューを `asyncio.wait` の union で待っていたころ、取り出したあとの
 #: 分岐がこの順だったため（環-f-い-1 でその規則をここへ移した）。
@@ -3010,6 +3012,11 @@ class InformationProcessing:
             premise=TIMEOUT_PREMISE,
             asked=req.request_text or req.cue or "（分からない）",
             drafts=("\n".join(drafts) or "（なし）")[:limit],
+            said=(
+                TIMEOUT_SAID_BLOCK.format(said="\n".join(req.said_on_the_way))
+                if req.said_on_the_way
+                else ""
+            ),
         )
         wait = float(agent.config.timeout_answer_wait_sec)
         started = time.monotonic()
