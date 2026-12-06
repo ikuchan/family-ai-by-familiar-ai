@@ -896,7 +896,11 @@ class MoodPanel(QWidget):
             from .emotion_pad import label_from_pad
             from .mood_register import load_current_mood
 
-            mood = load_current_mood()
+            from .db import read_if_free
+
+            read, mood = read_if_free(load_current_mood)  # 錠を待たない（環-be）
+            if not read or mood is None:
+                return
             self._label.setText(label_from_pad(mood))
             for key, bar in self._bars.items():
                 bar.set_level(getattr(mood, key))
@@ -944,7 +948,11 @@ class DrivePanel(QWidget):
         try:
             from .drive_register import load_current_drives
 
-            d = load_current_drives()
+            from .db import read_if_free
+
+            read, d = read_if_free(load_current_drives)  # 錠を待たない（環-be）
+            if not read or d is None:
+                return
             for key, bar in self._bars.items():
                 bar.set_level(getattr(d, key))
         except Exception:
@@ -1029,7 +1037,12 @@ class PresencePanel(QWidget):
         except Exception:
             pass
         try:
-            self._timer_lbl.setText("\n".join(self._timer_rows()))
+            # タイマーの表示は DB から読む。錠が空いていなければ待たずに前の表示のままにする（環-be・`read_if_free`）。
+            from .db import read_if_free
+
+            read, rows = read_if_free(self._timer_rows)
+            if read and rows is not None:
+                self._timer_lbl.setText("\n".join(rows))
         except Exception:
             pass
         try:

@@ -11,7 +11,7 @@ import logging
 import os
 import threading
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, TypeVar
 from urllib.parse import urlparse
 
 import psycopg2
@@ -110,6 +110,28 @@ def get_db() -> "Database":
             if _INSTANCE is None:
                 _INSTANCE = Database()
     return _INSTANCE
+
+
+T = TypeVar("T")
+
+
+def read_if_free(read: "Callable[[], T]") -> "tuple[bool, T | None]":
+    """共有の DB の錠が空いているときだけ `read` を呼ぶ（環-be・2026-12-07）。空いていなければ待たずに `(False, None)`。
+
+    画面の主のスレッドから DB を読む口。qasync では主のスレッドがイベントループなので、裏の仕事が錠を長く持つと、待った分
+    だけループごと止まった（12/07 07:30 に 12 秒）。読めた・読めなかったを返し、読めなければ呼び手が前の表示のままにする。
+    錠は同じスレッドなら入れ子で取れる（`read` の中の `under_db_lock` の保存先も固まらない）。
+    """
+    try:
+        lock = get_db().lock
+    except Exception:  # noqa: BLE001
+        return False, None
+    if not lock.acquire(blocking=False):
+        return False, None
+    try:
+        return True, read()
+    finally:
+        lock.release()
 
 
 def under_db_lock(cls):
