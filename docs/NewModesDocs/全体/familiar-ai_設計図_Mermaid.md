@@ -242,7 +242,7 @@ flowchart TD
   RES -->|1| W
   REST -->|8| C
   REST -->|34| CORE
-  REST -->|22| O
+  REST -->|23| O
   REST -->|11| RES
   SS -->|1| BOOT
   SS -->|6| CORE

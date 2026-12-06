@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
@@ -26,6 +27,8 @@ from ..store import clock
 from ..store.relations import KIND_FOLD
 from ..core.heard import HEARD_DIRECTION
 from ..core.redact import tag
+from ..core.speaker_claim import call_name_of
+from ..person_memory_manager import AGENT_SELF_ID
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,31 @@ class Batch:
     rows: list = field(default_factory=list)
     # a0（取込の新規性）が下限未満の記録＝「繰り返し」。依頼には載せず、その日の要約で畳む（2026-09-16）。
     dropped: list = field(default_factory=list)
+    # 発話・聞こえた話の行の、話した人（記録の id → 呼び方の一覧・`OIF.actors`）。無い行は話した人が分からない（12/06・本人の決定ア）。
+    speakers: dict = field(default_factory=dict)
+
+
+#: 話した人を書き添える向き。パジュ自身の言葉（`自分が答えた：…`・event_loop の `_finish`）は除く。
+SPOKEN_DIRECTIONS: tuple[str, ...] = ("発話", HEARD_DIRECTION)
+_OWN_WORDS = "自分が答えた："
+
+
+def _spoken(row) -> bool:
+    return row.direction in SPOKEN_DIRECTIONS and not str(row.content).startswith(_OWN_WORDS)
+
+
+def _who(row, speakers: dict, family: "tuple[str, ...]") -> str:
+    """家族の言葉の行の頭に付ける「（話した人：…）」。話者が解決できなかった行（048 で印はパジュ自身）は「分からない」。
+
+    家族でない人（客など）は名前を出さない。出すと書き手がその名前の欄を作り、検査（家族に無い名前）でその回ごと書かなくなる。
+    """
+    if not _spoken(row):
+        return ""
+    who = speakers.get(row.obs_id)
+    name = call_name_of({"display_name": who}) if who and who != AGENT_SELF_ID else ""
+    if name and name not in family:
+        name = "家族でない人"
+    return f"（話した人：{name or '分からない'}） "
 
 
 @dataclass(frozen=True)
@@ -100,6 +128,10 @@ _PROMPT = """\
 各記録の「新しさ」は、その出来事が記憶にどれだけ新しかったかの機械の値（0〜1）。**新しさの高い
 出来事を中心に**書き、低いもの（似た観察の繰り返しなど）は一言にまとめるか触れない。
 
+家族の言葉の行には（話した人：…）が付いている。persons のその人の欄に書いてよいのは、その人が話した・その人に話した・
+その人について見たことだけ。（話した人：分からない）の行のやりとり（聞かれたこと・それへの答え）は、どの人の欄にも書かない
+（誰かと書くのもしない）。episode にだけ、誰かに聞かれたと書く。話した人を推し量って、ほかの人のこととして書かない。
+
 書くものは 2 つ。
 1. episode：その日の**自己エピソード**。一人称（ぼく）で、何があったか・誰と・自分がどう
    感じたかを {episode_max} 字以内で。記録に無いことは書かない。
@@ -120,7 +152,7 @@ async def ask_summaries(
     """フル LLM に自己エピソードと関係のまとめを頼む。返りが JSON でなければ None（書かない）。"""
     records = "\n".join(
         f"- {clock.ts_to_time(r.timestamp) if r.timestamp else '?'} [{r.direction}]"
-        f"（新しさ {float(getattr(r, 'groundedness_g0', 1.0) or 0.0):.2f}） {r.content}"
+        f"（新しさ {float(getattr(r, 'groundedness_g0', 1.0) or 0.0):.2f}） {_who(r, batch.speakers, family_names)}{r.content}"
         for r in batch.rows
     )
     prompt = _PROMPT.format(
@@ -245,6 +277,21 @@ async def fold_since_last_rest(
     all_batches = split_batches(rows, max_items=max_items, min_a0=min_a0)
     batches = all_batches[: max(0, int(max_batches))]
     deferred = len(all_batches) - len(batches)
+    # 話した人は家族の言葉の行だけ引く（夜のまとめが推し量って、ほかの人の欄に書かないため・12/06 本人の決定ア）。
+    spoken = [r.obs_id for b in batches for r in b.rows if _spoken(r)]
+    speakers: dict = {}
+    if spoken:
+        try:
+            speakers = await asyncio.to_thread(agent._oif.actors, spoken)
+        except Exception:  # noqa: BLE001
+            # 読めなければ、家族の言葉はどれも話した人が分からないとして書く（その晩のまとめは止めない）。
+            logger.warning(
+                "rest 畳み込み：話した人を読めなかった（%d 件・分からないとして頼む）",
+                len(spoken),
+                exc_info=True,
+            )
+    for b in batches:
+        b.speakers = {r.obs_id: speakers[r.obs_id] for r in b.rows if r.obs_id in speakers}
     names = family_names_of(agent)
     written = folded = skipped = left_out = 0
     records: list[Written] = []
