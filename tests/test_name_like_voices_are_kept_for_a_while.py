@@ -86,3 +86,33 @@ def test_a_failed_record_does_not_stop_the_drop():
     a.config.stt.name_like_record_until = "2099-01-01"
     with patch("familiar_agent.store.arbiter_records.record", side_effect=RuntimeError("DB")):
         assert _drop(ip, "ねえパジュ、天気は？") is True
+
+
+def _kept_after_talk(seconds_ago, *, why="パジュ宛てでない", text="うん、いいよ"):
+    """自分から話しかけた直後に、Jev がパジュ宛てでないと外した声（2026-12-06 本人の決定「記録する」）。"""
+    from datetime import datetime, timedelta, timezone
+
+    from familiar_agent.loop.event_loop import Trigger
+
+    ip, a = _ip(here=True)
+    a.config.stt.name_like_record_until = "2099-01-01"
+    last = datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)
+    with (
+        patch("familiar_agent.core.self_talk.last_talked_at", return_value=last),
+        patch("familiar_agent.store.arbiter_records.record") as rec,
+    ):
+        ip._keep_name_like(Trigger(kind="会話入力", query=text, source="voice"), why)
+    return rec.call_args_list
+
+
+def test_a_voice_turned_away_right_after_paju_talked_is_kept():
+    """11/25〜12/06 に、自分から話しかけて 15 秒以内の声を 19 件、Jev がパジュ宛てでないと外した。返事の取りこぼしかを分けるため。"""
+    calls = _kept_after_talk(5)
+    assert len(calls) == 1
+    assert calls[0].kwargs["outcome"] == "パジュ宛てでない（話しかけた直後）"
+
+
+def test_other_turned_away_voices_are_not_kept():
+    """**反証の側**：話しかけてから 15 秒を過ぎた声と、ほかの門で捨てた名前に似ない声は残さない。"""
+    assert _kept_after_talk(60) == []
+    assert _kept_after_talk(5, why="窓の外") == []

@@ -203,6 +203,8 @@ GAP_REPLY_PROMPT = """\
 書くのは次の形だけ：
 言う：（ひとこと）
 {query_line}"""
+#: 自分から話しかけた直後として、パジュ宛てでないと外した声を記録する長さ（秒・出-eh・2026-12-06 本人の決定）。
+AFTER_TALK_RECORD_SEC = 15.0
 #: 合間の反応で調べ直したとき、置き換えた調べものに付ける結果（環-bd 段 2）。
 REPLACED_BY_REACTION = "（言い直されたので、この調べものはやめて調べ直した）"
 GAP_TASKS = {
@@ -6813,6 +6815,16 @@ class InformationProcessing:
         except Exception:  # noqa: BLE001 — 記録のために声を捨てる道を止めない
             logger.warning("event-loop 名前に似た声を記録できなかった", exc_info=True)
 
+    @staticmethod
+    def _just_talked() -> bool:
+        """自分から話しかけた声を言い終えて `AFTER_TALK_RECORD_SEC` 秒以内か（出-ee の時刻を読む）。"""
+        from ..core import self_talk
+
+        last = self_talk.last_talked_at()
+        if last is None:
+            return False
+        return 0 <= (datetime.now(timezone.utc) - last).total_seconds() <= AFTER_TALK_RECORD_SEC
+
     def _keep_name_like_now(self, trigger: "Trigger", why: str) -> None:
         from datetime import date
 
@@ -6824,7 +6836,11 @@ class InformationProcessing:
             return
         if date.today().isoformat() > until:
             return
-        if not sounds_like_name(trigger.query, list(self._agent.config.agent_names or [])):
+        # 自分から話しかけた直後に、パジュ宛てでないと外した声も残す（返事の取りこぼしかを本人が分ける・2026-12-06 本人の決定）。
+        soon = why == "パジュ宛てでない" and self._just_talked()
+        if soon:
+            why = f"{why}（話しかけた直後）"
+        elif not sounds_like_name(trigger.query, list(self._agent.config.agent_names or [])):
             return
         arbiter_records.record(
             origin="会話入力",
