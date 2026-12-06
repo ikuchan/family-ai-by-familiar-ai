@@ -133,7 +133,7 @@ def part_of(module: str) -> "str | None":
 
 
 #: 図から外すファイル（図を作る道具そのもの）。
-_SKIP = {"parts_chart"}
+_SKIP = {"parts_chart", "chart_overlay"}
 
 
 def git_files(root: Path, *patterns: str) -> "list[str]":
