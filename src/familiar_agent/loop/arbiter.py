@@ -1131,9 +1131,14 @@ class Arbiter:
             camera=inp.can_see,
             suggesting=suggesting,
         )
+        # 声で名前を呼ばれた（仮の呼びかけの続きを含む）のに成立しない言葉は、話しかけられているので黙らず、聞き取れなかったと
+        # 伝えて聞き返す（2026-12-07・本人の決定ア）。名前の無い言葉と、キーボードで打った言葉（聞き違えではない）は黙る。
+        misheard = inp.named and m == "unformed" and not inp.typed
         if um.too_weak(meaning):
             # 意味が割れたら、並べていない意味でも聞き返す（環-at）。
             outcome = um.Outcome("ask_back", why=f"意味が割れた（{m}）")
+        elif misheard:
+            outcome = um.Outcome("ask_back", why="名前で呼ばれたのに成立しない言葉→聞き返す")
         elif m in offered:
             outcome = um.decide(meaning, got.get(f"action_{m}"))
         else:
@@ -1170,6 +1175,7 @@ class Arbiter:
                 heard=heard,
                 started=started,
                 tell=not held,
+                misheard=misheard,
             )
             nameless = (
                 decision.branch == "action"
@@ -1243,10 +1249,12 @@ class Arbiter:
         heard: str,
         started: float,
         tell: bool = True,
+        misheard: bool = False,
     ) -> Decision:
         """発話の最終の動作から `Decision` を組む（意味で決めた道と、聞き取りの確認ではいの道が通る・出-cm）。
 
-        `tell` が偽なら、決まった動作の合図を鳴らさない（呼び手が後で鳴らす・知-bq）。
+        `tell` が偽なら、決まった動作の合図を鳴らさない（呼び手が後で鳴らす・知-bq）。`misheard` が真なら、名前で
+        呼ばれたのに崩れて聞こえた言葉への聞き返しで、返すか黙るかの判定にかけない（崩れた言葉なので必ず黙る）。
         """
         if final == "music_now":
             # いまの曲は機械が決まった形で答える（出-bf・本人の決定ア）。曲名を取り違えず、軽量LLM を待たない。
@@ -1321,6 +1329,7 @@ class Arbiter:
             and inp.origin == "発話"
             and not inp.returned
             and not inp.typed
+            and not misheard
         )
         if tell:
             self._tell_decided(final)  # 軽量LLM が書く前に（出-bg）
@@ -1331,6 +1340,7 @@ class Arbiter:
             effort=effort,
             refers_time=final == "recall",
             guess=guess,
+            happened=_MISHEARD if misheard else "",
             judge_silence=judge,
             no_promise=not acting,
         )
@@ -1613,6 +1623,12 @@ def _text_field(inp: ArbiterInput) -> str:
 
 #: 返すか黙るかを先に決めさせる軽量LLM の一言（出-db 段 E・本人の決定イ：軽く返す・聞き返すだけ）。
 _SILENCE_JUDGED = frozenset({"reply_light", "ask_back"})
+#: 名前で呼ばれたのに崩れて聞こえた言葉への聞き返しで、書き手に渡すこと（2026-12-07・本人の決定ア）。
+#: 問いの形（「？」で終える）を頼む。問いでない聞き返しは主LLM へ回り、聞き取れなかったことが伝わらない（見直しの指摘）。
+_MISHEARD = (
+    "名前で呼ばれたが、続きの言葉は崩れて聞き取れなかった。"
+    "聞き取れなかったと伝えて、もう一度言ってほしいと短く問いかける（「？」で終える）"
+)
 
 #: 返すか黙るかの判定の指示（出-db 段 E・2026-10-25・本人の決定ウ・形 2）。書く呼び出しの中で確かめさせると、長い指示に
 #: 埋もれて 12 件中 5 件しか黙らなかった。短い指示で判定だけを聞くと 9 件黙った（gemini-3.1-flash-lite・本物は全部返した）。
