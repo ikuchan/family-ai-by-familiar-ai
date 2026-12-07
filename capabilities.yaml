@@ -17,7 +17,8 @@ capabilities:
       wanted to say is kept as a note to that person ("〇〇に言いたかったこと"), which recall
       brings back later and which is folded away once it has been said in a spoken reply.
       When seeking fires, the agent recalls what the family cares about that has new
-      results or news (a match result, the weather) and looks it up before being asked.
+      results or news (a match result, the weather) and looks it up before being asked;
+      the weather is read with the weather tool (JMA and Weathernews) when it is available.
       A light model then judges whether the result is worth telling the family and how
       many hours it stays fresh (12 by default, at most 24); if so, it waits as a notice.
       While someone is nearby and the agent has not been asked to keep quiet, the waiting

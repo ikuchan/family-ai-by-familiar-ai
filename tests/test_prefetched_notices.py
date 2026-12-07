@@ -55,7 +55,8 @@ def test_a_result_worth_telling_is_kept_until_it_gets_old(_box):
     assert _keep(agent) is True
     assert "昨日の試合の結果" in agent._utility_backend.prompts[0]  # 結果を見せて聞く
     (item,) = _box[prefetch.STATE_KEY]
-    assert item["what"] == "昨日の試合は 2 対 1 で勝った"
+    # 知らせ待ちは最長 24 時間残るので、「昨日」を置いた日の日付にしてから置く（出-ek・相対日付を記録に残さない）。
+    assert item["what"] == "11月24日（火）の試合は 2 対 1 で勝った"
     assert datetime.fromisoformat(item["until"]) == NOW + timedelta(hours=6)
 
 
@@ -111,7 +112,9 @@ def test_the_same_news_is_not_kept_twice_and_known_ones_are_shown_to_the_judge(_
     assert _keep(_agent(reply)) is True
     again = _agent(reply)
     assert _keep(again) is False  # 同じ中身は置かない
-    assert "昨日の試合は 2 対 1 で勝った" in again._utility_backend.prompts[0]  # 判定に見せる
+    assert (
+        "11月24日（火）の試合は 2 対 1 で勝った" in again._utility_backend.prompts[0]
+    )  # 判定に見せる
     assert len(_box[prefetch.STATE_KEY]) == 1 and not _box[prefetch.STATE_KEY][0].get("told")
 
 
@@ -214,7 +217,7 @@ def _loop(*, trigger_kind: str, axis: str, results: str):
 
     ip = InformationProcessing.__new__(InformationProcessing)
     ip._req = SimpleNamespace(trigger_kind=trigger_kind, fired_axis=axis)
-    ip._search_results = lambda: results  # type: ignore[method-assign]
+    ip._search_results = lambda **_: results  # type: ignore[method-assign]
     ip._verdict_tasks = set()
     ip._agent = object()
     return ip
@@ -318,3 +321,40 @@ def test_now_local_str_formats_the_given_time():
 
     assert clock.now_local_str(NOW).startswith(f"{NOW.astimezone():%Y-%m-%d}（")
     assert clock.now_local_str(NOW) != clock.now_local_str()
+
+
+def test_a_weather_read_while_seeking_is_judged_too(monkeypatch):
+    """探す気持ちで天気予報を見た結果も、知らせ待ちの判定に渡す（知-bx・2026-12-07 本人「使えるようにする」）。
+
+    **反証の側**：検索の結果が無くても天気の結果があれば渡り、失敗した天気は渡らない。
+    """
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from familiar_agent.loop.request import Lookup
+
+    seen: list = []
+
+    async def keep(agent, results, *, now):
+        seen.append(results)
+        return True
+
+    monkeypatch.setattr(prefetch, "keep", keep)
+
+    async def run():
+        ip = InformationProcessing.__new__(InformationProcessing)
+        ok = Lookup(index=1, action="get_weather", query="", generation=0, result="気象庁 今日：雨")
+        bad = Lookup(index=2, action="get_weather", query="", generation=0, result="読めなかった")
+        bad.failed = True
+        news = Lookup(
+            index=0, action="search_deferred", query="試合", generation=0, result="勝った"
+        )
+        ip._req = SimpleNamespace(
+            trigger_kind="情動", fired_axis="seeking", lookups=[news, ok, bad]
+        )
+        ip._verdict_tasks = set()
+        ip._agent = object()
+        ip._keep_prefetched()
+        await asyncio.gather(*ip._verdict_tasks)
+
+    asyncio.run(run())
+    # 天気を先に置く（判定に見せるのは頭の 2000 字だけ・長い検索の結果で天気が切れないように）。
+    assert seen == ["- 天気予報：気象庁 今日：雨\n- 試合：勝った"]

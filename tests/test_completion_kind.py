@@ -40,6 +40,8 @@ from familiar_agent.core.completion_kind import kind_of
         ("look", "情動", ("look", "talk_light", "silent")),
         ("see", "情動", ("look", "talk_light", "silent")),
         ("search_deferred", "情動", ("silent", "talk_light", "search_deferred")),
+        # 自分から見た天気予報は、検索で調べ直さない（知-bx・天気は検索に任せない）。
+        ("get_weather", "情動", ("silent", "talk_light")),
     ],
 )
 def test_a_success_is_sorted_by_the_tool_and_who_started_it(action, origin, actions):

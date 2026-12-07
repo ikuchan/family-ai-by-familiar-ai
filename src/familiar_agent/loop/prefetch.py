@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta
 
 from ..config import DriveConfig
 from ..core import state_json
+from ..core.dates_from_now import absolutize
 from ..core.helpers import strip_code_fence
 from ..store import clock
 
@@ -160,11 +161,15 @@ async def keep(agent, results: str, *, now: datetime) -> bool:
     except Exception:  # noqa: BLE001
         logger.warning("先回りの知らせの判定を呼べなかった（置かない）", exc_info=True)
         return False
-    got = _parse(raw, today=now.astimezone().date())
-    if got is None or any(x["what"] == got[0] for x in known):
+    today = now.astimezone().date()
+    got = _parse(raw, today=today)
+    # 知らせ待ちは最長 24 時間残る。「明日は雨」を次の朝に言わないよう、置いた日から見た日付にする（出-ek・本人
+    # 「相対日付による記録を許さない」）。
+    what = absolutize(got[0], today) if got is not None else ""
+    if got is None or any(x["what"] == what for x in known):
         logger.info("先回りして調べた結果：知らせる値打ちは無い")
         return False
-    what, hours = got
+    hours = got[1]
     item = {
         "what": what,
         "at": now.isoformat(),

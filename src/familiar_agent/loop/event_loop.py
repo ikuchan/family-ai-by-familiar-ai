@@ -1771,7 +1771,7 @@ class InformationProcessing:
         """
         if self._req.trigger_kind != "情動" or self._req.fired_axis != "seeking":
             return
-        results = self._search_results()
+        results = self._search_results(weather=True)
         if not results:
             return
         task = asyncio.create_task(
@@ -1780,13 +1780,21 @@ class InformationProcessing:
         self._verdict_tasks.add(task)
         task.add_done_callback(self._verdict_tasks.discard)
 
-    def _search_results(self) -> str:
-        """この求めで届いた調べもの（search_deferred）の結果を、深く調べるの材料の形で（出-dh）。"""
+    def _search_results(self, *, weather: bool = False) -> str:
+        """この求めで届いた調べもの（search_deferred）の結果を、深く調べるの材料の形で（出-dh）。
+
+        `weather`：天気予報（`get_weather`）の結果も入れる（先回りの知らせ待ち・知-bx・2026-12-07 本人）。
+        """
+        kinds = ("search_deferred", *_WEATHER_ACTIONS) if weather else ("search_deferred",)
+        # 天気を先に置く（知らせ待ちの判定に見せるのは頭の 2000 字だけ・長い検索の結果で天気が切れないように）。
+        lookups = sorted(
+            self._req.lookups, key=lambda lk: _action_family(lk.action) not in _WEATHER_ACTIONS
+        )
         return "\n".join(
-            f"- {lk.query}：{lk.result}"
-            for lk in self._req.lookups
+            f"- {'天気予報' if _action_family(lk.action) in _WEATHER_ACTIONS else lk.query}：{lk.result}"
+            for lk in lookups
             # 使い切って投げなかった器は結果ではない（出-dh）。
-            if _action_family(lk.action) == "search_deferred"
+            if _action_family(lk.action) in kinds
             and lk.result
             and not lk.failed
             and not is_spent(lk.result)

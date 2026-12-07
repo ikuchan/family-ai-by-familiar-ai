@@ -1,6 +1,7 @@
 """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-seeking は調べに行くだけ（Jev に聞かない）。safety は見るか調べるか、bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）、esteem は話しかける 2 つに
+seeking は調べに行くだけ（Jev に聞かない）。天気の道具が繋がっていれば、天気予報を見るも並べて Jev に聞き、Jev が答えなければ
+調べに行く（知-bx）。safety は見るか調べるか、bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）、esteem は話しかける 2 つに
 調べるを足して Jev に聞く。確信度は使わない（本人）。結果が届いた反復は完了の道（段 4-2）を通る。
 """
 
@@ -49,6 +50,7 @@ def _run(axis, *, jev=None, writer=None, returned=()):
 
 
 def test_seeking_goes_to_search_without_asking_jev():
+    """天気の道具が繋がっていないとき（`extra_actions` が空）。"""
     d, jev = _run("seeking")
     jev.ask.assert_not_awaited()
     assert (d.branch, d.action, d.query) == ("action", "search_deferred", "架空市 今週末 イベント")
@@ -98,3 +100,41 @@ def test_an_axis_not_in_the_table_goes_to_the_main_llm_without_asking():
     d, jev = _run("rest")
     jev.ask.assert_not_awaited()
     assert d.branch == "full"
+
+
+def test_seeking_may_also_look_at_the_weather():
+    """探す気持ちでも、天気の道具がつながっていれば天気予報を見られる（知-bx・2026-12-07 本人「使えるようにする」）。
+
+    検索に天気を任せると、古い話で知らせてしまう。道具が無いときは、いまのとおり Jev に聞かずに調べに行く。
+    """
+    d, jev = asyncio.run(_seeking_with_weather(_jev_picks("get_weather")))
+    assert set(jev.ask.await_args.args[1]["action"]["criteria"]) == {
+        "search_deferred",
+        "get_weather",
+    }
+    assert (d.branch, d.action) == ("action", "get_weather")
+    assert jev.ask.await_args.args[1]["action"]["criteria"]["get_weather"] == (
+        "天気予報（気象庁とウェザーニュース）を見る"
+    )
+
+
+async def _seeking_with_weather(jev):
+    d = await decide(
+        jev=jev,
+        writer=writer_says({"query": "架空市 今週末 イベント"}),
+        utterance="[内的な促し:seeking] したい",
+        origin="情動",
+        fired_axis="seeking",
+        can_see=True,
+        extra_actions=("get_weather",),
+    )
+    return d, jev
+
+
+def test_seeking_still_searches_when_jev_does_not_answer():
+    """**見直しの指摘（2 回目）**：天気を並べて Jev に聞いても、答えが無ければ主LLM に回さず、いままでどおり調べに行く。"""
+    jev = MagicMock()
+    jev.available = True
+    jev.ask = AsyncMock(return_value=JevAnswer(ok=False, answers={}))
+    d, _ = asyncio.run(_seeking_with_weather(jev))
+    assert (d.branch, d.action) == ("action", "search_deferred")

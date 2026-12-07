@@ -626,7 +626,8 @@ _COMPLETION_TEXT: "dict[str, str]" = {
 }
 #: 情動の軸 → 2 回目に並べる動作（出-ay 段 4-3・本人の表）。rest は調停に来ない（REST の内省パス）。
 _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
-    "seeking": ("search_deferred",),
+    # 天気（知-bx・2026-12-07 本人「使えるようにする」）。検索に天気を任せると古い話で知らせる。道具が繋がっているときだけ並べる。
+    "seeking": ("search_deferred", "get_weather"),
     "safety": ("look", "search_deferred"),
     # bond の黙るは、少し前に自分から話しかけていたとき（出-ee・2026-12-02・本人の決定 A）。前の話しかけの間は
     # `self_talk_note` が [いま湧いたこと] の頭に載せる。
@@ -636,6 +637,7 @@ _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
 #: 情動の 2 回目だけの説明（完了の `_COMPLETION_TEXT` より先に引く）。jev-1.14.0 で言い方を 3 通り比べて選んだ（出-ee）。
 _AFFECT_TEXT: "dict[str, str]" = {
     "silent": "黙る（前に自分から話しかけてから、まだ間がない）",
+    "get_weather": "天気予報（気象庁とウェザーニュース）を見る",
 }
 #: すすめた曲への返事の動作 → `music_suggestion_reply` に渡す返事（出-ay 段 4-4f）。
 _SUGGESTION_REPLIES: "dict[str, str]" = {
@@ -1035,18 +1037,30 @@ class Arbiter:
     async def _affect_by_rule(self, inp: ArbiterInput, started: float) -> Decision:
         """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-        seeking は調べに行くだけ。safety は見るか調べるか、bond は軽く／考えて話しかけるか、esteem はそれに調べるを
-        足して Jev に聞く。**確信度は使わない**（本人）。Jev が答えない・書けなければ full。
+        seeking は調べに行くか天気予報を見るか（天気の道具が繋がっているときだけ並べる）。safety は見るか調べるか、bond は軽く／考えて話しかけるか、esteem はそれに調べるを
+        足して Jev に聞く。**確信度は使わない**（本人）。Jev が答えない・書けなければ full。ただし seeking は、Jev に
+        聞けない・答えないときも、天気を並べる前と同じく調べに行く（知-bx）。
         """
         from ..backends.jev import choice
         from ..core.jev_judges import _ask
 
-        actions = _AFFECT_ACTIONS[inp.fired_axis]
+        actions = tuple(
+            a
+            for a in _AFFECT_ACTIONS[inp.fired_axis]
+            if a not in _EXTRA_ACTIONS or a in inp.extra_actions
+        )
+        if not actions:
+            return _FALLBACK
         final = actions[0]
-        if len(actions) > 1:
-            state = self._jev_state(inp, "情動")
-            if state is None:
+        # seeking は天気を並べる前は聞かずに調べに行っていた。Jev が答えなくても主LLM に回さず調べに行く（知-bx・見直しの指摘）。
+        unanswered = "search_deferred" if inp.fired_axis == "seeking" else None
+        state = self._jev_state(inp, "情動") if len(actions) > 1 else None
+        if len(actions) > 1 and state is None:
+            if unanswered is None:
                 return _FALLBACK
+            logger.info("調停（情動・%s）：Jev に聞けなかったので調べに行く", inp.fired_axis)
+            final = unanswered
+        elif state is not None:
             questions = {
                 "action": choice(
                     f"自分の内から求めが起きた（{inp.fired_axis}）。パジュは次にどうするか",
@@ -1061,13 +1075,23 @@ class Arbiter:
                 ((getattr(answer, "answers", None) or {}).get("action") or {}).get("choice") or ""
             )
             if not getattr(answer, "ok", False) or picked not in actions:
-                logger.info("調停（情動・%s）：Jev が答えなかったので full", inp.fired_axis)
-                self._keep(
-                    inp, "情動", state, questions, answer, "reply_full", "Jev が答えなかった"
-                )
-                return _FALLBACK
-            final = picked
-            self._keep(inp, "情動", state, questions, answer, final, inp.fired_axis)
+                if unanswered is not None:
+                    logger.info(
+                        "調停（情動・%s）：Jev が答えなかったので調べに行く", inp.fired_axis
+                    )
+                    self._keep(
+                        inp, "情動", state, questions, answer, unanswered, "Jev が答えなかった"
+                    )
+                    final = unanswered
+                else:
+                    logger.info("調停（情動・%s）：Jev が答えなかったので full", inp.fired_axis)
+                    self._keep(
+                        inp, "情動", state, questions, answer, "reply_full", "Jev が答えなかった"
+                    )
+                    return _FALLBACK
+            else:
+                final = picked
+                self._keep(inp, "情動", state, questions, answer, final, inp.fired_axis)
         decision = await self._completion_decision(inp, final, tool="")
         logger.info(
             "調停 %.2f 秒（情動・軸で決めた：%s → %s）",

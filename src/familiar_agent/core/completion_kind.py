@@ -132,6 +132,9 @@ def kind_of(
         return "検索の結果が 0 件", ("recall", "search_deferred")
     self_started = origin == "情動"
     if _research(action):
+        if self_started and action == "get_weather":
+            # 自分から天気予報を見た（知-bx）。天気は検索に任せない（古い抜粋で晴れと伝えた）ので、調べ直すを並べない。
+            return "自分から調べに行った結果が届いた", ("silent", "talk_light")
         if self_started:
             return "自分から調べに行った結果が届いた", ("silent", "talk_light", "search_deferred")
         return "頼まれた調べものの答えが届いた", ("reply_full", "reply_light", "search_deferred")
