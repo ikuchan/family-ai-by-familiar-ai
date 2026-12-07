@@ -22,7 +22,8 @@ logger = logging.getLogger(__name__)
 
 #: 1 つの予報元を読む時間の上限（秒・仮）。2 つは同時に読む。
 FETCH_TIMEOUT_SEC = 10.0
-_HEADERS = {"User-Agent": "Mozilla/5.0 (familiar-ai)"}
+#: 名乗らない一般の名前（外のサイトへ、作り手の名前を毎回送らない）。
+_HEADERS = {"User-Agent": "Mozilla/5.0"}
 
 TOOL_DEFINITIONS: "list[dict[str, Any]]" = [
     {

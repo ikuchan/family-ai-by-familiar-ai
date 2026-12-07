@@ -1,6 +1,6 @@
 """天気を気象庁とウェザーニュースの 2 つから取る（知-bx・2026-12-07・本人の決定 A・`設計方針_天気`）。
 
-12/07 07:25 に、検索の古い抜粋をもとに雨の日を晴れと伝えた。天気は検索に任せず、2 つの予報元を機械が読んで並べる。
+12/07 07:24 に、人の問いを検索で調べ、古い抜粋をもとに雨の日を晴れと伝えた。天気は検索に任せず、2 つの予報元を機械が読んで並べる。
 試験の予報は作り物で、地点も架空のコード（地名を書かない）。
 """
 
@@ -221,3 +221,33 @@ def test_the_loop_offers_the_weather_tool_to_the_arbiter():
     assert "get_weather" not in ip._extra_actions()
     ip._agent._weather_tool = _tool(me="")  # **反証の側**：地点が分からなければ載せない
     assert "get_weather" not in ip._extra_actions()  # **反証の側**：器が無ければ載せない
+
+
+def _loop_runs(tool):
+    from familiar_agent.loop.event_loop import InformationProcessing, Lookup
+    from tests.test_event_loop import _agent
+
+    ip = InformationProcessing(_agent(stream_returns=[]))
+    ip._agent._weather_tool = tool
+
+    async def go():
+        ip._req.lookups.append(
+            Lookup(index=1, action="get_weather", query="天気予報を見る", generation=0)
+        )
+        await ip._run_lookup_body("get_weather", {}, "天気予報を見る", None, 1)
+        t = ip._triggers.get_nowait()
+        await ip.close()
+        return t
+
+    return asyncio.run(go())
+
+
+def test_the_loop_runs_the_tool_and_returns_a_completion():
+    """**見直しの指摘（相談役）**：ループが道具を呼び、結果を完了として積む。"""
+    t = _loop_runs(_tool())
+    assert (t.kind, t.failed) == ("完了", False) and "気象庁（11時発表）" in t.result
+
+
+def test_the_loop_reports_a_failure_when_both_sources_are_down():
+    t = _loop_runs(_tool(fail=("wn", "jma")))
+    assert (t.kind, t.failed) == ("完了", True)
