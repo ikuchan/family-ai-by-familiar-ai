@@ -36,6 +36,7 @@ from ..store.relations import KIND_EXCHANGE, KIND_REVISION
 from ..io.dif import DIF
 from ..voice_guard import get_shared_voice_guard
 from ..core import (
+    dates_from_now,
     family_now,
     final_version,
     jev_judges,
@@ -731,7 +732,10 @@ class InformationProcessing:
             fold = talk.final_id if talk is not None else ""
             if fold:
                 head = final_version.head(talk.opened_at, p.end)  # type: ignore[union-attr]
-                body = final_version.window_body(list(p.lines))
+                # 真夜中をまたぐ窓でも、行ごとにその行の日から見た日付にする（要約で行の形が消える前に・出-ek）。
+                body = final_version.window_body(
+                    dates_from_now.absolutize_lines(list(p.lines), talk.opened_at)  # type: ignore[union-attr]
+                )
                 course, prompt = final_version.course(list(p.steps)), _WINDOW_SUMMARY_PROMPT
             else:
                 head, body, course, prompt = p.head, p.body, p.course, _FINAL_SUMMARY_PROMPT

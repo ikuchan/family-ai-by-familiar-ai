@@ -17,9 +17,9 @@ import contextlib
 import logging
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 
-from ..config import DriveConfig
+from ..config import DriveConfig, MemoryConfig
 from ..core import drive_dynamics as dd
 from ..io.dif import DIF
 from ..io.aif import AIF, Firing
@@ -40,6 +40,7 @@ from .rest import run_rest_pass
 from ..core.music_state import playing as music_playing
 from ..core import credit
 from ..core.redact import tag
+from ..store import clock
 
 logger = logging.getLogger(__name__)
 
@@ -362,13 +363,22 @@ class Tonic:
             )
             return
         try:
-            whats = await asyncio.to_thread(prefetch.take_due, now=datetime.now(timezone.utc))
+            told_at = clock.now_utc()  # 古さの判定と言い方の書き換えで、同じ時計を読む
+            whats = await asyncio.to_thread(prefetch.take_due, now=told_at)
         except Exception:  # noqa: BLE001
             logger.warning("先回りの知らせ待ちを読めなかった", exc_info=True)
             return
         if whats:
             logger.info("先回りして調べておいたこと %d 件を知らせる求めを積む", len(whats))
-            self._dif.device(prefetch.KIND, prefetch.content(whats))
+            self._dif.device(
+                prefetch.KIND,
+                prefetch.content(
+                    whats,
+                    now=told_at.astimezone(clock.local_tz()),
+                    # W と同じ上限（`workspace.recall` と同じく既定の値を読む）。
+                    max_days=MemoryConfig().relative_date_max_days,
+                ),
+            )
 
     def _notes_due(self, *, now: float) -> bool:
         """パジュ宛てのメモを読む頃合いか（`notes_watch.INTERVAL_SEC` に 1 回・知-g-ろ）。"""

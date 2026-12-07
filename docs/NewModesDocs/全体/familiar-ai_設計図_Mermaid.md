@@ -252,7 +252,7 @@ flowchart TD
   TIF -->|11| CORE
   TIF -->|1| DIF
   TIF -->|7| GMD
-  TIF -->|1| O
+  TIF -->|2| O
   TIF -->|1| REST
   TIF -->|1| SS
   UI -->|6| BOOT

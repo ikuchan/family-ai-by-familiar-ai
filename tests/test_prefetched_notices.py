@@ -358,3 +358,19 @@ def test_a_weather_read_while_seeking_is_judged_too(monkeypatch):
     asyncio.run(run())
     # 天気を先に置く（判定に見せるのは頭の 2000 字だけ・長い検索の結果で天気が切れないように）。
     assert seen == ["- 天気予報：気象庁 今日：雨\n- 試合：勝った"]
+
+
+def test_a_dated_notice_is_said_from_the_day_it_is_told():
+    """知らせ待ちは日付で置く（出-ek）。知らせる求めの中身では、知らせる日から見た言い方にして日付を添える
+    （書き手に引き算を任せない）。"""
+    from datetime import timezone as _tz
+
+    jst = _tz(timedelta(hours=9))
+    told = prefetch.content(
+        ["12月8日（火）は雨"], now=datetime(2026, 12, 8, 7, 0, tzinfo=jst), max_days=31
+    )
+    assert "- 今日は雨（12月8日・火）" in told
+    told = prefetch.content(
+        ["12月8日（火）は雨"], now=datetime(2026, 12, 7, 21, 0, tzinfo=jst), max_days=31
+    )
+    assert "- 明日は雨（12月8日・火）" in told

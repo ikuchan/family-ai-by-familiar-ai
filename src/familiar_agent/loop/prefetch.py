@@ -27,8 +27,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from ..config import DriveConfig
-from ..core import state_json
-from ..core.dates_from_now import absolutize
+from ..core import dates_from_now, state_json
 from ..core.helpers import strip_code_fence
 from ..store import clock
 
@@ -59,7 +58,7 @@ PROMPT = """あなたは家庭のロボット。家族に聞かれる前に、�
 調べた結果のページは書かれた日のもので、古いことがある。[いま] より前の日のこと（過ぎた日の天気など）は、新しい情報として
 書かれていても、過ぎた日のことは値打ちが無い。
 調べた結果が「確認できなかった」「はっきりしない」と言っていれば値打ちは無い。
-知らせる中身の日は、[いま] の今日から見た言い方（今日・明日・あさって・◯日（曜日））で書き、ページの「明日」「今週末」を
+知らせる中身の日は、[いま] の今日から見た言い方（今日・明日・明後日・◯日（曜日））で書き、ページの「明日」「今週末」を
 そのまま写さない。
 "date" には、知らせる出来事の日を YYYY-MM-DD で書く。日は、本文に出てくる試合・出来事の日付、本文に書かれた最終更新日、
 ページの更新日の順で見る。年は結果の中の年を写し、[いま] の年で補わない（前の年の同じ日のページがある）。結果に年が書かれて
@@ -165,7 +164,7 @@ async def keep(agent, results: str, *, now: datetime) -> bool:
     got = _parse(raw, today=today)
     # 知らせ待ちは最長 24 時間残る。「明日は雨」を次の朝に言わないよう、置いた日から見た日付にする（出-ek・本人
     # 「相対日付による記録を許さない」）。
-    what = absolutize(got[0], today) if got is not None else ""
+    what = dates_from_now.absolutize(got[0], today) if got is not None else ""
     if got is None or any(x["what"] == what for x in known):
         logger.info("先回りして調べた結果：知らせる値打ちは無い")
         return False
@@ -224,8 +223,14 @@ def is_turn(request_text: str) -> bool:
     return str(request_text or "").startswith(f"[{KIND}]")
 
 
-def content(whats: "list[str]") -> str:
-    """`機器` の求めの中身。主LLM が、そばに居る家族に知らせるかと言い方を決める。"""
+def content(whats: "list[str]", *, now: "datetime | None" = None, max_days: int = 0) -> str:
+    """`機器` の求めの中身。主LLM が、そばに居る家族に知らせるかと言い方を決める。
+
+    知らせ待ちは日付で置いてある（出-ek）。`now`（その場の時計）があれば、知らせる日から見た言い方にして日付を添える
+    （W と同じ書き換え・書き手に日付の引き算を任せない）。`max_days` は W と同じ上限（0 なら書き換えない）。
+    """
+    if now is not None:
+        whats = [dates_from_now.rewrite(w, now, max_days=max_days) for w in whats]
     return (
         "家族に聞かれる前に、先回りして調べておいたこと。そばに居る家族に、短く知らせる：\n"
         + "\n".join(f"- {w}" for w in whats)

@@ -194,3 +194,19 @@ def test_a_stored_note_only_covers_its_own_sentence():
     """**見直しの指摘（2 回目）**：写った添え書きは、そのすぐ前の文の分だけ。別の文には日付を添える。"""
     line = "- 2026-12-04 20:00（3 日前） id:7 [会話] 試合だった（12月5日・土）。明日は雨。"
     assert rewrite(line, NOW).endswith("試合だった（12月5日・土）。一昨日は雨（12月5日・土）。")
+
+
+def test_a_line_from_before_midnight_is_yesterdays():
+    """**真夜中をまたぐ**：いまより後の時刻の行（`- 23:50`）は昨日の行。**反証の側**：いまより 1 分後の行（書いた直後の
+    行）は今日のまま。"""
+    mid = datetime(2026, 12, 8, 0, 10, tzinfo=JST)
+    line = "- 23:50（20 分前） id:11 パパ：明日の試合が楽しみ"
+    assert rewrite(line, mid).endswith("今日の試合が楽しみ（12月8日・火）")
+    window = "- 23:50:12 パパ：明日の試合が楽しみ"
+    assert rewrite(window, mid).endswith("今日の試合が楽しみ（12月8日・火）")
+    just = "- 17:37 id:12 パパ：明日の試合"
+    assert rewrite(just, NOW) == just
+
+
+def test_a_greeting_is_not_said_from_now():
+    assert rewrite(OLD + "今日は！", NOW) == OLD + "今日は！"

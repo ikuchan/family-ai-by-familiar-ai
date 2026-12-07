@@ -446,7 +446,9 @@ def render_recent(
     for r in rows:
         sid = r.obs_id.replace("-", "")[:12]
         # 時刻のあとに、いまからの距離を添える（出-ds）。窓の会話の行には付けない（環-ar 段 D の写しを保つ）。
-        at = clock.ts_to_time(r.when) + clock.since(r.when, now)
+        # 時刻は家の時計で書く（W の書き換えが、いまより後の時刻の行を昨日の行と読む・出-ek）。
+        local = r.when.astimezone(clock.local_tz()) if getattr(r.when, "tzinfo", None) else r.when
+        at = clock.ts_to_time(local) + clock.since(r.when, now)
         if r.role in ("答え", "つなぎ"):
             heard = to.get(r.obs_id) or []
             who = f"{me}（{'・'.join(heard)}へ）" if heard else me
