@@ -1306,9 +1306,17 @@ class FamiliarWindow(QMainWindow):
         self._lag_timer.setInterval(int(_GUI_LOOP_LAG_CHECK_SEC * 1000))
         self._lag_timer.timeout.connect(self._report_event_loop_lag)
         self._lag_timer.start()
-        # 主のスレッドが 5 秒止まったら、いる場所を 1 回残す（環-be）。時計が鳴るたびに打つ。
-        self._stall_watch = StallWatch(thread_id=threading.main_thread().ident)
+        # 主のスレッドが 5 秒止まったら、いる場所を 1 回残す（環-be）。時計が鳴るたびに打つ。`stall_dump_after_sec` 秒
+        # 打たれなければ、止まりの最中の全スレッドの場所を、過去のログと同じ所へ起動ごとのファイルで書き出す（見張りの
+        # スレッドも止まる止まり用。空なら閉じるときに消す・14 日で消すのは `main.setup_logging`）。
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        self._stall_watch = StallWatch(
+            thread_id=threading.main_thread().ident,
+            dump_path=Path.home() / ".cache" / "familiar-ai" / "logs" / f"stall_dumps.{stamp}.log",
+            dump_after_sec=float(getattr(config, "stall_dump_after_sec", 8.0)),
+        )
         self._stall_watch.start()
+        self._stall_watch.arm()
         self._status_timer = QTimer(self)
         self._status_timer.setInterval(350)
         self._status_timer.timeout.connect(self._refresh_status_card)

@@ -877,6 +877,8 @@ class AgentConfig:
     # 「黙って」と頼まれたが長さを言われなかったときの既定。
     # 既定 30 分（出-as・本人の決まり「黙れと言われたら原則 30 分」・2026-09-26。以前は 60・その前は 15）。
     silence_minutes: int = field(default_factory=lambda: _int_env("SILENCE_MINUTES", 30))
+    # 主のスレッドがこの秒数止まったら、止まりの最中の全スレッドの場所を書き出す（環-be・2026-12-07・仮）。
+    stall_dump_after_sec: float = 8.0
     # 長さを言われたときの上限。超える指定は弾かずにここへ丸める（黙らないより意図に近い）。
     silence_max_minutes: int = field(default_factory=lambda: _int_env("SILENCE_MAX_MINUTES", 60))
     # タイマーが鳴った知らせを話すときだけ声に掛ける倍率（1.0＝いまと同じ・機器の音量は触らない）。

@@ -51,7 +51,8 @@ def setup_logging(debug: bool = False) -> None:
         shutil.move(str(log_file), str(logs_dir / f"app.{stamp}.log"))
         # Remove archived files older than 14 days
         cutoff = datetime.now().timestamp() - 14 * 86400
-        for old in logs_dir.glob("app.*.log"):
+        # 止まりの書き出し（`stall_dumps.*.log`・環-be）も同じく 14 日で消す。
+        for old in [*logs_dir.glob("app.*.log"), *logs_dir.glob("stall_dumps.*.log")]:
             if old.stat().st_mtime < cutoff:
                 old.unlink(missing_ok=True)
 
