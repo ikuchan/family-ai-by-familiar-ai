@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 変更を出す：整形 → 検査 → パジュを止める → 全体テスト（緑ならコミット）→ push → パジュを起動し直す（2026-11-23）。
+# 変更を出す：整形 → 検査 → 会話の途中なら待つ → パジュを止める → 全体テスト（緑ならコミット）→ push → パジュを起動し直す（2026-11-23）。
 #
 #   ./scripts/ship.sh "fix(知-xx): …"
 #
@@ -66,6 +66,29 @@ stop_paju() {
   return 1
 }
 
+#: 会話の途中なら、止めるのを待つ長さの上限（秒・仮）。越えたら止めずに 1 で終わる（テストもコミットもしない）。
+wait_max="${SHIP_WAIT_SEC:-900}"
+
+# 会話の途中（窓が開いている・声が出ている・答えを言っている）なら、空くまで待つ（2026-12-07・環-bf・07:24 に会話の途中で
+# パジュを止め、本人には反応しないと見えた）。空いてから 10 秒おいてもう一度見る（窓が閉じた直後の言い直しを受けられるよう）。
+# 待つ長さは、見直しを含めて合わせて `wait_max` 秒まで。止まっているパジュは待たない。
+wait_until_idle() {
+  [[ -z "$(paju_pid)" ]] && return 0
+  local waited=0
+  ./scripts/paju_busy.sh "$log" || return 0
+  echo "パジュが会話の途中なので、空くまで待つ（最長 ${wait_max} 秒）"
+  while ((waited < wait_max)); do
+    sleep 5
+    waited=$((waited + 5))
+    ./scripts/paju_busy.sh "$log" && continue
+    sleep 10
+    waited=$((waited + 10))
+    ./scripts/paju_busy.sh "$log" || return 0
+  done
+  echo "パジュが ${wait_max} 秒たっても空かなかった。止めずに終える（もう一度 ship.sh を回す）" >&2
+  return 1
+}
+
 # 1. 変えた .py だけを整形する（全体に掛けると関係の無いファイルが巻き添えになる）。
 mapfile -t changed < <({ git diff --name-only; git diff --cached --name-only; git ls-files --others --exclude-standard; } | grep '\.py$' | sort -u)
 existing=()
@@ -80,6 +103,7 @@ uv run --group dev mypy src/familiar_agent >/dev/null || { uv run --group dev my
 
 # 3. パジュを止め、全体テスト（緑なら run_tests.sh がコミットする）。
 was_running=$([[ -n "$(paju_pid)" ]] && echo 1 || echo 0)
+wait_until_idle || exit 1
 stop_paju || exit 1
 before=$(git rev-parse HEAD)
 out=$(./scripts/run_tests.sh -m "$msg" 2>&1)
