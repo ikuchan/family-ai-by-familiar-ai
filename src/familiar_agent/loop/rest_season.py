@@ -72,7 +72,7 @@ class Outcome:
 
 
 def place_of(me_md: str) -> str:
-    """`ME.md` から都道府県と市（例：「茨城県守谷市」）。見つからなければ空。"""
+    """`ME.md` から都道府県と市（例：「架空県架空市」）。見つからなければ空。"""
     m = _PLACE.search(me_md or "")
     return m.group(1) + m.group(2) if m else ""
 

@@ -128,7 +128,7 @@ def _day_after(text: str) -> "str | None":
 
 
 def weather_rows(page: str) -> "tuple[se.Row, ...]":
-    """守谷市のページ（fetch の返り）から、明日と明後日の天気の行。読めなければ空。"""
+    """架空市のページ（fetch の返り）から、明日と明後日の天気の行。読めなければ空。"""
     return tuple(se.Row(r) for r in (_tomorrow(page), _day_after(page)) if r)
 
 

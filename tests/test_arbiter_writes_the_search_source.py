@@ -29,8 +29,8 @@ def test_the_writer_is_asked_for_the_source_with_a_search():
 @pytest.mark.parametrize(
     "source,want",
     [
-        ("tavily", {"query": "守谷市 明日の天気", "source": "tavily"}),
-        ("Brave", {"query": "守谷市 明日の天気", "source": "brave"}),
+        ("tavily", {"query": "架空市 明日の天気", "source": "tavily"}),
+        ("Brave", {"query": "架空市 明日の天気", "source": "brave"}),
         ("", None),
         ("google", None),
     ],
@@ -42,7 +42,7 @@ def test_the_source_reaches_the_tool_input(source, want):
         {
             "branch": "action",
             "action": "search_deferred",
-            "query": "守谷市 明日の天気",
+            "query": "架空市 明日の天気",
             "source": source,
         },
         can_see=False,
@@ -50,4 +50,4 @@ def test_the_source_reaches_the_tool_input(source, want):
     )
     assert got is not None and got.action == "search_deferred"
     assert (got.tool_input or None) == want
-    assert got.query == "守谷市 明日の天気"
+    assert got.query == "架空市 明日の天気"

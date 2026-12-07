@@ -2,7 +2,7 @@
 
 実機 12:49・21:45・22:06 の 3 回、天気の調べものの結果が届いて 1.5〜3 秒後にアプリが落ちた。gdb の記録では、想起の語の軸
 （`keyword_rules.pick_words`）が結果の文をそのまま `pyopenjtalk.run_frontend` に渡し、スタックに文（全角の URL・
-「茨城県守谷市の」）がはみ出して書き込まれていた。別のプロセスで、8,002 バイトまでは通り、約 8,150 バイトで
+「架空県架空市の」）がはみ出して書き込まれていた。別のプロセスで、8,002 バイトまでは通り、約 8,150 バイトで
 `stack smashing detected` で落ちる。口（`core/openjtalk_safe`）で `OPENJTALK_MAX_BYTES`（4,000 バイト〔仮〕）以下に
 切ってから渡し、結果をつなぐ。pyopenjtalk は中で 1 つの共有の作業物を使うので、口の中で鍵を取り、1 本ずつ呼ぶ。
 """
@@ -19,7 +19,7 @@ import pytest
 
 from familiar_agent.core import openjtalk_safe as oj
 
-URLISH = "茨城県守谷市の明日の天気：ｈｔｔｐｓ：／／ｔｅｎｋｉ．ｊｐ／ｆｏｒｅｃａｓｔ／３／１１／４０２０／８２２４／ "
+URLISH = "架空県架空市の明日の天気：ｈｔｔｐｓ：／／ｔｅｎｋｉ．ｊｐ／ｆｏｒｅｃａｓｔ／３／１１／４０２０／８２２４／ "
 
 
 @pytest.fixture

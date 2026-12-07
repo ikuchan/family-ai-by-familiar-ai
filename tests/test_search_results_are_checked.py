@@ -1,6 +1,6 @@
 """検索の返りが問いに合うかを Jev が照らす（知-an・2026-10-10・本人の決定イ）。
 
-10/08 21:22「守谷市の明日の天気」で Tavily が Microsoft のページ 7 件だけを返し、成功としてそのまま主LLM へ渡った。
+10/08 21:22「架空市の明日の天気」で Tavily が Microsoft のページ 7 件だけを返し、成功としてそのまま主LLM へ渡った。
 14 日分 156 件のうち 5 件（約 3%）が、問いと無関係な英語のページだけだった（美容クリニック・処方薬・家庭向けでない
 掲示板）。道具が失敗したときしか、もう一方へ切り替えていなかった。結果 1 件ごとに「問いに答える材料か」を Jev に
 聞き、「関係ない」（確信度 0.6 以上）の結果は捨てる。全部外れたら、もう一方の検索で 1 回だけ調べ直す。届けるのは
@@ -24,8 +24,8 @@ MS = (
     "Title: Sign in to Microsoft 365\nURL: https://support.microsoft.com/a\nContent: sign in"
 )
 WEATHER = (
-    "Title: 守谷市の今日明日の天気 - tenki.jp\nURL: https://tenki.jp/x\nContent: 明日は晴れ 最高 26℃\n\n"
-    "Title: 守谷市の天気 - Yahoo!天気\nURL: https://weather.yahoo.co.jp/x\nContent: 晴れ時々曇り"
+    "Title: 架空市の今日明日の天気 - tenki.jp\nURL: https://tenki.jp/x\nContent: 明日は晴れ 最高 26℃\n\n"
+    "Title: 架空市の天気 - Yahoo!天気\nURL: https://weather.yahoo.co.jp/x\nContent: 晴れ時々曇り"
 )
 
 
@@ -53,7 +53,7 @@ def test_the_results_are_split_by_title():
 
 def test_an_unrelated_result_is_dropped_but_a_doubtful_one_stays():
     jev = _jev({"r0": ("関係ない", 0.9), "r1": ("関係ない", 0.5)})
-    got = asyncio.run(keep_relevant(jev, "守谷市の明日の天気", MS, min_conf=0.6))
+    got = asyncio.run(keep_relevant(jev, "架空市の明日の天気", MS, min_conf=0.6))
     assert got is not None
     assert "Copilot" not in got.text  # 確かに関係ない
     assert "wikipedia" in got.text  # 迷ったものは残す
@@ -63,10 +63,10 @@ def test_an_unrelated_result_is_dropped_but_a_doubtful_one_stays():
 
 def test_nothing_left_is_none_and_no_jev_keeps_the_text():
     all_off = _jev(fill=("関係ない", 0.95))
-    assert asyncio.run(keep_relevant(all_off, "守谷市の明日の天気", MS, min_conf=0.6)) is None
+    assert asyncio.run(keep_relevant(all_off, "架空市の明日の天気", MS, min_conf=0.6)) is None
     off = _jev(available=False)
-    assert asyncio.run(keep_relevant(off, "守谷市の明日の天気", MS, min_conf=0.6)) == Checked(MS)
-    assert asyncio.run(keep_relevant(None, "守谷市の明日の天気", MS, min_conf=0.6)) == Checked(MS)
+    assert asyncio.run(keep_relevant(off, "架空市の明日の天気", MS, min_conf=0.6)) == Checked(MS)
+    assert asyncio.run(keep_relevant(None, "架空市の明日の天気", MS, min_conf=0.6)) == Checked(MS)
 
 
 def _tool(results: "dict[str, str]", judge):
@@ -93,7 +93,7 @@ def test_an_all_off_answer_is_searched_again_and_delivered_once():
     tool, calls, delivered = _tool(
         {"tavily_search": MS, "brave_web_search": WEATHER}, _judge_by_text("Microsoft")
     )
-    asyncio.run(tool._run("守谷市の明日の天気", "tavily_search", "tavily"))
+    asyncio.run(tool._run("架空市の明日の天気", "tavily_search", "tavily"))
     assert calls == ["tavily_search", "brave_web_search"]
     assert delivered == [(WEATHER, False)]  # 外れた返りは届けない。届けるのは 1 回だけ
 
@@ -102,7 +102,7 @@ def test_both_off_is_a_failure():
     tool, calls, delivered = _tool(
         {"tavily_search": MS, "brave_web_search": MS}, _judge_by_text("Microsoft")
     )
-    asyncio.run(tool._run("守谷市の明日の天気", "tavily_search", "tavily"))
+    asyncio.run(tool._run("架空市の明日の天気", "tavily_search", "tavily"))
     assert len(delivered) == 1
     text, failed = delivered[0]
     assert failed is True and "関係のある結果が見つからなかった" in text
@@ -118,7 +118,7 @@ def test_without_a_judge_nothing_changes():
     tool = DeferredSearchTool(search)
     delivered: list = []
     tool.set_completion_sink(lambda q, r, *, failed=False: delivered.append((r, failed)))
-    asyncio.run(tool._run("守谷市の明日の天気", "tavily_search", "tavily"))
+    asyncio.run(tool._run("架空市の明日の天気", "tavily_search", "tavily"))
     assert calls == ["tavily_search"] and delivered == [(MS, False)]
 
 
@@ -132,7 +132,7 @@ ANSWER, MAYBE, OFF = "答えが書いてある", "読めばありそう", "関�
 BRAVE = (
     "Title: 霜降とは\nDescription: 二十四節気の一つ\nURL: https://a.example/soukou\n\n"
     "Title: 霜降の意味と由来\nDescription: 霜が降りるころ\nURL: https://b.example/yurai\n\n"
-    "Title: 守谷市の天気\nDescription: 晴れ\nURL: https://c.example/tenki"
+    "Title: 架空市の天気\nDescription: 晴れ\nURL: https://c.example/tenki"
 )
 
 
@@ -210,7 +210,7 @@ def test_without_probabilities_the_confidence_ranks_the_pages():
 
 def test_two_ways_never_reads_a_page():
     jev = _jev({"r0": ("関係ない", 0.9)})
-    got = asyncio.run(keep_relevant(jev, "守谷市の明日の天気", MS, min_conf=0.6))
+    got = asyncio.run(keep_relevant(jev, "架空市の明日の天気", MS, min_conf=0.6))
     assert got is not None and got.read is None
     assert set(jev.ask.await_args.args[1]["r1"]["criteria"]) == {"材料になる", "関係ない"}
 
@@ -356,5 +356,5 @@ def test_the_judge_is_told_the_tool_that_answered():
 
     t = DeferredSearchTool(search, judge=judge)
     t.set_completion_sink(lambda q, r, *, failed=False: None)
-    asyncio.run(t._run("守谷市の明日の天気", "tavily_search", "tavily"))
+    asyncio.run(t._run("架空市の明日の天気", "tavily_search", "tavily"))
     assert seen2 == ["tavily_search", "brave_web_search"]

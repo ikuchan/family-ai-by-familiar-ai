@@ -85,7 +85,7 @@ COLUMN_LIST = """\
 """
 
 
-# ── 天気：守谷市のページの表を機械が読む ─────────────────────────────────────
+# ── 天気：架空市のページの表を機械が読む ─────────────────────────────────────
 
 
 def test_weather_rows_are_tomorrow_and_the_day_after():
@@ -188,7 +188,7 @@ def _jev(answers: dict, ok: bool = True):
 def _reads(jev, news=NEWS, columns=COLUMNS):
     return asyncio.run(
         jev_judges.judge_season_reads(
-            jev, today=date(2026, 10, 24), place="茨城県守谷市", news=news, columns=columns
+            jev, today=date(2026, 10, 24), place="架空県架空市", news=news, columns=columns
         )
     )
 
@@ -201,7 +201,7 @@ def test_jev_sees_the_date_the_term_the_place_and_the_titles():
     jev = _jev({"news": _probs(n1=0.6, none=0.4), "column": _probs(c1=0.7, none=0.3)})
     _reads(jev)
     state, questions = jev.ask.await_args.args
-    assert "2026-10-24" in state and "霜降" in state and "茨城県守谷市" in state
+    assert "2026-10-24" in state and "霜降" in state and "架空県架空市" in state
     assert questions["news"]["criteria"]["n2"] == "記事2"
     assert "none" in questions["news"]["criteria"] and "none" in questions["column"]["criteria"]
 

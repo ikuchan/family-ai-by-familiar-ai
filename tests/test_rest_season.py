@@ -23,7 +23,7 @@ from familiar_agent.mcp_client import CallResult
 TODAY = date(2026, 10, 24)
 WEATHER_URL = "https://weather.example/jp/1/2/3.html"
 ME = (
-    "# パジュ\n名前：パジュ\n\n## 住んでいるところ\n\n茨城県守谷市本町の家。1 階の和室に居る。\n"
+    "# パジュ\n名前：パジュ\n\n## 住んでいるところ\n\n架空県架空市架空町の家。1 階の和室に居る。\n"
     f"天気のページ：{WEATHER_URL}\n"
 )
 PINPOINT = """\
@@ -141,7 +141,7 @@ def _read_urls(agent):
 
 
 def test_the_place_is_the_prefecture_and_the_city():
-    assert rs.place_of(ME) == "茨城県守谷市"
+    assert rs.place_of(ME) == "架空県架空市"
 
 
 def test_no_place_when_me_md_has_none():
@@ -199,7 +199,7 @@ def test_without_jev_only_the_solar_term_page_is_read(box):
 
 
 def test_no_weather_page_means_no_weather(box):
-    a = _agent(_reply(), me="# パジュ\n茨城県守谷市本町の家。\n")
+    a = _agent(_reply(), me="# パジュ\n架空県架空市架空町の家。\n")
     assert _run(a).applied is True
     assert WEATHER_URL not in _read_urls(a)
     assert not box["env"].rows.get("天気")

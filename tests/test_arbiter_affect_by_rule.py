@@ -29,7 +29,7 @@ def _run(axis, *, jev=None, writer=None, returned=()):
     writer = writer or writer_says(
         {
             "text": "パパ、おかえり",
-            "query": "守谷市 今週末 イベント",
+            "query": "架空市 今週末 イベント",
             "tool_input": {"direction": "右"},
         }
     )
@@ -51,7 +51,7 @@ def _run(axis, *, jev=None, writer=None, returned=()):
 def test_seeking_goes_to_search_without_asking_jev():
     d, jev = _run("seeking")
     jev.ask.assert_not_awaited()
-    assert (d.branch, d.action, d.query) == ("action", "search_deferred", "守谷市 今週末 イベント")
+    assert (d.branch, d.action, d.query) == ("action", "search_deferred", "架空市 今週末 イベント")
 
 
 def test_safety_asks_look_or_search_and_ignores_confidence():

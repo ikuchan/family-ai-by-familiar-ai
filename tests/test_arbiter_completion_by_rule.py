@@ -172,7 +172,7 @@ def test_a_success_is_told_as_done():
 
 def test_a_long_research_result_is_not_repeated():
     """**反証の側**：調べものの返りは長く W に載っているので、決まったことには繰り返さない（結果は渡す）。"""
-    found = "守谷市の天気は晴れ。" * 50
+    found = "架空市の天気は晴れ。" * 50
     _, _, writer = _run((("search_deferred", False, found),), jev=_jev_picks("reply_light"))
     prompt = prompt_of(writer)
     assert "結果：できた" in prompt
