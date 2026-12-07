@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from dataclasses import replace as _replace
 from datetime import datetime
 
-from ..core import fact_replace, final_version, measure, schedule_now
+from ..core import dates_from_now, fact_replace, final_version, measure, schedule_now
 from . import schedule_watch
 from ..core.completion_kind import is_spent
 from ..io.oif import Cue, Recalled, View
@@ -537,6 +537,8 @@ class Workspace:
     #: 今日の予定の枠（`schedule_now.today_block`・出-eg・12/05 本人の決定ア）。どの読み手の W にも頭に載せる。
     #: 予定の道具が無い家では空。
     today_schedule: str = ""
+    #: 日付をいまから見た言い方にする、いまからの日の数の上限（`MemoryConfig.relative_date_max_days`・出-ek）。0 なら書き換えない。
+    date_max_days: int = 0
 
     @classmethod
     def build(
@@ -581,11 +583,15 @@ class Workspace:
         窓の中では、窓が開く前のやりとりが [直近のやりとり] ではなく記憶の列に出る（本人の決定ア）。その id でも記憶の
         申告を受けられるよう、対応表を窓の見え方で組み直す（直近として外していた id が、記憶の列の id になる）。
         """
-        # 窓の会話の行にも、今日の予定の関係を添える（W と別に渡るので・出-eg ⑦）。
-        self.window_talk = schedule_now.annotate_now(talk.render()) if talk is not None else None
+        # 窓の会話の行にも、今日の予定の関係と、いまから見た日付を添える（W と別に渡るので・出-eg ⑦・出-ek）。
+        self.window_talk = (
+            _as_of_now(talk.render(), self.date_max_days) if talk is not None else None
+        )
         self.window_ids = frozenset(talk.ids) if talk is not None else frozenset()
         self.window_blocks = (
-            tuple(schedule_now.annotate_now(b) for b in talk.blocks()) if talk is not None else ()
+            tuple(_as_of_now(b, self.date_max_days) for b in talk.blocks())
+            if talk is not None
+            else ()
         )
         if talk is None:
             return
@@ -612,7 +618,8 @@ class Workspace:
     def recent_for_checker(self) -> str:
         """発話前の検査へ渡す直近。窓の会話の中なら窓の会話の全部と [そのあいだに起きたこと]（環-ar 段 D）。"""
         if self.window_talk is None:
-            return self.recent_text(self.n_main)
+            # 窓の中と同じく、日付をいまから見た言い方にする（出-ek・窓の会話の行は `set_window` で書き換え済み）。
+            return _as_of_now(self.recent_text(self.n_main), self.date_max_days)
         return "\n\n".join(
             p for p in (self.window_talk, self._recent(self.n_main, talk=False)[1]) if p
         )
@@ -643,8 +650,8 @@ class Workspace:
         )
         head = self.just_returned_text
         text = "\n\n".join(p for p in (head, self.today_schedule, recent, past) if p and p.strip())
-        # 今日の予定の行に、いまとの関係を添える（出-eg ⑦）。書き手に時刻の引き算を任せない。
-        return schedule_now.annotate_now(text)
+        # 今日の予定の行に、いまとの関係を添え（出-eg ⑦）、日付をいまから見た言い方にする（出-ek）。引き算を書き手に任せない。
+        return _as_of_now(text, self.date_max_days)
 
     @property
     def for_arbiter(self) -> str:
@@ -713,6 +720,16 @@ class Workspace:
 
 #: 確かさがこれを下回ったら印を付ける（`format_for_context` から引き継いだ値）。
 _CONF_LOW = 0.55
+
+
+def _as_of_now(text: str, max_days: int) -> str:
+    """LLM へ渡す文に、いまとの関係を入れる。今日の予定の行の書き添え（出-eg ⑦）と、日付をいまから見た言い方にして
+    もとの日付を文末に添えること（出-ek・12/07 本人の決定ア）。いまは 1 回だけ読む（2 つが日をまたいで食い違わない）。
+    記憶そのものは書き換えない。"""
+    from ..store import clock
+
+    now = clock.now_utc().astimezone(clock.local_tz())
+    return dates_from_now.rewrite(schedule_now.annotate(text, now), now, max_days=max_days)
 
 
 #: 行の頭の時刻（`- 2026-11-15 09:25` か `- 19:40`）の直後で、` id:` の前に、`ago` を括弧で添えた形（「（10 分前）」）。
@@ -908,6 +925,7 @@ async def recall(
     # 今日の予定は思い出すかどうかに任せず毎回載せる（出-eg・12/05 本人の決定ア）。先読みの本文を DB から 1 回読む
     # （同期の読みなので、ループを止めないよう外で回す）。
     ws.today_schedule = schedule_now.today_block(await asyncio.to_thread(schedule_watch.fresh))
+    ws.date_max_days = cfg.relative_date_max_days
     req.recalled = list(memories)  # 調べる前に記憶の答えを探す候補（出-dv・引き直さない）
     return ws
 

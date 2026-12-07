@@ -439,6 +439,9 @@ class MemoryConfig:
     recent_exchanges_max_sec: int = field(
         default_factory=lambda: int(_resolve_setting("MemoryConfig.recent_exchanges_max_sec", 300))
     )
+    # W の日付を「3日後」のように、いまから見た言い方にする上限（日・0 で書き換えない）。これより離れた日付はもとのまま
+    # （出-ek・2026-12-07 本人の決定ア。31 は仮）。
+    relative_date_max_days: int = 31
     # 同じ内容の観測を続けて書かないための窓（秒）。0 で無効。
     dedup_window_secs: int = field(default_factory=lambda: _int_env("MEMORY_DEDUP_WINDOW_SECS", 30))
     # r 軸の min-max 伸長係数。現行値では恒等（根拠台帳 v0.7 §3 の計測で決定）。

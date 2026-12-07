@@ -65,5 +65,7 @@ def test_the_workspace_adds_it_for_every_reader():
 
     from familiar_agent.loop import workspace
 
-    assert "schedule_now.annotate_now(" in inspect.getsource(workspace.Workspace.render)
-    assert "schedule_now.annotate_now(" in inspect.getsource(workspace.Workspace.set_window)
+    # 日付の書き換え（出-ek）と一緒に `_as_of_now` で通す。
+    assert "_as_of_now(" in inspect.getsource(workspace.Workspace.render)
+    assert "_as_of_now(" in inspect.getsource(workspace.Workspace.set_window)
+    assert "schedule_now.annotate(" in inspect.getsource(workspace._as_of_now)

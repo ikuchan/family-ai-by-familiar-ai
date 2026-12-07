@@ -263,7 +263,7 @@ flowchart TD
   UI -->|1| RES
   UI -->|2| SS
   W -->|1| C
-  W -->|10| CORE
+  W -->|11| CORE
   W -->|8| O
 ```
 
