@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 import numpy as np
@@ -27,6 +27,7 @@ from ..mood_register import MoodPAD
 from ..person_memory_manager import AGENT_SELF_ID
 from ..store import clock
 from .context import StoreContext, viewpoint_of
+from ..core.dates_from_now import absolutize
 from ..core.heard import HEARD_DIRECTION
 from .relations import KIND_UNCLASSIFIED, RelationStore, drop_replacements, not_hidden
 from .embedding import _decode_vector, _encode_vector
@@ -763,11 +764,6 @@ class ObservationStore:
         if not content:
             return None
 
-        image_data = _encode_image(image_path) if image_path else None
-        vec = self._ctx.embedder.encode_document([content])[0]
-        blob = _encode_vector(vec)
-        # Ruri の数値も本文から作る（記-y）。bge-m3 と同じくロックの外で計算する。
-        ruri_sql = self._ruri_sql(content)
         # どの時計を使うかは store/clock.py に集約してある。
         now = clock.now_utc()
         # 日付だけの記録はその日の終わりに置く。ただし、その終わりがまだ来ていなければ、いまの時刻にする
@@ -776,6 +772,19 @@ class ObservationStore:
         if payload.get("at"):
             # 呼び手が時刻を決めた記録（記-t：最終版は閉じた時刻で書く。要約を待つぶん書くのが遅れる）。
             save_ts = datetime.fromisoformat(str(payload["at"]))
+        # 記録に「明日」「今夜」を残さない。記録の日（家の暦）から見た日付に置き換えてから、埋め込みも作る
+        # （出-ek の 3・2026-12-07 本人「相対日付による記録を許さない」→ 決定ア）。
+        # 書いた日：時刻が決まった記録（`at`・日次の要約）はその日、ほかは言葉を受け取った日（後で書かれても動かない）。
+        written = save_ts.astimezone(clock.local_tz()).date()
+        if payload.get("written_on") and not (override_date or payload.get("at")):
+            written = date.fromisoformat(str(payload["written_on"]))
+        content = absolutize(content, written)
+
+        image_data = _encode_image(image_path) if image_path else None
+        vec = self._ctx.embedder.encode_document([content])[0]
+        blob = _encode_vector(vec)
+        # Ruri の数値も本文から作る（記-y）。bge-m3 と同じくロックの外で計算する。
+        ruri_sql = self._ruri_sql(content)
 
         # 042：重複とは「同じ**書き手**が同じ内容を同じ向きで窓の内に」であって、
         # 家族の二人が同じ挨拶をしたものは重複ではない。段5 で列は落ちたが、書き手は
@@ -1370,7 +1379,11 @@ class ObservationStore:
                 logger.warning("append_and_reembed: 記録が見つからない: %.8s", obs_id)
                 return False
             content = str(row["content"] if isinstance(row, dict) else row[0])
-            if note in content:
+            # 足す文にも「明日」「今夜」を残さない（足した日から見た日付にする・出-ek の 3）。
+            raw, note = note, absolutize(note, clock.today_local())
+            if (
+                note in content or raw in content
+            ):  # 前の日に足した同じ文も、変える前の文も同じとみなす
                 return False
             content = f"{content}\n{note}"
 

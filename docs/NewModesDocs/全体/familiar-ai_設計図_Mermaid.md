@@ -233,7 +233,7 @@ flowchart TD
   O -->|2| B
   O -->|13| BOOT
   O -->|4| C
-  O -->|13| CORE
+  O -->|14| CORE
   O -->|7| GMD
   O -->|1| RES
   O -->|6| W

@@ -584,15 +584,15 @@ class Workspace:
         申告を受けられるよう、対応表を窓の見え方で組み直す（直近として外していた id が、記憶の列の id になる）。
         """
         # 窓の会話の行にも、今日の予定の関係と、いまから見た日付を添える（W と別に渡るので・出-eg ⑦・出-ek）。
-        self.window_talk = (
-            _as_of_now(talk.render(), self.date_max_days) if talk is not None else None
-        )
-        self.window_ids = frozenset(talk.ids) if talk is not None else frozenset()
+        # 1 つのいまで、行ごとに 1 度だけ書き換え、窓の会話の文は書き換えた行をつないで作る（`WindowTalk.render` と同じ形）。
+        now = _local_now()
         self.window_blocks = (
-            tuple(_as_of_now(b, self.date_max_days) for b in talk.blocks())
+            tuple(_as_of_now(b, self.date_max_days, now) for b in talk.blocks())
             if talk is not None
             else ()
         )
+        self.window_talk = "\n".join(self.window_blocks) if talk is not None else None
+        self.window_ids = frozenset(talk.ids) if talk is not None else frozenset()
         if talk is None:
             return
         rows, _text, _ids = self._recent(max(self.n_arbiter, self.n_main), talk=False)
@@ -618,11 +618,10 @@ class Workspace:
     def recent_for_checker(self) -> str:
         """発話前の検査へ渡す直近。窓の会話の中なら窓の会話の全部と [そのあいだに起きたこと]（環-ar 段 D）。"""
         if self.window_talk is None:
-            # 窓の中と同じく、日付をいまから見た言い方にする（出-ek・窓の会話の行は `set_window` で書き換え済み）。
+            # W と同じく、日付をいまから見た言い方にする（出-ek・窓の会話の行は `set_window` で書き換え済み）。
             return _as_of_now(self.recent_text(self.n_main), self.date_max_days)
-        return "\n\n".join(
-            p for p in (self.window_talk, self._recent(self.n_main, talk=False)[1]) if p
-        )
+        happened = _as_of_now(self._recent(self.n_main, talk=False)[1], self.date_max_days)
+        return "\n\n".join(p for p in (self.window_talk, happened) if p)
 
     def render(
         self,
@@ -637,6 +636,10 @@ class Workspace:
         talk_instead = window and self.window_talk is not None
         rows, recent, recent_ids = self._recent(n, talk=not talk_instead)
         shown = set(recent_ids.values())
+        # 今日の予定の行に、いまとの関係を添え（出-eg ⑦）、日付をいまから見た言い方にする（出-ek）。引き算を書き手に任せない。
+        # 窓の会話は `set_window` で書き換え済みなので、もう一度は通さない（2 回通すと、書き換えた言葉を読み直す）。
+        now = _local_now()
+        recent = _as_of_now(recent, self.date_max_days, now)
         if talk_instead:
             recent = "\n\n".join(p for p in (self.window_talk if with_talk else "", recent) if p)
             # 記憶の列から外すのは、窓の会話の行になった記録と [そのあいだに起きたこと] に載った行だけ（本人の決定ア）。
@@ -648,10 +651,11 @@ class Workspace:
             exclude=shown,
             basis=self.basis,
         )
-        head = self.just_returned_text
-        text = "\n\n".join(p for p in (head, self.today_schedule, recent, past) if p and p.strip())
-        # 今日の予定の行に、いまとの関係を添え（出-eg ⑦）、日付をいまから見た言い方にする（出-ek）。引き算を書き手に任せない。
-        return _as_of_now(text, self.date_max_days)
+        head, today, past = (
+            _as_of_now(p, self.date_max_days, now)
+            for p in (self.just_returned_text, self.today_schedule, past)
+        )
+        return "\n\n".join(p for p in (head, today, recent, past) if p and p.strip())
 
     @property
     def for_arbiter(self) -> str:
@@ -722,13 +726,17 @@ class Workspace:
 _CONF_LOW = 0.55
 
 
-def _as_of_now(text: str, max_days: int) -> str:
-    """LLM へ渡す文に、いまとの関係を入れる。今日の予定の行の書き添え（出-eg ⑦）と、日付をいまから見た言い方にして
-    もとの日付を文末に添えること（出-ek・12/07 本人の決定ア）。いまは 1 回だけ読む（2 つが日をまたいで食い違わない）。
-    記憶そのものは書き換えない。"""
+def _local_now() -> datetime:
     from ..store import clock
 
-    now = clock.now_utc().astimezone(clock.local_tz())
+    return clock.now_utc().astimezone(clock.local_tz())
+
+
+def _as_of_now(text: str, max_days: int, now: "datetime | None" = None) -> str:
+    """LLM へ渡す文に、いまとの関係を入れる。今日の予定の行の書き添え（出-eg ⑦）と、日付をいまから見た言い方にして
+    もとの日付を文末に添えること（出-ek・12/07 本人の決定ア）。1 つの W は同じ `now` で組む（日をまたいで食い違わない）。
+    記憶そのものは書き換えない。"""
+    now = now or _local_now()
     return dates_from_now.rewrite(schedule_now.annotate(text, now), now, max_days=max_days)
 
 

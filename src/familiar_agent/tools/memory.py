@@ -804,6 +804,8 @@ class ObservationMemory:
             parent_id=kwargs.get("parent_id"),
             # 記録の時刻（記-t・最終版を閉じた時刻で書く）。payload は JSON で残るので文字列にする。
             at=kwargs["at"].isoformat() if kwargs.get("at") else None,
+            # 言葉を受け取った日（家の暦）。後で書かれる記録も、「明日」をこの日から見た日付にする（出-ek の 3）。
+            written_on=clock.today_local().isoformat(),
         )
         try:
             event_id, created_new = self.append_memory_event(

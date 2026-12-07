@@ -116,7 +116,9 @@ def test_a_relative_word_for_another_day_is_kept():
     line = "- 2026-12-04 20:00（3 日前） id:7 [会話] 明日は12/5（土）9時から"
     assert rewrite(line, NOW).endswith("一昨日の9時から（12月5日・土）")
     talk = "- 2026-12-07 08:00（9 時間前） id:8 [会話] 昨日は12/5の話をした"
-    assert rewrite(talk, NOW).endswith("昨日は一昨日の話をした（12月5日・土）")
+    assert rewrite(talk, NOW).endswith(
+        "昨日は一昨日の話をした（12月5日・土）"
+    )  # 今日書いた行の「昨日」は残る
 
 
 def test_a_score_after_a_date_is_not_joined_as_a_time():
@@ -126,3 +128,69 @@ def test_a_score_after_a_date_is_not_joined_as_a_time():
 
 def test_zero_days_turns_it_off():
     assert dates_from_now.rewrite("12月10日", NOW, max_days=0) == "12月10日"
+
+
+# ── 日付の無い「明日」「今夜」（出-ek の 2・12/07 本人の決定ア）──────────────────────────────
+# 12/06 に書いた「明日の試合」を 12/07 に読むと、今日の試合。書いた日が今日と違う行だけ、いまから見た言い方にする。
+
+OLD = "- 2026-12-06 20:00（21 時間前） id:9 [会話] "
+
+
+def test_a_word_from_an_older_day_is_said_from_now():
+    assert rewrite(OLD + "明日の試合が楽しみ。", NOW) == OLD + "今日の試合が楽しみ（12月7日・月）。"
+    assert rewrite(OLD + "今夜は早く寝る", NOW) == OLD + "昨日の夜は早く寝る（12月6日・日）"
+    assert rewrite(OLD + "今朝は雨だった", NOW) == OLD + "昨日の朝は雨だった（12月6日・日）"
+    assert rewrite(OLD + "昨日は休み", NOW) == OLD + "一昨日は休み（12月5日・土）"
+
+
+def test_a_word_written_today_is_left_as_it_is():
+    """**反証の側**：今日書いた行・書いた日の分からない文の「明日」はそのまま。"""
+    today = "- 2026-12-07 08:00（9 時間前） id:10 [会話] 明日の試合が楽しみ"
+    assert rewrite(today, NOW) == today
+    assert rewrite("明日の試合が楽しみ", NOW) == "明日の試合が楽しみ"
+
+
+def test_a_name_that_starts_like_a_day_is_left_alone():
+    """**反証の側**：「明日葉」は明日ではなく、ひらがなの「あさって」は「漁って」でもある（見直しの指摘）。"""
+    for body in ("明日葉を食べた", "ゴミをあさってた", "きのうえの鳥", "明日美ちゃんと遊んだ"):
+        assert rewrite(OLD + body, NOW) == OLD + body
+
+
+def test_a_word_in_quotes_is_left_alone():
+    """**反証の側**：曲や番組の名前・引いた言葉（かぎかっこの中）は書き換えない（見直しの指摘）。"""
+    for body in ("「明日があるさ」を流した", "『昨日の続き』を見た"):
+        assert rewrite(OLD + body, NOW) == OLD + body
+
+
+def test_a_word_before_a_date_for_another_day_is_said_from_now_too():
+    """**見直しの指摘**：日付の前の言葉が日付と違う日を指すなら、単独の言葉として、いまから見た言い方にする。"""
+    line = "- 2026-12-04 20:00（3 日前） id:7 [会話] 昨日は12/5の話をした"
+    assert rewrite(line, NOW).endswith("4日前は一昨日の話をした（12月3日・木、12月5日・土）")
+
+
+def test_a_stored_note_does_not_stop_the_rewrite():
+    """**見直しの指摘**：パジュが前に言った文に日付の添え書きが写っていても、言葉はいまから見た言い方にする。"""
+    line = "- 2026-12-04 20:00（3 日前） id:7 [会話] 明日の試合が楽しみ（12月5日・土）。"
+    assert rewrite(line, NOW).endswith("一昨日の試合が楽しみ（12月5日・土）。")
+
+
+def test_the_window_talk_is_not_rewritten_twice():
+    """書き換えた「今日」を書いた日から読み直さないよう、W は書き換えた窓の会話をもう一度通さずに組む。"""
+    import inspect
+
+    from familiar_agent.loop import workspace
+
+    src = inspect.getsource(workspace.Workspace.render)
+    assert "_as_of_now(self.window_talk" not in src
+
+
+def test_a_quote_over_two_sentences_is_left_alone():
+    """**見直しの指摘（2 回目）**：かぎかっこの中に「。」があっても、後ろの文はかぎかっこの中。"""
+    body = "「今日は晴れ。明日も晴れ」と言った"
+    assert rewrite(OLD + body, NOW) == OLD + body
+
+
+def test_a_stored_note_only_covers_its_own_sentence():
+    """**見直しの指摘（2 回目）**：写った添え書きは、そのすぐ前の文の分だけ。別の文には日付を添える。"""
+    line = "- 2026-12-04 20:00（3 日前） id:7 [会話] 試合だった（12月5日・土）。明日は雨。"
+    assert rewrite(line, NOW).endswith("試合だった（12月5日・土）。一昨日は雨（12月5日・土）。")
