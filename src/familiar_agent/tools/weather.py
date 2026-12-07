@@ -1,0 +1,115 @@
+"""天気を取る道具（知-bx・2026-12-07・本人の決定 A・`設計方針_天気`）。
+
+気象庁の予報（JSON）とウェザーニュースのページを同時に読み、今日と明日の天気・気温・降水確率を並べて返す。読むのと
+並べるのは機械（`core/weather_sources`）で、どう言うか（2 つが違うときの言い方）はスキル `skills/天気.md` に書く。
+調停の候補（調べたい意味の動作）と主LLM の道具の両方に載る。結果はその場で返り、何を言うかは次の反復が決める。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from datetime import date
+from typing import Any
+
+import aiohttp
+
+from ..core import weather_sources as ws
+
+logger = logging.getLogger(__name__)
+
+#: 1 つの予報元を読む時間の上限（秒・仮）。2 つは同時に読む。
+FETCH_TIMEOUT_SEC = 10.0
+_HEADERS = {"User-Agent": "Mozilla/5.0 (familiar-ai)"}
+
+TOOL_DEFINITIONS: "list[dict[str, Any]]" = [
+    {
+        "name": "get_weather",
+        "description": (
+            "家のあたりの天気予報を、気象庁とウェザーニュースの 2 つから取る（今日と明日の天気・最高と最低の気温・"
+            "降水確率）。天気・気温・雨・傘を尋ねられたら、検索ではなくこれを使う。"
+        ),
+        "input_schema": {"type": "object", "properties": {}},
+    },
+]
+
+
+class WeatherTool:
+    def __init__(
+        self,
+        *,
+        me_md: Callable[[], str],
+        today: "Callable[[], date] | None" = None,
+        fetch_json: "Callable[[str], Any] | None" = None,
+        fetch_text: "Callable[[str], Any] | None" = None,
+    ) -> None:
+        self._me_md = me_md  # 地点は `ME.md` の「天気のページ」から（読み直しにも付いていく）
+        self._today = today or date.today
+        self._fetch_json = fetch_json or _get_json
+        self._fetch_text = fetch_text or _get_text
+        self._areas: "dict[str, Any] | None" = (
+            None  # 地域の一覧（大きく、変わらないので 1 度だけ読む）
+        )
+
+    def get_tool_definitions(self) -> "list[dict[str, Any]]":
+        """地点が分からなければ空（調停にも主LLM にも載せない。載せても必ず失敗する）。"""
+        if not ws.city_code_of(self._me_md()):
+            return []
+        return [dict(d) for d in TOOL_DEFINITIONS]
+
+    async def call(self) -> "tuple[str, bool]":
+        """（返りの文, 読めたか）。2 つとも読めなければ偽。"""
+        city = ws.city_code_of(self._me_md())
+        if not city:
+            logger.warning("天気：ME.md に天気のページが無いので、地点が分からない")
+            return "家の地点が分からない（ME.md に天気のページが無い）", False
+        started = time.monotonic()
+        jma, wn = await asyncio.gather(self._jma(city), self._wn(city))
+        logger.info(
+            "天気：読んだ（気象庁 %d 日・ウェザーニュース %d 日・%.1f 秒）",
+            len(jma[1]),
+            len(wn),
+            time.monotonic() - started,
+        )
+        if not jma[1] and not wn:
+            return "天気予報を読めなかった（気象庁もウェザーニュースも）", False
+        return ws.summary(jma, wn), True
+
+    async def _jma(self, city: str) -> "tuple[str, list[ws.Day]]":
+        try:
+            if self._areas is None:
+                self._areas = await self._fetch_json(ws.JMA_AREA_URL)
+            area = ws.jma_area_of(self._areas or {}, city)
+            if area is None:
+                logger.warning("天気：気象庁の地域の一覧で地点を引けなかった")
+                return "", []
+            forecast = await self._fetch_json(ws.JMA_FORECAST_URL.format(office=area.office))
+            return ws.jma_days(forecast, area, self._today())
+        except Exception:  # noqa: BLE001 読めなければその予報元を「読めなかった」とする
+            logger.warning("天気：気象庁を読めなかった", exc_info=True)
+            return "", []
+
+    async def _wn(self, city: str) -> "list[ws.Day]":
+        try:
+            return ws.wn_days(await self._fetch_text(ws.WN_URL.format(city=city)))
+        except Exception:  # noqa: BLE001
+            logger.warning("天気：ウェザーニュースを読めなかった", exc_info=True)
+            return []
+
+
+async def _get_json(url: str) -> Any:
+    timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SEC)
+    async with aiohttp.ClientSession(timeout=timeout, headers=_HEADERS) as session:
+        async with session.get(url) as resp:
+            resp.raise_for_status()
+            return await resp.json(content_type=None)
+
+
+async def _get_text(url: str) -> str:
+    timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SEC)
+    async with aiohttp.ClientSession(timeout=timeout, headers=_HEADERS) as session:
+        async with session.get(url) as resp:
+            resp.raise_for_status()
+            return await resp.text()

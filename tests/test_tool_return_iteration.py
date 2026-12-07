@@ -89,6 +89,7 @@ def test_the_lead_is_the_experiments_sentence_and_the_returned_tool_is_not_offer
         **{
             k: (lambda ip, k=k: [])
             for k in (
+                "get_weather",  # 天気の器は無い（知-bx）
                 "house_rules",
                 "family_schedule",
                 "notion_search",

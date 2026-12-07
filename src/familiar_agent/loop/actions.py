@@ -63,6 +63,7 @@ _FULL_ACTIONS = (
     "start_stopwatch",  # ストップウォッチ（知-u・別物）
     "stop_stopwatch",
     "print_document",  # 印刷（知-bo 段 2）。主LLM だけに渡す（調停の候補には載せない）
+    "get_weather",  # 天気を取る（知-bx）。調停の候補にも載る
 )
 #: 思い出し方を変える道具（出-ah）。`recall` と同じく、その場で引いて完了として返る。
 _WIDEN_ACTIONS = (
@@ -93,6 +94,8 @@ _STOPWATCH_ACTIONS = ("start_stopwatch", "stop_stopwatch")
 _ALARM_ACTIONS = ("set_alarm", "cancel_alarm")
 # 印刷（知-bo 段 2・2026-11-22）。主LLM だけが呼ぶ（`agent._print_tool`）。刷る前に 1 回確かめる。
 _PRINT_ACTIONS = ("print_document",)
+# 天気（知-bx・2026-12-07）。気象庁とウェザーニュースを読む（`agent._weather_tool`）。その場で返り、何を言うかは次の反復が決める。
+_WEATHER_ACTIONS = ("get_weather",)
 # 確認待ちへの答え（出-y・2026-09-18）。預かりが生きているあいだだけ候補と道具に載る（`agent.confirm_alive`）。
 # 機械が預かった入力で掛ける／捨てる。返りは道具の帰りと同じ道（想起なし・`workspace.RETURN_WITHOUT_RECALL`）。
 _CONFIRM_ACTIONS = ("confirm", "decline")
@@ -158,6 +161,7 @@ _LOOKUP_ACTIONS = (
     *_TIMER_ACTIONS,
     *_ALARM_ACTIONS,
     *_PRINT_ACTIONS,
+    *_WEATHER_ACTIONS,
     *_STOPWATCH_ACTIONS,
     *_CONFIRM_ACTIONS,
     # 音楽も主LLM が道具名で呼ぶ。載っていなかったので `play_music` が捨てられ、求めが沈黙で閉じた（2026-10-07 実機）。
@@ -187,6 +191,8 @@ def _query_label(action: str, tool_input: dict) -> str:
         return {"set_alarm": "アラームを掛ける", "cancel_alarm": "アラームを止める"}[action] + (
             f"「{what}」" if what else ""
         )
+    if action in _WEATHER_ACTIONS:
+        return "天気予報を見る"
     if action in _PRINT_ACTIONS:
         what = str(tool_input.get("title") or "").strip()
         return "印刷する" + (f"「{what}」" if what else "")
@@ -579,6 +585,12 @@ def _print_def(agent) -> list[dict]:
     if tool is None or not tool.can_render():
         return []
     return tool.get_tool_definitions()
+
+
+def _weather_def(agent) -> list[dict]:
+    """天気の道具定義（知-bx）。器が無ければ空。"""
+    tool = getattr(agent, "_weather_tool", None)
+    return tool.get_tool_definitions() if tool is not None else []
 
 
 def _confirm_defs(agent, name: str) -> list[dict]:

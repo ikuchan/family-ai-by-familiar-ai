@@ -92,7 +92,9 @@ from .actions import (
     _personal_action,
     _PERSONAL_PREFIXES,
     _PRINT_ACTIONS,
+    _WEATHER_ACTIONS,
     _print_def,
+    _weather_def,
     _query_label,
     _search_arrived,
     _searches,
@@ -1941,6 +1943,25 @@ class InformationProcessing:
                 )
             )
             return
+        if action in _WEATHER_ACTIONS:
+            # 天気（知-bx）。2 つの予報元を読んでその場で返る。何を言うかは次の反復が決める。
+            tool = getattr(self._agent, "_weather_tool", None)
+            if tool is None:
+                out, failed = "天気の道具が無い", True
+            else:
+                out, ok = await tool.call()
+                failed = not ok
+            self._triggers.put_nowait(
+                Trigger(
+                    kind="完了",
+                    query=query,
+                    result=out,
+                    intent_id=intent_id,
+                    index=index,
+                    failed=failed,
+                )
+            )
+            return
         if action in ("see", "look"):
             # 飛行中の数は減らさない。`recall` と同じく取込が1件につき1つ減らす。
             out = await self._run_camera(action, tool_input)
@@ -2500,6 +2521,8 @@ class InformationProcessing:
         "cancel_alarm": lambda ip: _alarm_def(ip._agent, "cancel_alarm"),
         # 印刷（知-bo）。器（`agent._print_tool`）が無ければ渡さない。
         "print_document": lambda ip: _print_def(ip._agent),
+        # 天気（知-bx）。器（`agent._weather_tool`）が無ければ渡さない。
+        "get_weather": lambda ip: _weather_def(ip._agent),
         # ストップウォッチ（知-u）。器（`agent._stopwatch_tool`）が無ければ渡さない。
         # 音楽（知-aa）。器が無ければ空（`spotifyd` が居ない機体では渡さない）。
         "play_music": lambda ip: _music_def(ip._agent, "play_music"),
@@ -2556,6 +2579,7 @@ class InformationProcessing:
             tuple(
                 a
                 for a in (
+                    "get_weather",  # 天気（知-bx）。器が無ければ `_ACTIONS` が空を返して載らない
                     "house_rules",
                     "family_schedule",
                     "notion_search",
@@ -3415,8 +3439,11 @@ class InformationProcessing:
             return ""
 
     def _game_names(self) -> "list[str]":
-        """誘える遊びの名前。話しかける発火の始めに `_load_skills` で読んだもの（ループの上で skills/ を読まない）。"""
-        return [s.name for s in self.__dict__.get("_skills") or ()]
+        """誘える遊びの名前。話しかける発火の始めに `_load_skills` で読んだもの（ループの上で skills/ を読まない）。
+
+        種類が遊びのスキルだけ（天気のような、やり方だけのスキルは誘わない・知-bx）。
+        """
+        return [s.name for s in self.__dict__.get("_skills") or () if s.kind == skills_mod.GAME]
 
     def _game_frame(self) -> str:
         # 話しかけない求めでは載せない。音楽が鳴っているあいだは、情動がそもそも何もしない（`_begin_affect`）。

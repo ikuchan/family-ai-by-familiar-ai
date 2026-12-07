@@ -39,6 +39,7 @@ _RESEARCH = frozenset(
         "recall_thread",
         "house_rules",
         "family_schedule",
+        "get_weather",  # 天気（知-bx）
         "notion_search",
         "journal",
         "vault",

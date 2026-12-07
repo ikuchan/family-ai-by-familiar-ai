@@ -4,7 +4,9 @@
 
 - 1 行目：見出し（`# しりとり`）。スキルの名前。
 - 2 行目：「いつ要る：…」。調停の Jev には、この行だけを見せて「いま要るか」を聞く。
-- 3 行目から：本文。要るときに、書き手（軽量LLM）と主LLM に載せる。
+- 3 行目（あれば）：「種類：遊び」。遊びは、親愛や承認の発火で誘ってよい（`game_suggestion`）。無ければ遊びではない
+  （天気のような、やり方だけのスキル・知-bx）。
+- その次の行から：本文。要るときに、書き手（軽量LLM）と主LLM に載せる。
 
 判断のたびに読み直す（直したらすぐ効く・ファイルは小さい）。家族の固有名詞は書かない（git に入れる）。
 """
@@ -22,26 +24,30 @@ logger = logging.getLogger(__name__)
 SKILLS_DIR = Path(__file__).resolve().parents[3] / "skills"
 
 _WHEN = ("いつ要る：", "いつ要る:")
+_KIND = ("種類：", "種類:")
+#: 遊びの種類（親愛や承認の発火で誘ってよいスキル）。
+GAME = "遊び"
 
 
 @dataclass(frozen=True)
 class Skill:
-    """1 つのスキル。`when` は Jev に見せる行、`body` は書き手と主LLM に載せる本文。"""
+    """1 つのスキル。`when` は Jev に見せる行、`body` は書き手と主LLM に載せる本文、`kind` は種類（遊びなら `GAME`）。"""
 
     name: str
     when: str
     body: str
+    kind: str = ""
 
 
 #: 一度出した警告（ファイル名と更新時刻）。判断のたびに読み直すので、同じ壊れたファイルの警告は 1 度だけ出す。
-_WARNED: "set[tuple[str, float]]" = set()
+_WARNED: "set[tuple[str, float, str]]" = set()
 
 
 def _warn_once(path: Path, message: str, *args, exc_info: bool = False) -> None:
     try:
-        key = (str(path), path.stat().st_mtime)
+        key = (str(path), path.stat().st_mtime, message)
     except OSError:
-        key = (str(path), 0.0)
+        key = (str(path), 0.0, message)
     if key in _WARNED:
         return
     _WARNED.add(key)
@@ -55,7 +61,13 @@ def _parse(path: Path) -> "Skill | None":
     when_line = lines[1].strip() if len(lines) > 1 else ""
     name = head.lstrip("#").strip() if head.startswith("#") else ""
     when = next((when_line[len(w) :].strip() for w in _WHEN if when_line.startswith(w)), "")
-    body = "\n".join(lines[2:]).strip()
+    kind_line = lines[2].strip() if len(lines) > 2 else ""
+    kind = next((kind_line[len(k) :].strip() for k in _KIND if kind_line.startswith(k)), None)
+    body = "\n".join(lines[3:] if kind is not None else lines[2:]).strip()
+    if kind not in (None, "", GAME):
+        _warn_once(
+            path, "スキルの種類が分からない（遊びとして誘わない）：%s（%s）", kind, path.name
+        )
     if not (name and when and body):
         _warn_once(
             path,
@@ -63,7 +75,7 @@ def _parse(path: Path) -> "Skill | None":
             path.name,
         )
         return None
-    return Skill(name, when, body)
+    return Skill(name, when, body, kind or "")
 
 
 def load_skills(root: Path = SKILLS_DIR) -> "list[Skill]":

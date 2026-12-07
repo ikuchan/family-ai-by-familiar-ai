@@ -107,14 +107,26 @@ capabilities:
       visible text (their URLs are removed), so those links cannot be followed from the result.
       When the page was cut, it ends with a note giving the full length, so the rest was not read.
     enabled: true
+  - id: weather
+    summary: Read the weather forecast for home from two sources (JMA and Weathernews)
+    detail: >
+      `get_weather` reads the Japan Meteorological Agency forecast (JSON) and the Weathernews city
+      page at the same time, and returns today's and tomorrow's weather, highest and lowest
+      temperatures and chances of rain from each, with the time the JMA forecast was issued.
+      Weather is not looked up with search (search snippets can be days old). The place is the
+      city in the 「天気のページ」 line of ME.md. If one source cannot be read, the other is still
+      returned and the missing one is named; if neither can be read, it fails. How to say it (both
+      sources when they differ, rain only at 50% or more) is in the skill `skills/天気.md`.
+      Implemented in `tools/weather.py` and `core/weather_sources.py`.
+    enabled: true
   - id: deferred_search
     summary: Asynchronously perform a search and inject results on the next turn
     detail: >
       `search_deferred` enables fire-and-forget search queries. The search results are delivered to
       the agent's workspace on the subsequent turn. Implemented in `tools/deferred_search.py`.
-      Choose Tavily for things that change by the day (weather, news, prices, timetables, results)
+      Choose Tavily for things that change by the day (news, prices, timetables, results)
       and Brave for facts that do not change (meanings, origins, history, explanations). Say by
-      default when the facts themselves happen (`when`: the days of the game, event or forecast,
+      default when the facts themselves happen (`when`: the days of the game or event,
       "YYYY-MM-DD〜YYYY-MM-DD", counted from now and from when the person spoke). Tavily then skips
       pages last updated well before those days, and results about other days are dropped. A
       result's day is read from the date of the game or event in its text first, then the

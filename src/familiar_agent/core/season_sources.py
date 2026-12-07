@@ -18,6 +18,17 @@ from dataclasses import dataclass
 from . import season_env as se
 
 NEWS_BASE = "https://weathernews.jp"
+
+#: `ME.md` の「天気のページ：URL」の行（見出しの語は〔仮〕）。季節の層と天気の道具（知-bx）が読む。
+_WEATHER_URL = re.compile(r"天気のページ\s*[:：]\s*(https?://\S+)")
+
+
+def weather_url_of(me_md: str) -> str:
+    """`ME.md` の「天気のページ」の URL。無ければ空。"""
+    m = _WEATHER_URL.search(me_md or "")
+    return m.group(1) if m else ""
+
+
 #: Yahoo!のお天気コラムの節。二十四節気は機械が決め、ほかの 2 つから Jev が選ぶ。
 SOLAR_SECTION = "二十四節気"
 PICK_SECTIONS = ("歳時記", "天気の知識")

@@ -39,8 +39,6 @@ RAW_LIST_CHARS = 200_000
 READ_CHARS = 4000
 
 _PLACE = re.compile(r"(\S{2,3}?[都道府県])(\S+?[市区町村])")
-#: `ME.md` の「天気のページ：URL」の行（見出しの語は〔仮〕）。
-_WEATHER_URL = re.compile(r"天気のページ\s*[:：]\s*(https?://\S+)")
 
 _PROMPT = """\
 あなたはパジュ（この家で家族と暮らす伴侶）で、一日の終わりに、いまの季節と家のまわりの様子を書き留める。
@@ -79,10 +77,8 @@ def place_of(me_md: str) -> str:
     return m.group(1) + m.group(2) if m else ""
 
 
-def weather_url_of(me_md: str) -> str:
-    """`ME.md` の「天気のページ」の URL。無ければ空（天気の欄は書かない）。"""
-    m = _WEATHER_URL.search(me_md or "")
-    return m.group(1) if m else ""
+#: `ME.md` の「天気のページ」の URL を読む口。天気の道具（知-bx）と同じ口を使う（`season_sources` に置いた）。
+weather_url_of = ss.weather_url_of
 
 
 async def _fetch(agent, url: str, *, raw: bool = False) -> str:

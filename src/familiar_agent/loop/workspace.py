@@ -331,6 +331,8 @@ RETURN_WITHOUT_RECALL = frozenset(
         "cancel_alarm",
         "stop_stopwatch",
         "print_document",
+        # 天気（知-bx）。前に話した天気（別の日のこともある）を新しい予報の横に並べない。
+        "get_weather",
         "confirm",
         "decline",
     }

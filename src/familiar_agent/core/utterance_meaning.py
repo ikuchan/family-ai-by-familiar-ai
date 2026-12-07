@@ -143,8 +143,10 @@ ACTIONS: "dict[str, str]" = {
     "pass": "返さずに流す（パジュには話しかけていない・聞いていない・呼んでいないと言われた）",
     "look": "首を向けて見る",
     "see": "目の前を見る",
+    # 天気は検索に任せない（知-bx・2026-12-07：検索の古い抜粋で雨の日を晴れと伝えた）。天気を取る道具が答える。
+    "get_weather": "天気予報を見る（今日・明日の天気・気温・雨の確率・傘がいるか）",
     "search_deferred": (
-        "インターネットで調べる。世の中のこと（天気・ニュース・試合の日程・場所や営業時間）で、"
+        "インターネットで調べる。世の中のこと（ニュース・試合の日程・場所や営業時間）で、"
         "まだ答えを持っていないか、変わることで前の答えが古いとき"
     ),
     # 深く調べる（出-dh・2026-11-02）。見本をカギ括弧で括らない（写される・番人のテスト）。この文で（`jev-1.14.0`・3 回）、
@@ -193,7 +195,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
     # 黙る（`silent`）は並べない（出-cn）。「黙って」と字面が合い、黙る依頼より選ばれた（実験 3 で外すと 18 回中 18 回 quiet）。
     "speaking": ("quiet", "lift_quiet", "pass", "ask_back"),
     "look": ("look", "see", *_COMMON),
-    "research": ("search_deferred", "deep_research", "recall", *_COMMON),
+    "research": ("get_weather", "search_deferred", "deep_research", "recall", *_COMMON),
     "家族の情報源": (
         "family_schedule",
         "house_rules",
@@ -244,7 +246,7 @@ def offered(*, music: bool, camera: bool, suggesting: bool = False) -> "list[str
 #: 家族の情報源の動作のうち、繋がっているときだけ並べる道具（家の記録・本人の記録）。記憶はいつも並べる（知-ax）。
 _HOUSE_TOOLS = frozenset({"family_schedule", "house_rules", "notion_search", "journal", "vault"})
 #: 使えるときだけ並べる動作（繋がっている家の記録の道具と、深く調べる・出-dh）。使えるかは呼び手が `tools` で渡す。
-_WHEN_AVAILABLE = _HOUSE_TOOLS | {"deep_research"}
+_WHEN_AVAILABLE = _HOUSE_TOOLS | {"deep_research", "get_weather"}
 #: 名前を言わずに否定したとき（「ちがうよ」）に選ぶ、いまの話者の印（古い問いから移した・段 5）。
 _NAMELESS = "（名前を言わずに否定したときも、いま話者としている人のこれ）"
 
