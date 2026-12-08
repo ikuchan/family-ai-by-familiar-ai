@@ -346,3 +346,60 @@ def test_the_diary_is_told_heard_talk_was_not_said_to_paju():
     from familiar_agent.loop import rest_fold
 
     assert "聞こえた" in rest_fold._PROMPT and "ぼくに言ったことではない" in rest_fold._PROMPT
+
+
+# ── 検査に通らなければ 1 度だけ頼み直す（記-aj・2026-12-08） ─────────────────────
+
+
+def test_a_too_long_episode_is_asked_again_once_with_the_reason_and_then_written():
+    """12/06 のぶんは自己エピソードが 504〜537 字で 6 晩見送られ続けた。その場で理由を添えて 1 度だけ頼み直す。"""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from familiar_agent.loop import rest_fold
+
+    now = datetime.now(timezone.utc)
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            _plant(cur, "何か", now - timedelta(hours=1))
+    finally:
+        conn.close()
+    agent = _agent_for_fold("")
+    long_reply = '{"episode": "' + "あ" * (rest_fold.EPISODE_MAX_CHARS + 4) + '", "persons": {}}'
+    # 頼み直しの頼みにだけ短く返す（テスト DB にほかの日の材料が残っていても、回数でずれない）。
+    agent.backend.complete = AsyncMock(
+        side_effect=lambda prompt, **_: (
+            '{"episode": "短く書いた。", "persons": {}}'
+            if "前に書いてもらったもの" in prompt
+            else long_reply
+        )
+    )
+    with patch("familiar_agent.loop.rest_fold.family_names_of", return_value=("パパ",)):
+        result = asyncio.run(rest_fold.fold_since_last_rest(agent))
+    assert (result.written, result.skipped, result.retried) == (1, 0, 1)
+    assert agent.backend.complete.call_count == 2
+    second = agent.backend.complete.call_args_list[1].args[0]
+    assert f"{rest_fold.EPISODE_MAX_CHARS + 4} 字" in second  # 何字で通らなかったかを添える
+
+
+def test_a_reply_that_fails_again_is_skipped_after_one_retry():
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from familiar_agent.loop import rest_fold
+
+    now = datetime.now(timezone.utc)
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            _plant(cur, "何か", now - timedelta(hours=1))
+    finally:
+        conn.close()
+    agent = _agent_for_fold("")
+    long_reply = '{"episode": "' + "あ" * (rest_fold.EPISODE_MAX_CHARS + 4) + '", "persons": {}}'
+    agent.backend.complete = AsyncMock(return_value=long_reply)
+    with patch("familiar_agent.loop.rest_fold.family_names_of", return_value=("パパ",)):
+        result = asyncio.run(rest_fold.fold_since_last_rest(agent))
+    assert (result.written, result.skipped, result.retried) == (0, 1, 1)
+    assert agent.backend.complete.call_count == 2  # 頼み直すのは 1 度だけ

@@ -5,7 +5,7 @@
 1 日を 1 単位に、フル LLM へ 1 回（材料が多ければ時間帯で 2〜3 回）頼み、**自己エピソード**
 （日・一人称・500 字以内）と**関係のまとめ**（人ごと・300 字以内）を受け取る。機械が検査して
 通ったものだけ書き、材料を自己エピソードで畳む（`畳み込み`＝畳まれた側は誤りではない）。
-通らなければ書かない——材料は残り、次の晩に含まれる。
+通らなければ理由を添えてその場で 1 度だけ頼み直し（記-aj）、それでも通らなければ書かない——材料は残り、次の晩に含まれる。
 
 固定手順のパスであって、道具を持つエージェントのループではない。ここでは LLM に「選ばせる」
 ことが無く、書かせるだけである（道具持ちのループは 核の固め・自己像 で要るときに作る）。
@@ -146,10 +146,20 @@ _PROMPT = """\
 """
 
 
+#: 検査に通らなかった返りを、その場で 1 度だけ頼み直すときに添える（記-aj・2026-12-08）。12/06 のぶんは自己エピソードが
+#: 504〜537 字で上限を少し超え、頼み直さずに 6 晩続けて見送られ、同じ量を頼み続けた。
+_RETRY = """
+前に書いてもらったものは、{reason}ので使えなかった。決まりに収まるように書き直す（字数の上限は余裕をもって下回る）。
+"""
+
+
 async def ask_summaries(
-    backend, batch: Batch, *, family_names: tuple[str, ...]
+    backend, batch: Batch, *, family_names: tuple[str, ...], retry_reason: str = ""
 ) -> "Summaries | None":
-    """フル LLM に自己エピソードと関係のまとめを頼む。返りが JSON でなければ None（書かない）。"""
+    """フル LLM に自己エピソードと関係のまとめを頼む。返りが JSON でなければ None（書かない）。
+
+    `retry_reason` は、前の返りが検査に通らなかった理由。頼み直すときに添える（記-aj）。
+    """
     records = "\n".join(
         f"- {clock.ts_to_time(r.timestamp) if r.timestamp else '?'} [{r.direction}]"
         f"（新しさ {float(getattr(r, 'groundedness_g0', 1.0) or 0.0):.2f}） {_who(r, batch.speakers, family_names)}{r.content}"
@@ -162,6 +172,8 @@ async def ask_summaries(
         day=batch.day,
         records=records,
     )
+    if retry_reason:
+        prompt += _RETRY.format(reason=retry_reason)
     try:
         raw = await backend.complete(prompt, max_tokens=1200)
     except Exception as e:  # noqa: BLE001
@@ -218,6 +230,7 @@ class FoldResult:
     records: tuple[Written, ...] = ()  # 書いたもの（層 2 の材料）
     deferred: int = 0  # 1 晩の上限で次の晩へ回した回（記-l）
     left_out: int = 0  # 繰り返し（a0 が下限未満）として依頼に載せず畳んだ件数（2026-09-16）
+    retried: int = 0  # 検査に通らず、その場で頼み直した回（記-aj）。依頼の回数は batches + retried
 
 
 def _family_members(agent) -> "list[dict]":
@@ -293,13 +306,34 @@ async def fold_since_last_rest(
     for b in batches:
         b.speakers = {r.obs_id: speakers[r.obs_id] for r in b.rows if r.obs_id in speakers}
     names = family_names_of(agent)
-    written = folded = skipped = left_out = 0
+    written = folded = skipped = left_out = retried = 0
     records: list[Written] = []
     for batch in batches:
         summaries = await ask_summaries(
             agent.backend, batch, family_names=family_call_names_of(agent)
         )
         reason = "返りを読めなかった" if summaries is None else check(summaries, family_names=names)
+        # 検査に通らなければ、理由を添えてその場で 1 度だけ頼み直す（記-aj）。見送ると次の晩も同じ量を頼むだけになる。
+        # 返りを読めなかったとき（LLM が落ちた・JSON でない）は頼み直さない。落ちた LLM へすぐ頼み直しても通りにくく、
+        # 理由として添えられることも無い。
+        if summaries is not None and reason:
+            first = reason
+            retried += 1
+            logger.info(
+                "rest 畳み込み：検査に通らず頼み直す（%s・%d 件）", batch.day, len(batch.rows)
+            )
+            summaries = await ask_summaries(
+                agent.backend,
+                batch,
+                family_names=family_call_names_of(agent),
+                retry_reason=reason,
+            )
+            second = (
+                "頼み直した返りを読めなかった"
+                if summaries is None
+                else check(summaries, family_names=names)
+            )
+            reason = f"{first} → 頼み直しても {second}" if second else None
         if reason:
             logger.warning(
                 "rest 畳み込みを見送った（%s・%d 件）：%s", batch.day, len(batch.rows), reason
@@ -330,6 +364,7 @@ async def fold_since_last_rest(
         records=tuple(records),
         deferred=deferred,
         left_out=left_out,
+        retried=retried,
     )
     measure.record(
         "層1",
@@ -340,15 +375,17 @@ async def fold_since_last_rest(
         見送り=result.skipped,
         持ち越し=result.deferred,
         外した=result.left_out,
+        頼み直し=result.retried,
         秒=f"{time.monotonic() - started:.1f}",
     )
     logger.info(
-        "rest 畳み込み：材料 %d・%d 回・書いた %d・畳んだ %d・見送り %d",
+        "rest 畳み込み：材料 %d・%d 回・書いた %d・畳んだ %d・見送り %d・頼み直し %d",
         result.materials,
         result.batches,
         result.written,
         result.folded,
         result.skipped,
+        result.retried,
     )
     return result
 
