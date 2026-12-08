@@ -386,3 +386,23 @@ def test_a_view_with_someone_in_it_is_neither_kept_nor_compared(tmp_path):
     judge.assert_not_awaited()
     views.save.assert_not_called()
     views.mark_checked.assert_not_called()
+
+
+def test_a_moved_thing_is_noted_for_the_next_talk_and_light_is_not(tmp_path, monkeypatch):
+    """知-i 段 2b：「物」だけを知らせ待ちに置く。**反証の側**：明るさ・読めない判定は置かない。"""
+    from familiar_agent import view_change
+
+    noted: list = []
+    monkeypatch.setattr(
+        view_change, "note", lambda pose, what, *, now: noted.append((pose, what)) or True
+    )
+    s, _views, _judge = _sensor_with_views(
+        earlier=_OLD, verdict=("物", "棚に箱が増えた"), tmp_path=tmp_path
+    )
+    asyncio.run(_check_and_settle(s))
+    assert noted == [("出入り口", "棚に箱が増えた")]
+    for verdict in (("明るさ", ""), None):
+        noted.clear()
+        s, _views, _judge = _sensor_with_views(earlier=_OLD, verdict=verdict, tmp_path=tmp_path)
+        asyncio.run(_check_and_settle(s))
+        assert noted == []

@@ -98,6 +98,12 @@ capabilities:
       `see()` captures a camera frame and describes the scene via vision LLM.
       `look(direction, degrees)` rotates the camera head via ONVIF PTZ.
       Uses the `tools/camera.py` module.
+      While patrolling the named views, an empty settled view that differs a lot from the last one
+      kept for that view is shown side by side with it to the light vision model. When things in
+      the room were added, removed or moved (not just the light), the change is noted and given
+      once, when someone at home next talks (not from the app), in the [いま] of the writer and the main
+      LLM; whether to mention it is up to them. Changes older than 24 hours are dropped.
+      Implemented in `view_change.py` and `occupancy_sensor.py`.
     enabled_env: CAMERA_HOST
   - id: deferred_fetch
     summary: Asynchronously fetch content from a URL and inject it on the next turn
@@ -116,8 +122,8 @@ capabilities:
       temperatures and chances of rain from each, with the time the JMA forecast was issued.
       Weather is not looked up with search (search snippets can be days old). The place is the
       city in the 「天気のページ」 line of ME.md. If one source cannot be read, the other is still
-      returned and the missing one is named; if neither can be read, it fails. How to say it (both
-      sources when they differ, rain only at 50% or more) is in the skill `skills/天気.md`.
+      returned and the missing one is named; if neither can be read, it fails. How to say it (the
+      worse of the two when they differ, rain only at 40% or more) is in the skill `skills/天気.md`.
       Implemented in `tools/weather.py` and `core/weather_sources.py`.
     enabled: true
   - id: deferred_search

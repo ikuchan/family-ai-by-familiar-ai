@@ -28,6 +28,10 @@ def _ip():
 
     ip._req = Request()
     ip._note_origin = MagicMock()
+    ip._dif = MagicMock()
+    ip._dif.sensor.return_value = (
+        None  # 見回りのセンサが無い家（見て気づいた変化を読まない・知-i 段 2b）
+    )
     a = MagicMock()
     a._observation_perspective.return_value = {"writer_id": "__self__", "participants": []}
     a._conversation_perspective.return_value = {"writer_id": "話者", "participants": []}

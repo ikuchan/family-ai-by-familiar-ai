@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import logging
 import time
+from datetime import datetime, timezone
 from collections.abc import Callable
 from typing import Any
 
@@ -338,7 +339,7 @@ class OccupancySensor:
 
         人が映っていない・落ち着いた見えだけを扱う（毎回 DB を読まないよう、先にここで落とす）。前の見えが
         まだ無ければ、この見えを前の見えにする。見比べは視覚のモデルを呼ぶので、見回りを待たせないよう
-        1 回きりの仕事にし、同時には 1 つだけ走らせる。いまは記録するだけで、話題にはしない（段 2b）。
+        1 回きりの仕事にし、同時には 1 つだけ走らせる。物が変わったら、次の話しかけで 1 回だけ書き手に渡す（段 2b・`view_change.note`）。
         """
         if self._view_store is None or self._view_judge is None:
             return
@@ -400,6 +401,11 @@ class OccupancySensor:
                 logger.info(
                     "見えが変わった：%s（前の見えから %.3f）%s", pose_name, distance, verdict[1]
                 )
+                # 次の話しかけで 1 回だけ書き手に渡す（段 2b）。明るさだけの違いは話題にしない。
+                if verdict[1] and not await asyncio.to_thread(
+                    view_change.note, pose_name, verdict[1], now=datetime.now(timezone.utc)
+                ):
+                    logger.warning("見えの変化を知らせ待ちに置けなかった：%s", pose_name)
             else:
                 logger.info(
                     "見比べた：%s は %s（前の見えから %.3f）", pose_name, verdict[0], distance

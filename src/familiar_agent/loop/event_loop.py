@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from ..backends.types import TurnResult
 
+from .. import view_change
 from ..poses import nearest_pose
 from ..scene import extract_entities, read_photo
 from ..store import clock
@@ -903,7 +904,8 @@ class InformationProcessing:
             origin=self._req.trigger_kind,
             # 見回りの行き先の材料（知-c）。自発の求めだけ。
             now_note=(self._patrol_note() if self._req.trigger_kind == "情動" else "")
-            + heard_note(self._req.trigger_kind, self._req.began_at),
+            + heard_note(self._req.trigger_kind, self._req.began_at)
+            + self._req.noticed,
             window=window,
             skills=skills,
         )
@@ -2815,6 +2817,8 @@ class InformationProcessing:
         await self._open_request(
             "quiet_request_opened" if self._never_speaks() else "request_opened"
         )
+        # 見回りで気づいた部屋の変化は、求めを開いたあと（寝ていれば起きたあと）に 1 回だけ取り出す（知-i 段 2b）。
+        self._req.noticed = await self._take_noticed(kind)
         # 窓の会話の番号は、人の言葉なら門が決めた番号（環-ar 段 B）。始めるまでに窓が切れても、窓で受けた言葉の求めにする。
         # 門を通らない求め（情動・機器）と、門が番号を付けていない言葉は、いま窓が開いているかで決める。
         wake = self._wake_window()
@@ -4366,7 +4370,8 @@ class InformationProcessing:
             now_ctx=f'(now :datetime "{clock.now_local_str()}")'
             + heard_note(self._req.trigger_kind, self._req.began_at)
             + silence_note
-            + (self._patrol_note() if self._req.trigger_kind == "情動" else ""),
+            + (self._patrol_note() if self._req.trigger_kind == "情動" else "")
+            + self._req.noticed,
             capped=capped,
             thinking_round=round_,
             can_see=self._dif.camera() is not None,
@@ -6612,6 +6617,21 @@ class InformationProcessing:
             with contextlib.suppress(Exception):
                 if agent.speaker_known():
                     agent._speaker_confirmed_at = now
+
+    async def _take_noticed(self, kind: str) -> str:
+        """見回りで気づいた部屋の変化を取り出し、[いま] に添える行にする（知-i 段 2b）。言うかは書き手が決める。
+
+        取り出すのは家で聞いた人の言葉の求めだけ。端末（アプリ）の言葉で使い切ると、家に居る家族に届かない。見回りの
+        センサが無ければ DB を読まない。
+        """
+        if kind != "発話" or self._req.device or self._dif.sensor() is None:
+            return ""
+        items = await asyncio.to_thread(
+            view_change.take,
+            now=datetime.now(timezone.utc),
+            max_hours=self._agent.config.camera.view_notice_max_hours,
+        )
+        return view_change.note_text(items)
 
     def _patrol_note(self) -> str:
         """`[いま]` に添える「見ていない順」の 1 行（知-c・2026-09-17）。センサが無ければ空。

@@ -113,3 +113,106 @@ def test_a_backend_without_pictures_cannot_judge():
 
     assert vc.can_judge(Text()) is False
     assert vc.can_judge(MagicMock()) is True
+
+
+# ── 物の変化を、次の話しかけで 1 回だけ渡す（知-i 段 2b・2026-12-08 本人「作る」）──────────────────────
+# 見比べが「物」と答えた変化を知らせ待ちに置き、人の言葉の求めの始まりに 1 回だけ取り出して、書き手と主LLM の
+# [いま] に添える。言うかどうかは書き手が決める。
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+import pytest  # noqa: E402
+
+_NOW = datetime(2026, 12, 8, 14, 0, tzinfo=timezone(timedelta(hours=9)))
+
+
+@pytest.fixture
+def box(monkeypatch):
+    store: dict = {}
+    monkeypatch.setattr(vc.state_json, "read_checked", lambda k: (True, store.get(k)))
+    monkeypatch.setattr(vc.state_json, "write", lambda k, v: store.__setitem__(k, v) or True)
+    return store
+
+
+def test_a_noted_change_is_taken_once(box):
+    assert vc.note("窓", "棚に花瓶が増えた", now=_NOW) is True
+    got = vc.take(now=_NOW + timedelta(hours=1), max_hours=24)
+    assert [(p, w) for p, w, _at in got] == [("窓", "棚に花瓶が増えた")]
+    assert vc.take(now=_NOW + timedelta(hours=2), max_hours=24) == []  # 2 回目は無い
+
+
+def test_a_newer_change_at_the_same_pose_replaces_the_older_one(box):
+    vc.note("窓", "棚に花瓶が増えた", now=_NOW)
+    vc.note("テレビ", "台の上の箱が無くなった", now=_NOW)
+    vc.note("窓", "花瓶が無くなった", now=_NOW + timedelta(minutes=30))
+    got = vc.take(now=_NOW + timedelta(hours=1), max_hours=24)
+    assert sorted((p, w) for p, w, _at in got) == [
+        ("テレビ", "台の上の箱が無くなった"),
+        ("窓", "花瓶が無くなった"),
+    ]
+
+
+def test_an_old_change_is_dropped_without_being_told(box):
+    """**反証の側**：古くなった変化は渡さずに捨てる。"""
+    vc.note("窓", "棚に花瓶が増えた", now=_NOW)
+    assert vc.take(now=_NOW + timedelta(hours=25), max_hours=24) == []
+    assert box[vc.STATE_KEY] == []
+
+
+def test_an_unreadable_or_unwritable_store_gives_nothing(box, monkeypatch):
+    """**反証の側**：読めなければ書かない（空として上書きしない）。書けなければ渡さない（毎回同じことを渡さない）。"""
+    vc.note("窓", "棚に花瓶が増えた", now=_NOW)
+    monkeypatch.setattr(vc.state_json, "write", lambda k, v: False)
+    assert vc.take(now=_NOW, max_hours=24) == []
+    monkeypatch.setattr(vc.state_json, "read_checked", lambda k: (False, None))
+    assert vc.note("テレビ", "x", now=_NOW) is False
+    assert vc.take(now=_NOW, max_hours=24) == []
+
+
+def test_the_note_for_the_writer_names_the_pose_and_time_and_leaves_it_to_the_writer():
+    text = vc.note_text([("窓", "棚に花瓶が増えた", _NOW)])
+    assert text.startswith("\n")  # [いま] の行の後ろに添える
+    assert "窓" in text and "棚に花瓶が増えた" in text and "2026-12-08（火）14:00" in text
+    assert "任せる" in text
+    assert vc.note_text([]) == ""
+
+
+def test_the_judge_is_asked_without_left_right_or_photo_words():
+    """書き手へ渡る文に「左の写真では…」が混じらないよう、見比べの頼みで部屋の言葉で書かせる（ログの 30 件中 23 件が写真の言葉）。"""
+    assert "左・右・写真" in vc._PROMPT
+
+
+def test_a_talk_request_takes_the_changes_once_when_it_begins(monkeypatch):
+    """人の言葉の求めの始めに 1 回だけ取り出す（反復や引き直しのたびに取り出すと、2 回目の反復で消える）。
+    **反証の側**：情動・機器の求めは取り出さない（話しかけでないので、使い切らない）。"""
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from tests.test_event_loop import _agent as loop_agent
+
+    taken: list = []
+    monkeypatch.setattr(
+        vc, "take", lambda *, now, max_hours: taken.append(now) or [("窓", "花瓶が増えた", _NOW)]
+    )
+    ip = InformationProcessing(loop_agent(stream_returns=[]))
+    asyncio.run(ip._begin_request(kind="発話", text="ただいま", utterance="ただいま"))
+    assert len(taken) == 1 and "花瓶が増えた" in ip._req.noticed
+    for kind in ("情動", "機器"):
+        asyncio.run(ip._begin_request(kind=kind, text="x"))
+        assert ip._req.noticed == ""
+    assert len(taken) == 1
+    # **反証の側（見直しの指摘）**：端末（アプリ）の言葉では使い切らない（家に居る家族に届かなくなる）。
+    ip._pending_device = "phone"
+    asyncio.run(ip._begin_request(kind="発話", text="x", utterance="x"))
+    assert ip._req.noticed == "" and len(taken) == 1
+    # 見回りのセンサが無い家では DB を読まない。
+    monkeypatch.setattr(ip._dif, "sensor", lambda: None)
+    asyncio.run(ip._begin_request(kind="発話", text="x", utterance="x"))
+    assert ip._req.noticed == "" and len(taken) == 1
+
+
+def test_the_writer_and_the_main_llm_both_see_it_in_their_now_line():
+    import inspect
+
+    from familiar_agent.loop.event_loop import InformationProcessing
+
+    assert "self._req.noticed" in inspect.getsource(InformationProcessing._build_system)
+    assert "self._req.noticed" in inspect.getsource(InformationProcessing._arbiter_input)
