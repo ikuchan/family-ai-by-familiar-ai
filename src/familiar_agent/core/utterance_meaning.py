@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -534,8 +535,48 @@ def settle_meaning(meaning: "dict[str, Any]") -> "dict[str, Any]":
     return meaning
 
 
-def decide(meaning: "dict[str, Any]", action: "dict[str, Any] | None") -> Outcome:
-    """1 回目と 2 回目の答えから、本人の決まりで最終の動作を決める。"""
+#: パジュに向けた言葉ではないと打ち消す言い方（出-ed）。名前の後にこれが続くときだけ「パジュのことを打ち消した」と読む。
+#: 「パジュに言ってるんだよ」（打ち消していない）・「パジュってば、ちがうよ」（呼びかけ）・後ろの節の「パジュに頼んだ」は当たらない。
+_NOT_TO_PAJU = re.compile(
+    r"^(?:に|へ)(?:は|向けて)?"
+    r"(?:(?:言って|話して|話しかけて|しゃべって|聞いて)(?:ない|ねえ|ねー|ません)"
+    r"|(?:言った|話した|話しかけた|しゃべった|聞いた)(?:ん|の|わけ)?(?:じゃ|では)(?:ない|なく|ねえ|ねー|ありません))"
+    r"|^(?:じゃ|では)(?:ない|なく|ねえ|ねー|ありません)"
+)
+
+
+def _hira(text: str) -> str:
+    """カタカナをひらがなにする（書き起こしは同じ名前をどちらでも書く）。"""
+    return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in text)
+
+
+def says_not_to_paju(text: str, names: "tuple[str, ...] | list[str]") -> bool:
+    """言葉が、パジュに向けたのではないと打ち消しているか（「パジュに言ったんじゃない」「いまのはパジュじゃなくて」）。
+
+    呼びかけ（「パジュ、ちがうよ」）と、打ち消していない言葉（「パジュに言ってるんだよ」）は当たらない。空白を除き、カタカナと
+    ひらがなを同じに見る。
+    """
+    t = _hira("".join((text or "").split()))
+    for n in names:
+        key = _hira("".join((n or "").split()))
+        if not key:
+            continue
+        start = t.find(key)
+        while start >= 0:
+            if _NOT_TO_PAJU.match(t[start + len(key) :]):
+                return True
+            start = t.find(key, start + 1)
+    return False
+
+
+def decide(
+    meaning: "dict[str, Any]", action: "dict[str, Any] | None", *, about_paju: bool = False
+) -> Outcome:
+    """1 回目と 2 回目の答えから、本人の決まりで最終の動作を決める。
+
+    `about_paju` は、言葉がパジュに向けたのではないと打ち消しているか（`says_not_to_paju`）。そのうえで否定の相手のいちばん上が
+    「分からない」なら、割れていても聞き返さずに流す（出-ed）。
+    """
     m = str(meaning.get("choice") or "")
     if m == "unformed":
         # 名前で呼ばれた成立しない言葉は、呼び手（`Arbiter._utterance_by_meaning`）がここへ来る前に聞き返しにする（2026-12-07）。
@@ -547,6 +588,13 @@ def decide(meaning: "dict[str, Any]", action: "dict[str, Any] | None") -> Outcom
         # 誰かを決めつけるので、割り直した呼び方が 0.3 に届かなければ聞き返す（環-at・本人の決定。確信度 0.6 をやめた）。
         named = trim(action)
         a = str(named.get("choice") or "")
+        if m == "deny" and a == OTHER and about_paju:
+            # 「パジュに言ったんじゃないよ」：パジュに向けたのではないと打ち消し、家族の誰も否定していない。パジュへの呼びかけを打ち消した
+            # と読み、出-eb の「流す」と同じく返さずに流す（出-ed・2026-12-09 本人「直す」）。意味の問いの説明を変える試しは
+            # 分かれ方がはっきりしなかった（否定 0.52〜0.53 がまだいちばん上）。
+            return Outcome(
+                "silent", why="パジュに言ったのではないと打ち消した→呼んでいないと読んで流す"
+            )
         if _probs(named).get(a, 0.0) < ASK_LINE:
             return Outcome("ask_back", why="名乗り・否定の呼び方が割れた")
         return Outcome(m, name="" if a == OTHER else a, why="名乗り・否定")

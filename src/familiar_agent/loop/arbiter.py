@@ -1163,13 +1163,15 @@ class Arbiter:
         # 声で名前を呼ばれた（仮の呼びかけの続きを含む）のに成立しない言葉は、話しかけられているので黙らず、聞き取れなかったと
         # 伝えて聞き返す（2026-12-07・本人の決定ア）。名前の無い言葉と、キーボードで打った言葉（聞き違えではない）は黙る。
         misheard = inp.named and m == "unformed" and not inp.typed
+        # パジュのことを言っているか（出-ed）。言葉そのもので見る（呼ばれた印は、仮の呼びかけの続きや端末でも立つ）。
+        about_paju = um.says_not_to_paju(inp.utterance, inp.agent_names)
         if um.too_weak(meaning):
             # 意味が割れたら、並べていない意味でも聞き返す（環-at）。
             outcome = um.Outcome("ask_back", why=f"意味が割れた（{m}）")
         elif misheard:
             outcome = um.Outcome("ask_back", why="名前で呼ばれたのに成立しない言葉→聞き返す")
         elif m in offered:
-            outcome = um.decide(meaning, got.get(f"action_{m}"))
+            outcome = um.decide(meaning, got.get(f"action_{m}"), about_paju=about_paju)
         else:
             # 並べていない意味（使えない道具）が返ってきたら使わない。首を回せないのに回す、などを防ぐ。
             # 迷ったときに 2 回目を聞く問いは外したので（出-db 段 A）、主LLM に考えて返させる。
@@ -1217,7 +1219,7 @@ class Arbiter:
                 # 考えて返す道に変わったときは決め直さない（曲名が無いとは限らない）。
                 probs = dict((acts or {}).get("probabilities") or {})
                 if any(float(p or 0) >= um.CUT_MIN for p in probs.values()):
-                    outcome = um.decide(meaning, acts)
+                    outcome = um.decide(meaning, acts, about_paju=about_paju)
                     final = outcome.final
                     guess = um.guess(meaning, acts) if final == "ask_back" else ""
                 else:
