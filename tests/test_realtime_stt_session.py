@@ -365,3 +365,34 @@ async def test_mic_audio_is_dropped_while_the_chart_says_speaking() -> None:
     voice["speaking"] = False
     await session._send_audio(b"\x00\x00")
     client.send_audio.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_audio_is_sent_while_speaking_only_when_the_guard_hears(monkeypatch) -> None:
+    """環-bd 段 3：調べながら話しているあいだはマイクの音を送る。**反証の側**：ほかの話のあいだは送らない。"""
+    from familiar_agent.config import AgentConfig
+    from familiar_agent.voice_guard import VoiceLoopGuard
+
+    monkeypatch.setattr(AgentConfig, "audio_device", "YVC-300")  # 試験の共通の準備は空にしている
+
+    class _Client:
+        def __init__(self) -> None:
+            self.sent: list[bytes] = []
+
+        async def send_audio(self, data: bytes) -> None:
+            self.sent.append(data)
+
+    guard = VoiceLoopGuard()
+    guard.attach(lambda: True)
+    guard.voice_to_home(True)
+    session = RealtimeSttSession("dummy", voice_guard=guard)
+    client = _Client()
+    session._stt_client = client  # type: ignore[assignment]
+    session._mic_capture = type("Mic", (), {"device_name": "Yamaha YVC-300 Pro"})()  # type: ignore[assignment]
+    await session._send_audio(b"dropped")
+    guard.hear_this_voice(True)  # 呼び手が、この声で聞くと告げた
+    await session._send_audio(b"sent")
+    # **反証の側（見直しの指摘）**：マイクが家の機器でなければ（既定の入力へ落ちた）、自分の声が消えないので送らない。
+    session._mic_capture = type("Mic", (), {"device_name": "内部オーディオ"})()  # type: ignore[assignment]
+    await session._send_audio(b"internal")
+    assert client.sent == [b"sent"]

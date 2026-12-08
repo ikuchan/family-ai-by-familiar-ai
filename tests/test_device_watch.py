@@ -332,6 +332,7 @@ def test_the_mic_age_counts_from_the_last_audio_even_while_speaking(monkeypatch)
 
     class _Guard:
         speaking = True
+        hears = False  # 聞き取りへは渡さない声（環-bd 段 3 の聞く声ではない）
 
     s = RealtimeSttSession("", voice_guard=_Guard())  # type: ignore[arg-type]
     c = RealtimeSttController(s)

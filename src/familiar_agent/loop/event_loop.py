@@ -220,6 +220,8 @@ GAP_TASKS = {
 }
 #: 外へ調べる動作。結果が届いたあとなら、続けて調べる前に分かったところまでを話す（環-bd 段 1）。
 _WEB_LOOKUPS = ("search_deferred", "fetch_deferred", "deep_research")
+#: 話しているあいだも聞く調べもの（環-bd 段 3）。深く調べるの待ちのあいだは声を聞かない（本人の決定イ）ので外す。
+_HEARD_LOOKUPS = ("search_deferred", "fetch_deferred")
 #: 長すぎる最終版の要約を主LLM に頼む文（記-t 段 1・本人の決定：O の最大に入らなければフルLLM が要約する）。
 #: 時刻の頭は機械が付けるので、ここでは渡さない。
 _FINAL_SUMMARY_PROMPT = (
@@ -1298,6 +1300,7 @@ class InformationProcessing:
                 on_window_owner=self._tell_window_owner,
             )
             # 自分の声の見張り（マイクの門）は、声が出ているかをこの状態図の話しているから読む（環-aw 第 5 段）。
+            # 調べながら話す声で聞くかは、その声の呼び手が言い始めに告げる（`_speak` の `hear`・環-bd 段 3）。
             get_shared_voice_guard().attach(lambda: sm.voice_state() == "speaking")
             # タイマーの沈黙（`agent._hush_for_timer`）も同じ状態図へ送る。
             with contextlib.suppress(Exception):
@@ -3890,6 +3893,22 @@ class InformationProcessing:
         logger.info("event-loop 言い足されたことで考え直す（%d 件）", len(waiting))
         return await self._iterate()
 
+    def _hears_while_speaking(self) -> bool:
+        """これから言う途中のひとことや合間の返事で、話しているあいだも聞くか（環-bd 段 3・2026-12-08 本人「話し終えてから応じる」）。
+
+        呼び手（`_say_on_the_way` と `_react_in_gap`）だけが読み、`_speak(hear=…)` で見張りへ告げる。ほかの声（最後の答え・
+        時間切れの答え・止めて閉じる返事）は聞かない。人の言葉の求めで、外への調べもの（検索・ページを読む）が台帳で開いた
+        まま飛んでいて、深く調べるが飛んでいないときだけ真（待っているあいだは声を聞かない・本人の決定イ）。話しているあいだ、
+        ループは列を取り出さないので、聞いた言葉は話し終えて途中のひとことの記録が足されてから、段 2 の合間の反応になる
+        （`_join_request`）。
+        """
+        if self._req.trigger_kind != "発話":
+            return False
+        out = [lk for lk in self._req.lookups if lk.in_flight and self._ledger.get(lk.intent_id)]
+        return any(lk.action in _HEARD_LOOKUPS for lk in out) and not any(
+            lk.action == "deep_research" for lk in out
+        )
+
     async def _join_request(self, trigger: "Trigger") -> None:
         """調べもの中の求めに届いた言葉。途中のひとことのあとの合間ならすぐ応じ（環-bd 段 2）、そうでなければ言い足しにする。
 
@@ -3957,7 +3976,9 @@ class InformationProcessing:
                     "event-loop 合間の反応へのひとことを検査が止めたので言わない：%s", violation
                 )
             elif gen == self._request_generation:
-                spoken, outcome = await self._speak(say)
+                # 止めて閉じる返事は聞かない（求めはすぐ閉じる）。軽い返事と調べ直すひとことは聞く。
+                hear = kind != jev_judges.REACT_STOP and self._hears_while_speaking()
+                spoken, outcome = await self._speak(say, hear=hear)
         if gen != self._request_generation:
             return
         if kind == jev_judges.REACT_STOP:
@@ -4967,7 +4988,12 @@ class InformationProcessing:
         task.add_done_callback(self._verdict_tasks.discard)
 
     async def _speak(
-        self, text: str, *, branch: str = "full", recording: "str | None" = None
+        self,
+        text: str,
+        *,
+        branch: str = "full",
+        recording: "str | None" = None,
+        hear: bool = False,
     ) -> tuple[str, str]:
         """声に出す。返りは **(実際に出した文, 結末)**。**反復は閉じない。**
 
@@ -5011,7 +5037,7 @@ class InformationProcessing:
         )  # 同じ理由で、どの求めの声かも声の前に読む（聞き返しの見立てを消すか・出-eg）
         # `recording`＝録音済みの声で言う（時間切れの一言・環-aw 第 1 段 項目 8）。門と電子音と状態図は声と同じに通す。
         if not await self._say_aloud(
-            text, careful=self._careful_voice(branch), recording=recording
+            text, careful=self._careful_voice(branch), recording=recording, hear=hear
         ):
             logger.warning("event-loop 録音 %s を鳴らせなかったので、黙って閉じる", recording)
             return text, "沈黙"
@@ -6510,6 +6536,7 @@ class InformationProcessing:
         careful: bool = False,
         gain: "float | None" = None,
         recording: "str | None" = None,
+        hear: bool = False,
     ) -> bool:
         """声を出す口（本応答・つなぎ・確認の問い）。**`dif.speak` を呼ぶのはここだけ**。
 
@@ -6550,6 +6577,8 @@ class InformationProcessing:
                 )
                 played = bool(out)
             else:
+                # この声で聞くかを見張りへ告げる（途中のひとことと合間の返事だけ・環-bd 段 3）。話し終えたら見張りが消す。
+                get_shared_voice_guard().hear_this_voice(hear)
                 out = await self._dif.speak(
                     text,
                     gain=self._voice_gain() if gain is None else gain,
@@ -6560,6 +6589,9 @@ class InformationProcessing:
             held = out is None
             voiced = played
         finally:
+            get_shared_voice_guard().hear_this_voice(
+                False
+            )  # 黙っていて止められた声などで、次の声へ持ち越さない
             # 再生に失敗しても話し終えたことにする（決定ツ）。頭は書き留めている、耳は聞く（決定モ）。
             # 自分が言い始めを送った呼び出しだけが言い終わりを送る（言っているあいだの内側の声で、外の答えを終えない）。
             if began and self._paju().head_state() == "answering":
@@ -7320,7 +7352,7 @@ class InformationProcessing:
                 "event-loop 調べながら話すひとことを言わない：%s", violation or "打ち切られた"
             )
             return
-        spoken, outcome = await self._speak(text)
+        spoken, outcome = await self._speak(text, hear=self._hears_while_speaking())
         if outcome != "発話":
             return
         aborted = gen != self._request_generation

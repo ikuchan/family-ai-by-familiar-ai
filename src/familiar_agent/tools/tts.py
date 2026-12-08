@@ -534,6 +534,7 @@ class TTSTool:
         locked = False
         sink = _sink_state_or_unknown()
         target = _pw_target()
+        get_shared_voice_guard().voice_to_home(target is not None)  # 家の機器へ出るか（環-bd 段 3）
         where = target or "既定"
         watch: "threading.Timer | None" = None
         # 書き込みごとの「書き終えた」印と、止めるかを決める鍵。印は鍵の中で立て、見張りは鍵の中で印を見てから
@@ -928,6 +929,8 @@ class TTSTool:
             if stream_first:
                 ok = await say_first(parts[0])
                 played, lost = played + ok, lost + (not ok)
+                # 1 つ目の道が 1 つ目のかたまりだけを覚え直すので、返事全体を覚え直す（切れ端は全体と比べる・環-bd 段 3）。
+                voice_guard.remember(whole)
             for i in range(start, len(parts)):
                 assert nxt is not None
                 path = await nxt
@@ -1273,6 +1276,7 @@ def _play_with_pw_play(binary: str, audio_path: str, gain: float, quiet: bool = 
         end, gap = _voice_shape(data, rate)
         sink = _sink_state_or_unknown()
         target = _pw_target()
+        get_shared_voice_guard().voice_to_home(target is not None)  # 家の機器へ出るか（環-bd 段 3）
         args = [binary]
         if target:
             args.append(f"--target={target}")

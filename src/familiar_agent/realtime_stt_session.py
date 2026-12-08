@@ -386,12 +386,24 @@ class RealtimeSttSession:
         at = self._last_audio_at or self._mic_started_at
         return None if at is None else time.monotonic() - at
 
+    def _mic_cancels_echo(self) -> bool:
+        """開いたマイクが家の機器（`audio_devices.device_name()`）か。既定の入力へ落ちていたら、自分の声が消えない。"""
+        mic = self._mic_capture
+        if mic is None:
+            return False
+        from .tools.audio_devices import device_name
+
+        want = device_name()
+        return bool(want) and want.lower() in str(getattr(mic, "device_name", "")).lower()
+
     async def _send_audio(self, pcm16le: bytes) -> None:
         # 音が届いたことは、声を出しているあいだも数える（聞き取りへ渡すかとは別・知-bv）。
         self._last_audio_at = time.monotonic()
-        # Drop mic audio while TTS is active: prevents speaker echo from reaching
-        # ElevenLabs and causing rapid WebSocket disconnect/reconnect loops.
-        if self._voice_guard.speaking:
+        # 声が出ているあいだはマイクの音を送らない（スピーカーの声が書き起こしへ回り込まない）。ただし調べながら話して
+        # いるあいだで、マイクが家の機器（YAMAHA・機器の中で自分の声がほぼ消える・12/08 の試し）なら送る（環-bd 段 3）。
+        if self._voice_guard.speaking and not (
+            self._voice_guard.hears and self._mic_cancels_echo()
+        ):
             return
         client = self._stt_client
         if client is None:

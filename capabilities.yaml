@@ -143,7 +143,11 @@ capabilities:
       the list, as visible text cut to 8,000 characters; a cut page ends with a note giving its full
       length, so the rest was not read. One request may use it twice in all (try different words the second time); after the
       second result arrives it is no longer offered, and the answer is what the two results show and
-      what they do not.
+      what they do not. When a second search follows a first result, what is known so far is said
+      first; while saying it (and any short reply while a search or page read is still out, for a
+      family member's spoken request, not while deep research is waited for), the microphone stays
+      open if the voice and the microphone are both on the home device, and what the family says is answered after the words end,
+      by a light reply, stopping, searching again or waiting.
     enabled: true
   - id: deep_research
     summary: Ask a more capable model to research and think carefully, then speak its answer as it is

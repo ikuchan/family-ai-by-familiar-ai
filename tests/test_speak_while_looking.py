@@ -120,7 +120,7 @@ def test_words_cut_off_by_a_new_request_are_not_put_into_it():
     ip._record_said = AsyncMock()
     ip._req.lookups.append(Lookup(0, "search_deferred", "x", 0, result="結果の文"))
 
-    async def _speak(text):
+    async def _speak(text, **_kw):
         ip._request_generation += 1  # 声のあいだに次の求めが始まった
         return text, "発話"
 
@@ -148,3 +148,82 @@ def test_a_device_request_gets_no_words_on_the_way():
         ),
     )
     ip._speak.assert_not_awaited()
+
+
+# ── 段 3：調べながら話しているあいだも聞く（2026-12-08 本人「話し終えてから応じる」）──────────────────────
+
+
+def test_it_hears_while_speaking_only_while_a_web_lookup_is_in_flight_for_a_talk():
+    ip, _a = _ip()
+    ip._req.trigger_kind = "発話"
+    ip._req.lookups.clear()
+
+    def flying(action: str, i: int = 0) -> Lookup:
+        lk = Lookup(i, action, "x", 0)
+        ip._req.lookups.append(lk)
+        ip._ledger.reopen(lk)  # 台帳で開いている（DB には書かない）
+        return lk
+
+    # 最後の答え（飛んでいる調べものが無い）は、いままでどおり捨てる
+    assert ip._hears_while_speaking() is False
+    search = flying("search_deferred")
+    assert ip._hears_while_speaking() is True  # 途中のひとこと・合間の返事
+    ip._req.trigger_kind = "情動"
+    assert ip._hears_while_speaking() is False  # **反証の側**：人の言葉の求めでなければ聞かない
+    ip._req.trigger_kind = "発話"
+    # **反証の側（見直しの指摘）**：時間切れの答えは、器が飛んでいるままでも台帳で閉じてから話すので聞かない。
+    ip._ledger._open.pop(search.intent_id)
+    assert ip._hears_while_speaking() is False
+    ip._ledger.reopen(search)
+    # 深く調べるが一緒に飛んでいれば聞かない（待っているあいだは声を聞かない・本人の決定イ）。
+    flying("deep_research", 1)
+    assert ip._hears_while_speaking() is False
+    ip._req.lookups[:] = [Lookup(0, "主LLM", "x", 0)]
+    ip._ledger.reopen(ip._req.lookups[0])
+    assert ip._hears_while_speaking() is False  # 主LLM が考えているだけ（外へ調べていない）
+
+
+def _talk_with_open_search(ip) -> None:
+    ip._req.trigger_kind = "発話"
+    lk = Lookup(5, "search_deferred", "詳しく", 0)  # まだ飛んでいる（台帳で開いている）
+    ip._req.lookups.append(lk)
+    ip._ledger.reopen(lk)
+
+
+def test_the_words_on_the_way_are_heard_while_a_search_is_out():
+    """途中のひとことは、呼び手が「この声で聞く」と告げる（`_speak(hear=True)`）。"""
+    ip = _with(returned=True)
+    assert (
+        ip._speak.await_args.kwargs.get("hear") is False
+    )  # 人の言葉の求めでない（試験の既定）は聞かない
+    ip, _a = _ip()
+    ip._speech_check_violation = AsyncMock(return_value=(None, None))
+    ip._record_said = AsyncMock()
+    ip._req.lookups.append(Lookup(0, "search_deferred", "試合の結果", 0, result="結果の文"))
+    _talk_with_open_search(ip)
+    _run(
+        ip,
+        _turn(
+            ToolCall("s", "say", {"text": SO_FAR}),
+            ToolCall("q", "search_deferred", {"query": "試合の結果 詳しく"}),
+        ),
+    )
+    assert ip._speak.await_args.kwargs.get("hear") is True
+
+
+def test_the_final_answer_is_not_heard_even_with_a_search_still_out():
+    """**反証の側（見直しの指摘 3 回目）**：最後の答え（say だけ）は、別の調べものが飛んだままでも聞かない。"""
+    ip, _a = _ip()
+    ip._speech_check_violation = AsyncMock(return_value=(None, None))
+    _talk_with_open_search(ip)
+    assert ip._hears_while_speaking() is True  # 聞ける条件はそろっている
+    _run(ip, _turn(ToolCall("s", "say", {"text": "答えだよ"})))
+    ip._speak.assert_awaited()
+    assert ip._speak.await_args.kwargs.get("hear", False) is False
+
+
+def test_the_voice_guard_reads_only_whether_paju_is_speaking():
+    src = inspect.getsource(InformationProcessing._paju)
+    assert "hearing=" not in src
+    assert inspect.signature(InformationProcessing._speak).parameters["hear"].default is False
+    assert inspect.signature(InformationProcessing._say_aloud).parameters["hear"].default is False

@@ -199,3 +199,15 @@ def test_no_gap_while_the_main_llm_is_thinking():
     asyncio.run(ip._join_request(Trigger(kind="会話入力", query="へえ", source="voice")))
     ip._react_in_gap.assert_not_awaited()
     ip._attach_to_request.assert_awaited_once()
+
+
+def test_a_light_reply_is_heard_but_a_stop_reply_is_not():
+    """環-bd 段 3：軽い返事は聞く声（`hear=True`）。**反証の側**：止めて閉じる返事は聞かない（求めはすぐ閉じる）。"""
+    ip = _ip(jev_judges.REACT_LIGHT)
+    ip._req.trigger_kind = "発話"
+    asyncio.run(ip._react_in_gap(Trigger(kind="会話入力", query="ふうん", source="voice")))
+    assert ip._speak.await_args.kwargs["hear"] is True
+    ip = _ip(jev_judges.REACT_STOP, reply="言う：わかった、やめるね")
+    ip._req.trigger_kind = "発話"
+    asyncio.run(ip._react_in_gap(Trigger(kind="会話入力", query="もういいよ", source="voice")))
+    assert ip._speak.await_args.kwargs["hear"] is False
