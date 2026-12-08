@@ -21,6 +21,10 @@ fi
 cd "$(dirname "$0")/.."
 log="$HOME/.cache/familiar-ai/app.log"
 
+#: run-gui.sh のロック（パジュは 1 つだけ・2026-12-08）。run-gui.sh と同じ場所から作る。
+lock="${FAMILIAR_LOG_DIR:-$HOME/.cache/familiar-ai}/paju.lock"
+lock_free() { flock -n "$lock" true; }
+
 paju_pid() { ps -eo pid,cmd | grep "[.]venv/bin/python .*familiar --gui" | awk '{print $1}' | head -1; }
 
 start_paju() {
@@ -40,12 +44,14 @@ start_paju() {
   done
   local want
   want=$(git rev-parse --short=5 HEAD)
+  local seen=0
   for _ in $(seq 1 30); do
-    grep -q "\[v0\.$want" "$log" 2>/dev/null && break
+    grep -q "\[v0\.$want" "$log" 2>/dev/null && seen=1 && break
     sleep 2
   done
-  if [[ -z "$(paju_pid)" ]]; then
-    echo "パジュが起動しなかった" >&2
+  if [[ -z "$(paju_pid)" || "$seen" == 0 ]]; then
+    # 前の run-gui.sh がロックを持ったままだと、新しいほうは起動せずに終わり、前の版のパジュが動き続ける。
+    echo "パジュが起動しなかった（v0.$want の起動の行が出ない）" >&2
     return 1
   fi
   local errors
@@ -53,13 +59,26 @@ start_paju() {
   echo "パジュを起動した（v0.$want・起動してからの ERROR $errors 件）"
 }
 
+#: 落ちたあとの待ち（run-gui.sh の sleep）に入っている run-gui.sh。パジュは居ないがロックを持ち、待ち終わるとパジュを起こす。
+#: 引数に run-gui.sh と書いたコミットメッセージで ship.sh 自身に当たらないよう、コマンドの形で探す。
+waiting_launchers() { ps -eo pid=,args= | awk '$2 ~ /(^|\/)bash$/ && $3 ~ /(^|\/)run-gui\.sh$/ {print $1}'; }
+
 stop_paju() {
   local pid
   pid=$(paju_pid)
-  [[ -z "$pid" ]] && return 0
-  kill "$pid"  # kill -9 は使わない（run-gui.sh が「落ちた」と見て起こし直す）
-  for _ in $(seq 1 30); do
-    [[ -z "$(paju_pid)" ]] && return 0
+  if [[ -n "$pid" ]]; then
+    kill "$pid"  # kill -9 は使わない（run-gui.sh が「落ちた」と見て起こし直す）
+  elif ! lock_free; then
+    # パジュは居ないのにロックが取られている＝落ちたあとの待ちの run-gui.sh。テストの途中で起こさないよう止める。
+    for p in $(waiting_launchers); do kill "$p"; done
+  else
+    return 0
+  fi
+  # パジュが消え、ロックが空くまで待つ（パジュは 1 つだけ・2026-12-08）。空く前に起動すると、新しい run-gui.sh は前のものの
+  # 終わりを待つので、起動の確かめが間に合わない。止めるのに 40 秒を超えた回があったので、run-gui.sh がロックを待つのと
+  # 同じ 120 秒まで待つ。
+  for _ in $(seq 1 120); do
+    [[ -z "$(paju_pid)" ]] && lock_free && return 0
     sleep 1
   done
   echo "パジュが止まらなかった" >&2
@@ -102,7 +121,7 @@ uv run ruff check . -q || { echo "ruff が赤" >&2; exit 1; }
 uv run --group dev mypy src/familiar_agent >/dev/null || { uv run --group dev mypy src/familiar_agent | tail -5; echo "mypy が赤" >&2; exit 1; }
 
 # 3. パジュを止め、全体テスト（緑なら run_tests.sh がコミットする）。
-was_running=$([[ -n "$(paju_pid)" ]] && echo 1 || echo 0)
+was_running=$([[ -n "$(paju_pid)" ]] || ! lock_free && echo 1 || echo 0)
 wait_until_idle || exit 1
 stop_paju || exit 1
 before=$(git rev-parse HEAD)

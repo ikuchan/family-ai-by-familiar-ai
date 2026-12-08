@@ -204,6 +204,8 @@ cp persona-template/en.md ME.md
 then 1.5x longer after each crash. It appends native crash traces (`PYTHONFAULTHANDLER=1`) to
 `~/.cache/familiar-ai/crash.log` and each restart to `~/.cache/familiar-ai/restart.log`. Arguments such as
 `--debug` are passed on every start. To start it at login, see `deploy/autostart/README.md`.
+Only one runs at a time: it locks `~/.cache/familiar-ai/paju.lock` first. If another one is running, it waits
+up to 120 s for that one to end (a restart right after stopping), and otherwise exits without starting.
 
 ---
 

@@ -35,7 +35,7 @@ exit "$code"
 """
 
 
-def _run(tmp_path: Path, codes: "list[str]", *args: str, stable: str = "600"):
+def _run(tmp_path: Path, codes: "list[str]", *args: str, stable: str = "600", extra=None):
     fake = tmp_path / "fake.sh"
     fake.write_text(_FAKE, encoding="utf-8")
     fake.chmod(0o755)
@@ -57,6 +57,7 @@ def _run(tmp_path: Path, codes: "list[str]", *args: str, stable: str = "600"):
         "FAMILIAR_LOG_DIR": str(logs),
         "FAMILIAR_RESTART_BASE_SEC": "0.01",
         "FAMILIAR_STABLE_SEC": stable,
+        **(extra or {}),
     }
     env.pop("PYTHONFAULTHANDLER", None)
     done = subprocess.run(
@@ -119,3 +120,99 @@ def test_crashes_leave_a_native_trace_in_the_crash_log(tmp_path):
     assert crash.count("偽のパジュのエラー出力") == 2  # 追記（上書きしない）
     assert crash.count("起動した") == 2  # 起動ごとの区切り
     assert "終了コード 137" in crash  # 落ちた行
+
+
+# ── パジュは 1 つだけ（2026-12-08 本人「パジュを一つしか起動しないようにできませんか？」）────────────────────
+# 12/08 の再起動のあと、ログインの自動起動で動いているところへ手で 2 つ目を起動し、2 つ目が app.log を退避したので、残した
+# 1 つ目のログが logs/ の下へずれた。どの入口（自動起動・手・ship.sh）も run-gui.sh を通るので、ここでロックを取る。
+
+
+def _hold_lock(logs: Path):
+    import fcntl
+
+    logs.mkdir(parents=True, exist_ok=True)
+    f = open(logs / "paju.lock", "w")  # noqa: SIM115
+    fcntl.flock(f, fcntl.LOCK_EX)
+    return f
+
+
+def test_a_second_one_does_not_start_while_one_is_running(tmp_path):
+    held = _hold_lock(tmp_path / "logs")
+    try:
+        done, calls, logs = _run(tmp_path, ["0"], extra={"FAMILIAR_LOCK_WAIT_SEC": "0.5"})
+    finally:
+        held.close()
+    assert done.returncode == 0
+    assert calls == []  # 起動しない
+    assert "もう 1 つ動いている" in (logs / "restart.log").read_text(encoding="utf-8")
+
+
+def test_it_starts_once_the_running_one_has_ended(tmp_path):
+    """止めた直後の起動し直し（ship.sh）：前の run-gui.sh が終わるのを待ってから起動する。"""
+    import threading
+
+    held = _hold_lock(tmp_path / "logs")
+    threading.Timer(0.5, held.close).start()
+    done, calls, _logs = _run(tmp_path, ["0"], extra={"FAMILIAR_LOCK_WAIT_SEC": "10"})
+    assert done.returncode == 0
+    assert len(calls) == 1
+
+
+def test_the_lock_is_not_handed_to_paju(tmp_path):
+    """**反証の側**：パジュ（とその子の MCP）にロックを渡すと、run-gui.sh が終わってもロックが残り、次が起動しない。"""
+    fake = tmp_path / "fdcheck.sh"
+    fake.write_text(
+        f'#!/usr/bin/env bash\nls -l /proc/$$/fd | grep -c paju.lock > "{tmp_path}/fds"\nexit 0\n',
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    done, _calls, _logs = _run(tmp_path, ["0"], extra={"FAMILIAR_CMD": str(fake)})
+    assert done.returncode == 0
+    assert (tmp_path / "fds").read_text(encoding="utf-8").strip() == "0"
+
+
+def test_a_launcher_stopped_while_waiting_to_restart_leaves_the_lock_free(tmp_path):
+    """**見直しの指摘**：落ちたあとの待ち（sleep）で止められた run-gui.sh は、ロックを残さない（sleep に渡さない）。"""
+    import fcntl
+    import signal
+    import time
+
+    fake = tmp_path / "crash.sh"
+    fake.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    fake.chmod(0o755)
+    logs = tmp_path / "logs"
+    guard = (
+        tmp_path / "bin"
+    )  # 守り：差し替えが効かなくても本物のパジュを起動しない（`_run` と同じ）
+    guard.mkdir()
+    (guard / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    (guard / "uv").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{guard}{os.pathsep}{os.environ.get('PATH', '')}",
+        "FAMILIAR_CMD": str(fake),
+        "FAMILIAR_LOG_DIR": str(logs),
+        "FAMILIAR_RESTART_BASE_SEC": "30",
+    }
+    p = subprocess.Popen(["bash", str(SCRIPT)], env=env, stdin=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            if (logs / "restart.log").exists():
+                break
+            time.sleep(0.05)
+        p.send_signal(signal.SIGTERM)
+        p.wait(timeout=5)
+        with open(logs / "paju.lock", "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)  # 取れなければ BlockingIOError で落ちる
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def test_a_lock_that_cannot_be_opened_is_not_called_another_paju(tmp_path):
+    """**見直しの指摘**：ロックのファイルを開けないときは「もう 1 つ動いている」と書かない。"""
+    (tmp_path / "logs" / "paju.lock").mkdir(parents=True)
+    done, calls, logs = _run(tmp_path, ["0"])
+    assert done.returncode == 1 and calls == []
+    text = (logs / "restart.log").read_text(encoding="utf-8")
+    assert "開けない" in text and "もう 1 つ" not in text

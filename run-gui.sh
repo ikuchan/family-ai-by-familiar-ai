@@ -9,7 +9,13 @@
 #   （上限なし）。10 分以上動いてから落ちたら 10 秒に戻す。kill -9 は 137 になり起動し直すので、止めるときは kill <pid>。
 # 毎回 PYTHONFAULTHANDLER=1 を付け、パジュのエラー出力を crash.log に追記する（Python の外の部品で落ちたときに全スレッドの
 # スタックが残る）。落ちた時刻・終了コード・次に待つ秒数は restart.log に残す。渡した引数（--debug など）は毎回渡す。
-# 試験では FAMILIAR_CMD・FAMILIAR_LOG_DIR・FAMILIAR_RESTART_BASE_SEC・FAMILIAR_STABLE_SEC で差し替える（ふだんは渡さない）。
+# パジュは 1 つだけ動かす（2026-12-08 本人）。どの入口（ログインの自動起動・手・scripts/ship.sh）もここを通るので、最初に
+# ログの置き場の paju.lock をロック（flock）する。もう 1 つ動いていれば、それが終わるのを最長 FAMILIAR_LOCK_WAIT_SEC（120 秒・
+# 止めた直後の起動し直しで、前の run-gui.sh の終わりを待つ）待ち、取れなければ起動せずに終わる（restart.log に残す）。
+# ロックはパジュ本体とその子（MCP）へ渡さない（渡すと run-gui.sh が終わってもロックが残る）。守れるのは run-gui.sh を通した起動
+# だけで、`uv run familiar --gui` を直に起動したパジュはロックを取らない（家ではどの入口も run-gui.sh を通る）。
+# 試験では FAMILIAR_CMD・FAMILIAR_LOG_DIR・FAMILIAR_RESTART_BASE_SEC・FAMILIAR_STABLE_SEC・FAMILIAR_LOCK_WAIT_SEC で差し替える
+# （ふだんは渡さない）。
 set -u
 cd "$(dirname "$0")"
 if [ -t 0 ]; then
@@ -27,12 +33,21 @@ restart_log="$log_dir/restart.log"
 
 now() { date '+%Y-%m-%d %H:%M:%S'; }
 
+if ! exec 9>"$log_dir/paju.lock"; then
+    echo "$(now) paju.lock を開けないので起動しない" | tee -a "$restart_log"
+    exit 1
+fi
+if ! flock -w "${FAMILIAR_LOCK_WAIT_SEC:-120}" 9; then
+    echo "$(now) もう 1 つ動いているので起動しない" | tee -a "$restart_log"
+    exit 0
+fi
+
 next_wait="$base"
 while true; do
     echo "===== $(now) 起動した（引数：$*）=====" >> "$crash_log"
     started=$(date +%s.%N)
     code=0
-    PYTHONFAULTHANDLER=1 "${cmd[@]}" "$@" 2>> "$crash_log" || code=$?
+    PYTHONFAULTHANDLER=1 "${cmd[@]}" "$@" 2>> "$crash_log" 9>&- || code=$?
     case "$code" in
         0 | 130 | 143) exit "$code" ;;
     esac
@@ -47,5 +62,5 @@ while true; do
     line="$(now) 落ちた（終了コード ${code}・動いた ${ran} 秒）。${wait_sec} 秒待って起動し直す"
     echo "$line" | tee -a "$restart_log"
     echo "===== $line =====" >> "$crash_log"
-    sleep "$wait_sec"
+    sleep "$wait_sec" 9>&-  # 待つあいだに run-gui.sh が止められたら、ロックはすぐ空く（sleep に渡さない）
 done
