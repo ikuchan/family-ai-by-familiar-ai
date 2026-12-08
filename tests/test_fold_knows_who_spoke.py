@@ -125,6 +125,14 @@ def test_unknown_talk_goes_to_no_ones_column():
     assert "どの人の欄にも書かない" in p and "推し量" in p
 
 
+def test_a_name_in_pajus_own_lines_is_not_taken_as_the_speaker():
+    """12/06：08:08 の分からない人とのやりとり（負けを伝えて悔しそうだった）を、直したあとも 7 回中 3 回パパの欄に書いた。
+    同じ朝の独白と会話のまとめが、パパに呼びかけていたため。名前がそこにあっても話した人の証拠にしないと言う（記-ai）。"""
+    p = _prompt({})
+    assert "そのときの相手の様子" in p
+    assert "独白" in p and "話した人の証拠にはならない" in p
+
+
 def test_the_fold_reads_who_spoke_for_the_batch():
     rows = [_mi(1, "パジュー、今日はなに"), _mi(5, "窓を見た。", direction="観察")]
     agent = MagicMock()
