@@ -27,6 +27,22 @@ lock_free() { flock -n "$lock" true; }
 
 paju_pid() { ps -eo pid,cmd | grep "[.]venv/bin/python .*familiar --gui" | awk '{print $1}' | head -1; }
 
+#: パジュを、このセッションとは別の枠（systemd の scope `paju-…`）で起動する（2026-12-08 本人「やって」）。setsid だけでは
+#: ship.sh を回したシェルの枠（Claude Code の tmux の枠）に入り、メモリの圧で systemd-oomd がその枠を止めると、パジュと
+#: セッションが一緒に消える（2026-11-10）。ログインの自動起動は paju-autostart.scope に入る。
+#: ユーザーの systemd に届かない（デスクトップが無く、ssh だけで入っているなど）ときは、枠を作れないので前の形（setsid だけ）で
+#: 起動し、その旨と systemd-run の言い分を restart.log に残す（黙って起動しないことを避ける）。
+launch_paju() {
+  local restart_log="${FAMILIAR_LOG_DIR:-$HOME/.cache/familiar-ai}/restart.log"
+  if systemctl --user show-environment >/dev/null 2>&1; then
+    setsid nohup systemd-run --user --scope --collect --unit="paju-$(date +%Y%m%d-%H%M%S)-$$" ./run-gui.sh \
+      </dev/null >/dev/null 2>>"$restart_log" &
+  else
+    echo "$(date '+%F %T') ユーザーの systemd に届かないので、パジュ用の枠を作らずに起動する" | tee -a "$restart_log" >&2
+    setsid nohup ./run-gui.sh </dev/null >/dev/null 2>&1 &
+  fi
+}
+
 start_paju() {
   local desk
   desk=$(pgrep -u "$USER" -x cinnamon | head -1)
@@ -36,8 +52,8 @@ start_paju() {
       [[ -n "$val" ]] && export "$v=$val"
     done
   fi
-  unset PIPEWIRE_REMOTE PULSE_SERVER PULSE_SINK PULSE_SOURCE
-  setsid nohup ./run-gui.sh </dev/null >/dev/null 2>&1 &
+  unset PIPEWIRE_REMOTE PULSE_SERVER PULSE_RUNTIME_PATH PULSE_SINK PULSE_SOURCE
+  launch_paju
   for _ in $(seq 1 30); do
     [[ -n "$(paju_pid)" ]] && break
     sleep 2

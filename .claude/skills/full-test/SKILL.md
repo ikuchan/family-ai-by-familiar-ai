@@ -61,6 +61,20 @@ docs の md だけを変えたときは、本体を止めず、全体テスト�
 
 ## 5. 本体を元に戻す
 
+ふだんは `./scripts/ship.sh "<メッセージ>"` が 2〜5 とあわせて、本体をパジュ用の枠（`paju-…scope`）で起動し直し、版と
+ERROR を確かめる（2026-12-08 から）。下の手は、ship.sh を使わずに止めたときと、起動を確かめ直すときに使う。
+
+先に知っておくこと：
+
+- **パジュは 1 つしか起動しない**（環-bg・2026-12-08）。`run-gui.sh` は最初に `~/.cache/familiar-ai/paju.lock` を取り、
+  ほかが持っていれば最長 120 秒待って、取れなければ起動せずに終わる。前の本体が止まりきる前に起動すると、新しいほうは
+  黙って待つか終わる。起動の前に、「2. 本体を止める」の 2 の `ps` が 0 件で、`flock -n ~/.cache/familiar-ai/paju.lock true`
+  が通ることを見る。
+- **ログインすると自動で起動する**（`~/.config/autostart/familiar-ai.desktop`・枠は `paju-autostart.scope`）。再起動の
+  あとは、まず `ps` で動いているかを見て、動いていれば起動しない。
+
+手で起動するとき：
+
 1. デスクトップの画面につなぐ環境変数（`DBUS_SESSION_BUS_ADDRESS`・`DISPLAY`・`XAUTHORITY`・
    `XDG_RUNTIME_DIR`・`XDG_SESSION_TYPE`）を、デスクトップの側から受け取ってから起動する。
    - 受け取り先は Cinnamon（`pgrep -u "$USER" -x cinnamon` の pid の `/proc/<pid>/environ`）。gnome-shell は居ない
@@ -78,6 +92,7 @@ docs の md だけを変えたときは、本体を止めず、全体テスト�
 3. 確かめる：
    - 「2. 本体を止める」の 2 の `ps` の結果が 1 件であること。
    - 本体の枠が `paju-…scope` であること（その `ps` で出た pid で `cat /proc/<pid>/cgroup`）。`tmux-spawn-…scope` なら、このセッションと同じ枠に入っている。
+   - 本体のログの書き先が `app.log` であること（`ls -l /proc/<pid>/fd | grep app`）。`logs/app.<時刻>.log` なら、2 つ目を起動して退避が起きている。
    - `journalctl --user --since -5min | grep -c oomd` が 0 であること。
    - `run-gui.sh` も 1 つだけであること（古いスクリプトが起こし直しの待ちに入っていたら止める）。本体を探すのは上の `ps` の形で、`pgrep -f "familiar --gui"` は自分のシェルに当たる。
    - `grep -c "\[ERROR\]" ~/.cache/familiar-ai/app.log` が 0 であること。
