@@ -107,5 +107,7 @@ def test_jev_hears_the_notices_that_actually_reach_it():
     from familiar_agent.loop.arbiter import _JEV_LEAD, _LEAD_DEVICE
 
     lead = _JEV_LEAD["機器"]
-    assert "（タイマー・アラーム・音楽）" in lead and "（タイマー・アラーム・音楽）" in _LEAD_DEVICE
+    # 先回りの知らせ（調べておいたこと）も届く（出-em・2026-12-09）。
+    kinds = "（タイマー・アラーム・音楽・調べておいたこと）"
+    assert kinds in lead and kinds in _LEAD_DEVICE
     assert "人の出入り" not in lead and "メモ" not in lead

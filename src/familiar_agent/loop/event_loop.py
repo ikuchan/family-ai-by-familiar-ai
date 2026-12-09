@@ -3622,7 +3622,7 @@ class InformationProcessing:
             task.add_done_callback(self._background_tasks.discard)
 
     def push_device(self, kind: str, content: str, *, passes_gate: bool = False) -> None:
-        """機器の出来事（タイマー、アラーム、音楽の知らせ）を待ち行列へ積む（DIF の `device` 経由。I は時計を見ない）。
+        """機器の出来事（タイマー、アラーム、音楽の知らせ、先回りして調べておいたこと）を待ち行列へ積む（DIF の `device` 経由。I は時計を見ない）。
 
         `passes_gate` は、配信ゲート（在席の確かめ）を通り抜けるもの（タイマー〔知-n〕とアラーム〔知-q〕は確かめて掛けた
         もの、音楽の知らせ〔知-aa〕はいつも）。
@@ -4152,7 +4152,7 @@ class InformationProcessing:
         await self._iterate()
 
     async def _begin_device(self, kind: str, content: str, *, passes_gate: bool = False) -> None:
-        """機器の出来事（タイマー、アラーム、音楽の知らせ）で新しい連鎖を始める。取込＝来た事実を O に書き、鎖の起点にする。
+        """機器の出来事（タイマー、アラーム、音楽の知らせ、先回りして調べておいたこと）で新しい連鎖を始める。取込＝来た事実を O に書き、鎖の起点にする。
 
         `passes_gate` は配信ゲートを通り抜ける印（確かめて掛けたタイマーとアラーム、音楽の知らせ。知-n、知-q、知-aa）。
         """

@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 STATE_KEY = "prefetched_notices"
 KIND = "調べておいたこと"  # `機器` の求めの種類
+#: 先回りの知らせは中身から話し始める（出-em）。書き手が「タイマーとアラームのお知らせです。」で始めた。書き手にも主LLM にも
+#: 届くよう知らせの中身に書く。避ける語を名指しすると、その語を言わせ、O の記録にも残るので、することだけを書く。
+OPEN_WITH = "調べた中身から話し始めて"
 TIMEOUT_SEC = 60.0
 PER_TURN = 3  # 1 つの求めで知らせる数（求めの言葉は 500 字で切られる）
 _LOCK = threading.Lock()  # 知らせ待ちを読んで書き直すところを順に回す
@@ -232,6 +235,7 @@ def content(whats: "list[str]", *, now: "datetime | None" = None, max_days: int 
     if now is not None:
         whats = [dates_from_now.rewrite(w, now, max_days=max_days) for w in whats]
     return (
-        "家族に聞かれる前に、先回りして調べておいたこと。そばに居る家族に、短く知らせる：\n"
+        # 書き手は機器の知らせを「タイマーとアラームのお知らせです。」で始めた（出-em・12/03）。主LLM へ倒れても届くよう中身に書く。
+        f"家族に聞かれる前に、先回りして調べておいたこと。そばに居る家族に、{OPEN_WITH}短く知らせる：\n"
         + "\n".join(f"- {w}" for w in whats)
     )
