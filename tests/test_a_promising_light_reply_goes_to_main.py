@@ -179,3 +179,127 @@ def test_the_loop_passes_the_boundary_to_the_arbiter():
     ip = _ip()
     ip._agent.config.arbiter_promise_min = 0.75
     assert ip._arbiter()._promise_min == 0.75
+
+
+# ── 3. 調べものの結果を受けて返す軽い返事も（2026-12-10 実機 07:53・本人「両方」の案 1）──────────────
+#
+# 試合結果を 2 回調べて 1 ページ読んだあと、結果を受けた軽い返事が「分かったらお知らせします」と約束した。後から知らせる
+# 機能は無い。約束を止める指示と見張りは、声に直接返すときにしか付いておらず、結果を受けて返す道（完了）には無かった。
+
+LATER = "結果が分かったらお知らせしますね"
+
+
+def _after_a_search(jev, monkeypatch, **inp):
+    monkeypatch.setattr(
+        "familiar_agent.core.completion_kind.kind_of",
+        lambda *a, **k: ("頼まれた調べものの答えが届いた", ("reply_light",)),
+    )
+    writer = writer_says({"text": LATER})
+    arbiter = Arbiter(jev=jev, writer=writer, timeout=2.0)
+    i = ArbiterInput(
+        utterance="試合の結果は？",
+        workspace_ctx="",
+        returned=[("search_deferred", False, "結果")],
+        **inp,
+    )
+    d = asyncio.run(arbiter._completion_by_rule(i, 0.0))
+    return d, writer
+
+
+def test_a_reply_after_a_search_that_promises_goes_to_the_main_llm(monkeypatch):
+    d, writer = _after_a_search(_jev_says(0.96), monkeypatch)
+    assert d.branch == "full"
+    prompt = writer.complete.await_args_list[0].args[0]
+    assert "約束しない" in prompt  # 書き手にも同じ指示を渡す
+
+
+FUTURE_FACT = "次の試合は土曜の夜7時からですよ"
+
+
+def test_a_reply_after_a_search_without_a_promise_is_kept(monkeypatch):
+    """**反証の側**：Jev が約束でないと答えた結果の伝え方（調べて分かった先の予定など）は、書いた文のまま言う。"""
+    monkeypatch.setattr(
+        "familiar_agent.core.completion_kind.kind_of",
+        lambda *a, **k: ("頼まれた調べものの答えが届いた", ("reply_light",)),
+    )
+    arbiter = Arbiter(jev=_jev_says(0.12), writer=writer_says({"text": FUTURE_FACT}), timeout=2.0)
+    i = ArbiterInput(
+        utterance="次の試合はいつ？",
+        workspace_ctx="",
+        returned=[("search_deferred", False, "結果")],
+    )
+    d = asyncio.run(arbiter._completion_by_rule(i, 0.0))
+    assert (d.branch, d.text) == ("light", FUTURE_FACT)
+
+
+def test_the_question_says_future_facts_are_not_promises():
+    """約束の問いは、調べて分かった先の予定を約束でないと書く（出-en・jev-1.14.0 で試した）。やるかどうかの問いかけは
+    外さない（**反証の側**・見直しの指摘：外すと、発話の道で「もう一度調べてみて」に調べずに聞き返す）。"""
+    from familiar_agent.loop.arbiter import _PROMISE_QUESTION
+
+    assert "先の予定" in _PROMISE_QUESTION
+    assert "問いかけ" not in _PROMISE_QUESTION
+
+
+def test_a_reply_after_a_search_while_another_is_running_is_not_asked(monkeypatch):
+    """**反証の側**：まだ調べものが動いているなら、「調べています」が正しいので聞かない。"""
+    jev = _jev_says(0.96)
+    d, _w = _after_a_search(jev, monkeypatch, search_in_flight=True)
+    assert (d.branch, d.text) == ("light", LATER)
+    assert not _asked_promise(jev)
+
+
+def test_a_real_search_completion_is_guarded(monkeypatch):
+    """見直しの指摘：本物の完了の表（`kind_of`）で、頼まれた調べものの答えに Jev が軽く返すを選んでも見張りが効く。"""
+    jev = _jev_says(0.96)
+    meaning = jev.ask.return_value
+
+    async def ask(state, questions):
+        if "action" in questions:
+            return JevAnswer(ok=True, answers={"action": {"choice": "reply_light"}})
+        return meaning
+
+    jev.ask = AsyncMock(side_effect=ask)
+    arbiter = Arbiter(jev=jev, writer=writer_says({"text": LATER}), timeout=2.0)
+    arbiter._jev_state = lambda inp, kind: "{}"  # type: ignore[method-assign]
+    i = ArbiterInput(
+        utterance="試合の結果は？", workspace_ctx="", returned=[("search_deferred", False, "結果")]
+    )
+    d = asyncio.run(arbiter._completion_by_rule(i, 0.0))
+    assert d.branch == "full" and _asked_promise(jev)
+
+
+def _completion(jev, returned):
+    arbiter = Arbiter(jev=jev, writer=writer_says({"text": LATER}), timeout=2.0)
+    i = ArbiterInput(utterance="x", workspace_ctx="", returned=returned)
+    return asyncio.run(arbiter._completion_by_rule(i, 0.0))
+
+
+def test_a_failed_search_that_promises_goes_to_the_main_llm():
+    """見直しの指摘：調べものがうまくいかなかったときの「結果を短く伝える」も、約束していれば主LLM へ。"""
+    jev = _jev_says(0.96)
+    d = _completion(jev, [("search_deferred", True, "道具が使えず失敗した")])
+    assert d.branch == "full" and _asked_promise(jev)
+
+
+def test_a_device_result_is_not_asked():
+    """**反証の側**：機器の結果（タイマーなど）の「3 分後にお知らせします」は本当にやることなので、指示も添えず聞かない。"""
+    jev = _jev_says(0.96)
+    writer = writer_says({"text": LATER})
+    arbiter = Arbiter(jev=jev, writer=writer, timeout=2.0)
+    i = ArbiterInput(
+        utterance="x", workspace_ctx="", returned=[("set_timer", False, "3 分のタイマーを始めた")]
+    )
+    d = asyncio.run(arbiter._completion_by_rule(i, 0.0))
+    assert not _asked_promise(jev)
+    assert (d.branch, d.text) == ("light", LATER)
+    assert "約束しない" not in writer.complete.await_args_list[0].args[0]
+
+
+def test_a_search_asked_again_that_promises_goes_to_the_main_llm():
+    """見直しの指摘：同じ調べものをもう一度頼もうとしたときの「結果を短く伝える」も、約束していれば主LLM へ。"""
+    from familiar_agent.core.completion_kind import ALREADY_TRIED
+
+    jev = _jev_says(0.96)
+    d = _completion(jev, [("search_deferred", False, f"{ALREADY_TRIED}。前の結果")])
+    assert d.branch == "full" and _asked_promise(jev)

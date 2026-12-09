@@ -85,9 +85,11 @@ def test_the_wrong_song_is_played_again():
 def test_a_research_answer_asks_jev_only_the_listed_actions_and_ignores_confidence():
     jev = _jev_picks("reply_light", confidence=0.1)
     d, jev, _ = _run((("search_deferred", False, "明日は晴れ"),), jev=jev)
-    (_state, questions), _ = jev.ask.await_args
+    # 動作の問いのあと、軽い返事が約束していないかも聞く（出-en・2026-12-10）。動作の問いは選択肢だけを並べる。
+    (_state, questions), _ = jev.ask.await_args_list[0]
     assert set(questions) == {"action"}
     assert set(questions["action"]["criteria"]) == {"reply_full", "reply_light", "search_deferred"}
+    assert [set(c.args[1]) for c in jev.ask.await_args_list[1:]] == [{"promise"}]
     assert (d.branch, d.text) == ("light", "掛けたよ")  # 確信度 0.1 でも 1 番を使う
 
 

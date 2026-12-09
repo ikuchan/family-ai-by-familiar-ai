@@ -662,7 +662,9 @@ _LIGHT_WORDS: "dict[str, str]" = {
 #: 人の言葉に状態を伝える・軽く返すときに添える（出-dg は・2026-11-01・本人の決定）。出-bk で聞き返しだけ止め、10/31 21:52 に
 #: 状態を伝える返事が「改めて詳しくお調べします」と約束した。黙る依頼・名乗りの返事も軽く返すで書くが、本当にやることなので添えない。
 _NO_PROMISE = "調べる・やる・待ってと約束しない（いま進んでいることを伝えるのはよい）"
-_NO_PROMISE_FINALS = frozenset({"state_light", "reply_light"})
+#: 結果を短く伝える（`tell_light`）は完了の道だけにあり、調べものの完了でだけ添える（調べものがうまくいかなかった・同じことを
+#: もう一度頼もうとしたときの返事・出-en）。
+_NO_PROMISE_FINALS = frozenset({"state_light", "reply_light", "tell_light"})
 _ASK_GUESS_WORDS = f"聞き返す（{ASK_BACK_MAX_CHARS} 字まで・聞き取りを確かめる短い推測の問い）"
 
 
@@ -976,7 +978,7 @@ class Arbiter:
         （いままでの判定）。
         """
         from ..backends.jev import choice
-        from ..core.completion_kind import kind_of
+        from ..core.completion_kind import is_research, kind_of
         from ..core.jev_judges import _ask
 
         action, failed, result = inp.returned[-1]
@@ -1026,8 +1028,15 @@ class Arbiter:
                 len(result or ""),
             )
             return Decision(branch="light", text=str(result or "").strip())
+        # 調べものの結果を受けて返す軽い返事にも、先のことを約束させない（出-en・2026-12-10 実機 07:53・本人「両方」の
+        # 案 1）。試合結果を調べたあとの返事が「分かったらお知らせします」と約束したが、後から知らせる機能は無い。タイマーなど
+        # 機器の結果は「3 分後にお知らせします」が本当にやることなので、調べものに限る。
         decision = await self._completion_decision(
-            inp, final, tool=action, happened=_what_happened(kind, action, failed, result)
+            inp,
+            final,
+            tool=action,
+            happened=_what_happened(kind, action, failed, result),
+            no_promise=is_research(action),
         )
         logger.info(
             "調停 %.2f 秒（完了・機械で分けた：%s → %s）",
@@ -1726,10 +1735,15 @@ async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput) -> bool:
     return quiet
 
 
-#: 軽い返事が先のことを約束しているかの問い（出-dl・2026-11-04 に 13 文×3 回で試した文のまま）。
+#: 軽い返事が先のことを約束しているかの問い（出-dl・2026-11-04 に 13 文×3 回で試した）。2026-12-10 に「調べて分かった先の
+#: 予定を伝えるだけ」は、いいえ、を足した（出-en・完了の道でも聞くため）。jev-1.14.0 で発話の道と完了の道の 15 文×2 回を試し、
+#: 前の文は「来週の金曜に発売される予定です」を約束と読んだ（0.68〜0.70）が、新しい文は約束でないと読んだ。約束の文は
+#: 0.84〜0.96 のまま。「もう一度調べましょうか？」という問いかけは、前も今も約束と読む（0.87〜0.89）ので主LLM へ回る
+#: （問いかけを外すと、発話の道で「もう一度調べてみて」に調べずに聞き返す・見直しの指摘）。
 _PROMISE_QUESTION = (
     "`reply` は、ロボットが家族に言おうとしている一言。この一言は、これから調べる・確かめる・やる・待ってほしい、"
-    "と先のことを約束しているか（いま進んでいることを伝えるだけ・できたことを伝えるだけなら、いいえ）"
+    "と先のことを約束しているか（いま進んでいることを伝えるだけ・できたことを伝えるだけ・調べて分かった先の予定"
+    "〔次の試合は土曜、明日は雨など〕を伝えるだけなら、いいえ）"
 )
 
 
