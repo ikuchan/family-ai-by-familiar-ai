@@ -6950,6 +6950,9 @@ class InformationProcessing:
         呼んでも起きなかった声を、あとで本人が分けるため。窓の外の声は記録しない決まり（出-as 段 3）を、期限
         （`STTConfig.name_like_record_until`）まで一時的に変える。記憶には混ぜず（道「名前に似た声」）、本文はログに出さない。
         知らない声（客）は残さない（知-ar）。黙っているあいだの声は `_note_muted` が中身ごと残すので、ここでは残さない。
+        起こす判定が 1 字違いの名前と読む声（`near_name_only`）も残す。終わりの 2 音が崩れた「パジー」を、起こす判定は名前として
+        扱って捨てたのに、記録から漏らしていた（2026-12-10 実機 07:50・本人「Aで」）。同じ関数で読むので、どの門で捨てても
+        起こす判定と読みがそろう。
         """
         try:
             self._keep_name_like_now(trigger, why)
@@ -6969,6 +6972,7 @@ class InformationProcessing:
     def _keep_name_like_now(self, trigger: "Trigger", why: str) -> None:
         from datetime import date
 
+        from ..core.wake_strictness import near_name_only
         from ..core.wake_window import sounds_like_name
         from ..store import arbiter_records
 
@@ -6981,8 +6985,12 @@ class InformationProcessing:
         soon = why == "パジュ宛てでない" and self._just_talked()
         if soon:
             why = f"{why}（話しかけた直後）"
-        elif not sounds_like_name(trigger.query, list(self._agent.config.agent_names or [])):
-            return
+        else:
+            names = list(self._agent.config.agent_names or [])
+            if not sounds_like_name(trigger.query, names) and not near_name_only(
+                trigger.query, names
+            ):
+                return
         arbiter_records.record(
             origin="会話入力",
             utterance=trigger.query,

@@ -29,6 +29,49 @@ def test_a_word_like_the_name_anywhere_counts():
     assert sounds_like_name("じゅー、明日は", NAMES)  # 頭が落ちた名前
 
 
+def test_a_voice_dropped_outside_the_window_with_a_name_one_sound_off_is_kept():
+    """起こす判定が 1 字違いの名前とみなして窓の外で捨てた声は、終わりの 2 音が崩れていても残す（2026-12-10 実機 07:50・
+    本人「Aで」）。07:50 の呼びかけは、1 字違いの名前で Jev に聞いて捨てたのに、終わりの 2 音が文に無く記録から漏れた。
+    """
+    assert not sounds_like_name("パジー、天気は？", NAMES)  # 終わりの 2 音では拾えない
+    calls = _kept("パジー、天気は？")
+    assert len(calls) == 1 and calls[0].kwargs["path"] == "名前に似た声"
+    assert calls[0].kwargs["outcome"] == "窓の外"
+
+
+def test_a_name_one_sound_off_said_alone_is_kept():
+    """見直しの指摘：1 字違いの名前だけの声（仮の呼びかけとして預けて捨てた）も、同じく残す。"""
+    calls = _kept("パジー")
+    assert len(calls) == 1 and calls[0].kwargs["outcome"] == "名前だけ（窓を開けなかった）"
+
+
+def test_a_name_one_sound_off_is_kept_at_every_gate():
+    """見直しの指摘：タイマーで耳が閉じている門や、窓の中でパジュ宛てでないと外した門で捨てた 1 字違いも残す。"""
+    for gate in ("タイマーで耳が閉じている", "パジュ宛てでない", "耳の入口"):
+        assert len(_kept_at("パジー、止めて", gate)) == 1, gate
+
+
+def test_a_word_the_wake_check_did_not_read_as_the_name_is_not_kept():
+    """**反証の側**：起こす判定が名前と読まない語（2 字以上違う）は、文頭にあってもどの門でも残さない。"""
+    assert _kept("パズル、どこ") == []
+    for gate in ("タイマーで耳が閉じている", "耳の入口"):
+        assert _kept_at("パズル、どこ", gate) == [], gate
+
+
+def _kept_at(text, gate):
+    ip, _a = _ip(here=True)
+    ip._agent.config.stt.name_like_record_until = "2099-01-01"
+    with patch("familiar_agent.store.arbiter_records.record") as rec:
+        ip._keep_name_like(_trigger(text), gate)
+    return rec.call_args_list
+
+
+def _trigger(text):
+    from familiar_agent.loop.event_loop import Trigger
+
+    return Trigger(kind="会話入力", query=text, future=None, source="voice")  # type: ignore[arg-type]
+
+
 def test_other_talk_does_not_count():
     """**反証の側**：名前に似た語が無い家族の話は残さない。名前が設定されていなければ何も残さない。"""
     assert not sounds_like_name("ごはんまだ？", NAMES)
