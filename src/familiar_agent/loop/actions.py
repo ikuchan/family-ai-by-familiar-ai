@@ -166,6 +166,9 @@ _LOOKUP_ACTIONS = (
     *_CONFIRM_ACTIONS,
     # 音楽も主LLM が道具名で呼ぶ。載っていなかったので `play_music` が捨てられ、求めが沈黙で閉じた（2026-10-07 実機）。
     *_MUSIC_ACTIONS,
+    # 思い出し方を変える道具も同じ。載っていなかったので `recall_when` が捨てられ、直に聞かれた問いに黙った（出-el・
+    # 2026-12-04 13:39・13:47）。主LLM に渡す道具がすべて載っていることは `tests/test_every_main_llm_tool_is_picked_up.py`。
+    *_WIDEN_ACTIONS,
 )
 
 
@@ -218,6 +221,14 @@ def _query_label(action: str, tool_input: dict) -> str:
         }[action]
     if action == "look":
         return f"{tool_input.get('pose') or tool_input.get('direction') or ''}を見に行く"
+    if action in _WIDEN_ACTIONS:
+        # 思い出し方を変える道具は、道具の名前と入力の全部で見出しにする（出-el）。手がかりの言葉だけだと、同じ言葉で引いた
+        # `recall` と同じ見出しになり「すでに調べた」で引き直されない。言葉を持たない道具（木・前後・直近）は空の見出しで
+        # 2 回目から止まり、年から月へたどれない。
+        args = "・".join(
+            f"{k}={tool_input[k]}" for k in sorted(tool_input) if tool_input[k] not in ("", None)
+        )
+        return f"思い出し直す（{action}" + (f"・{args}" if args else "") + "）"
     action = _personal_action(action) or action
     if action in _MCP_LOOKUPS:
         return _MCP_LOOKUPS[action][1].format(

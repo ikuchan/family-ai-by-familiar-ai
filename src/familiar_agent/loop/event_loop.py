@@ -1606,7 +1606,9 @@ class InformationProcessing:
                 logger.info(
                     "event-loop 主LLM の道具を絞る回（%s）なので道具の呼び出しを捨てた：%s",
                     "/".join(narrow),
-                    "/".join(tc.name for tc in result.tool_calls if tc.name not in narrow),
+                    "/".join(
+                        _action_family(tc.name) for tc in result.tool_calls if tc.name not in narrow
+                    ),
                 )
                 result = replace(result, tool_calls=kept)
                 if not kept:
@@ -1632,7 +1634,7 @@ class InformationProcessing:
                 "event-loop 主LLM %.2f 秒（effort=%s 道具=%s %d 字 写真=%s）",
                 time.monotonic() - started,
                 effort or "-",
-                "/".join(tc.name for tc in result.tool_calls) or "なし",
+                "/".join(_action_family(tc.name) for tc in result.tool_calls) or "なし",
                 chars,
                 "あり" if _has_image(messages) else "なし",
             )
@@ -2462,6 +2464,8 @@ class InformationProcessing:
                     and not lk.failed
                     and _action_family(action) in _LOOKUP_ACTIONS
                     and action not in _CAMERA_ACTIONS
+                    # 直近を広げる道具の返りは窓の会話そのもので、書けば重なる（出-el）。ほかの思い出し直しは `recall` と同じく書く。
+                    and action != "recall_recent"
                     # 使い切って投げなかった器は、調べていないので窓の会話に「調べた」と書かない（出-dh）。
                     and not is_spent(result_text)
                 ):
@@ -3017,7 +3021,7 @@ class InformationProcessing:
             if c.kind == "決定" and c.decision is not None:
                 calls = c.decision.result.tool_calls
                 say = next((tc for tc in calls if tc.name == "say"), None)
-                if any(tc.name in _LOOKUP_ACTIONS for tc in calls):
+                if any(_action_family(tc.name) in _LOOKUP_ACTIONS for tc in calls):
                     text = ""  # 調べものと一緒の say も地の文も声にならない合いの手（出-aq 段 7）
                 else:
                     text = str(say.input.get("text", "")) if say else c.decision.result.text
@@ -4539,8 +4543,28 @@ class InformationProcessing:
         lookup_tc = (
             None
             if decision.capped
-            else next((tc for tc in decision.result.tool_calls if tc.name in _LOOKUP_ACTIONS), None)
+            else next(
+                (
+                    tc
+                    for tc in decision.result.tool_calls
+                    if _action_family(tc.name) in _LOOKUP_ACTIONS
+                ),
+                None,
+            )
         )
+        # 持ち主の英字が付いた道具（`ask_vault_<latin>`・`get_journal_<latin>`）も動作名にそろえて拾う（出-el の見直し）。
+        # 名前どおりに比べていたので、主LLM が呼ぶと捨てられて黙りえた。ログには動作名だけを出す（英字は家族の名前）。
+        rest = [
+            _action_family(tc.name)
+            for tc in decision.result.tool_calls
+            if _action_family(tc.name) in _LOOKUP_ACTIONS
+        ]
+        if len(rest) > (0 if decision.capped else 1):
+            # 投げるのは最初の 1 つだけ（上限の反復では 1 つも投げない）。ほかは黙って捨てていたので、動作名だけ残す。
+            logger.info(
+                "event-loop 呼んだ道具を投げない：%s",
+                "/".join(rest if decision.capped else rest[1:]),
+            )
 
         # 発話と動作が一緒に来たら、発話はつなぎとして出し、その反復の出力は動作とする。
         # 以前は say を見つけた時点で閉じており、同じ応答に入っていた検索を捨てていた。
