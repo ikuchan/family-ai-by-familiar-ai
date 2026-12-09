@@ -219,17 +219,30 @@ def test_a_very_long_arrived_result_is_capped_but_generously():
 def test_the_loop_hands_the_arrived_results_to_the_checker_without_a_declaration():
     """ループは open な記録（この求めの版・完了）の中身を `arrived` として渡す。"""
     from familiar_agent.loop.event_loop import InformationProcessing
-    from familiar_agent.loop.request import Request
+    from familiar_agent.loop.request import Lookup, Request
 
     ip = InformationProcessing.__new__(InformationProcessing)
     ip._req = Request()
     ip._req.request_id = "req-1"
     ip._req.live_version_id = "ver-2"
     ip._req.turn_records = []
+    # 届いた結果は求めの調べもの（`lookups`）から組む。版の記録が W にあるかに頼らない（知-bn・2026-12-09）
+    ip._req.lookups.append(
+        Lookup(
+            index=1,
+            action="search_deferred",
+            query="天気",
+            generation=0,
+            result="雨のち曇 · 最高 · 25 ℃",
+        )
+    )
     ip._agent = MagicMock()
     ip._agent.config.speech_check = True
     ip._seen_image = MagicMock(return_value=None)
-    arrived = _rec("ver-2", content="1番：search_deferred の結果が届いた：雨のち曇 · 最高 · 25 ℃")
+    arrived = _rec(
+        "ver-2",
+        content="「天気は？」と聞かれた。1番：search_deferred の結果が届いた：雨のち曇 · 最高 · 25 ℃",
+    )
     old = _rec("m1", content="昔の話")
     facts = ip._checker_facts([arrived, old], w_id_map={})
     assert "この求めで届いた結果" in facts and "最高 · 25 ℃" in facts

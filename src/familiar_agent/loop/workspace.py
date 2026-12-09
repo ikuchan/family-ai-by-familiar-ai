@@ -20,6 +20,7 @@ import contextlib
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from dataclasses import replace as _replace
 from datetime import datetime
@@ -31,7 +32,7 @@ from ..io.oif import Cue, Recalled, View
 from ..person_memory_manager import AGENT_SELF_ID
 from ..store import clock
 from ..store.relations import KIND_COOCCURRENCE, cooccurring_members
-from .request import Request
+from .request import Lookup, Request
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ def lookup_lines(
     aborted: bool = False,
     with_main: bool = True,
     now: "float | None" = None,
+    keep: "Callable[[Lookup], bool] | None" = None,
 ) -> "list[str]":
     """調べものごとの行（版の文と、最終版の経緯が使う・記-t）。結果はここでは切らない。
 
@@ -65,11 +67,15 @@ def lookup_lines(
     距離を O に残すと、あとで思い出したとき、いまからの距離に読めてしまう。
     `now` が無いときは、道具の返りが持つ距離（記憶の道具が W の行の形で付けた「（10 分前）」）も `strip_ago` で外す。
     外すのは W の行の頭の形だけなので、ネットの検索などの返りにある同じ言葉（「地震速報（2 時間前）」）は残る。
+
+    `keep` を渡すと、それが真の器だけを並べる（発話前の検査が、答えの根拠になる結果だけを見る・知-bn）。
     """
     parts: list[str] = []
     for lk in sorted(req.lookups, key=lambda x: x.index):
         if lk.action == "主LLM" and not with_main:
             continue
+        if keep is not None and not keep(lk):
+            continue  # 発話前の検査は、答えの根拠になる結果だけを見る（知-bn）
         if lk.action == "主LLM":
             # 主LLM には探す語が無く、**返りの中身も版には載せない**（`see` と同じで、
             # 中身は `_finish` の「自分が答えた」が持つ）。求めの状態としては

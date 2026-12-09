@@ -213,6 +213,28 @@ GAP_REPLY_PROMPT = """\
 AFTER_TALK_RECORD_SEC = 15.0
 #: 合間の反応で調べ直したとき、置き換えた調べものに付ける結果（環-bd 段 2）。
 REPLACED_BY_REACTION = "（言い直されたので、この調べものはやめて調べ直した）"
+#: 時間切れの道で、中身の無い返りを受けたときの器の文。結果ではない。
+RECEIVED_EMPTY = "（返りを受けた）"
+
+
+def _not_a_lookup_row(lk: "Lookup") -> bool:
+    """届いた結果の欄に載せない器か（知-bn・2026-12-09）。主LLM の行（考えている）、カメラ（中身は見た記録が持ち、器には
+    W の行への案内しか無い）、言い直されてやめた器と中身の無い返り（どちらも「結果が届いた」と読める文になる）。"""
+    return (
+        lk.action == "主LLM"
+        or _action_family(lk.action) in _CAMERA_ACTIONS
+        or lk.result in (REPLACED_BY_REACTION, RECEIVED_EMPTY)
+    )
+
+
+def _has_result(lk: "Lookup") -> bool:
+    """調べものの器が、答えの根拠になる結果を持っているか（知-bn・2026-12-09 に判定を 1 か所にまとめた）。
+    上の器に加えて、起動中・失敗・使い切って投げなかった器も数えない。"""
+    return (
+        not _not_a_lookup_row(lk) and bool(lk.result) and not lk.failed and not is_spent(lk.result)
+    )
+
+
 GAP_TASKS = {
     "軽く返す": "調べものは続けたまま、軽く返す（あいづちか短い返事）。",
     "調べものを止める": "調べるのをやめて、やめたことを短く伝える。",
@@ -1805,10 +1827,7 @@ class InformationProcessing:
             f"- {'天気予報' if _action_family(lk.action) in _WEATHER_ACTIONS else lk.query}：{lk.result}"
             for lk in lookups
             # 使い切って投げなかった器は結果ではない（出-dh）。
-            if _action_family(lk.action) in kinds
-            and lk.result
-            and not lk.failed
-            and not is_spent(lk.result)
+            if _action_family(lk.action) in kinds and _has_result(lk)
         )
 
     def _deep_available(self) -> bool:
@@ -3043,11 +3062,7 @@ class InformationProcessing:
         drafts += [
             f"{lk.action}「{lk.query}」の結果：{lk.result}"
             for lk in sorted(req.lookups, key=lambda x: x.index)
-            if lk.action != "主LLM"
-            and lk.action not in _CAMERA_ACTIONS
-            and lk.result
-            and not lk.failed
-            and not is_spent(lk.result)
+            if _has_result(lk)
         ]
         return drafts + results
 
@@ -3118,7 +3133,7 @@ class InformationProcessing:
         for c in self._drained_completions:
             lk = self._lookup_for(c)
             if lk is not None and lk.in_flight:
-                lk.result = c.result or "（返りを受けた）"
+                lk.result = c.result or RECEIVED_EMPTY
         # 止めた調べものは、打ち切りと同じく打ち切ったものとして台帳に残す（下書きを集めたあとで閉じる）。
         self._ledger.close_request(
             [lk for lk in req.lookups if lk.in_flight], state=_intents.ABORTED
@@ -4930,23 +4945,27 @@ class InformationProcessing:
         )
 
     def _arrived(self, memories: "list[Recalled]") -> "list[str]":
-        """この求めで届いた結果（open な記録の中身）。いまの求めの版は、記録に書いた中身（8,192 字で切る）でなく、
-        W と同じく手元から組み直し、調べもの 1 件ずつに分ける（出-dg ろ）。
+        """この求めで届いた結果（open な記録の中身）。調べものの結果は、記録に書いた版の中身（8,192 字で切る）でなく、
+        手元（`lookups`）から組み直し、調べもの 1 件ずつに分ける（出-dg ろ）。想起した記憶に版があってもなくても組む（知-bn）。
 
         頼みは入れない。頼みの記録（`request_id`）も版の頭（「『…』と聞かれた」）も外し、頼みは `facts_ctx` が
         根拠ではないと書いた見出しの下に 1 回だけ書く（知-bn）。見た記録は届いたものなので残す。"""
         open_set = set(workspace.open_ids(self._req))
-        live = self._req.live_version_id
-        out: list[str] = []
+        # 調べものの結果は手元（`lookups`）から必ず組む。想起した記憶にいまの版があるかに頼らない（知-bn・2026-12-09）。
+        # 版は想起のあとにも書かれ、中身が変われば新しい id になるので、検査の時にはいまの版が記憶に無いことが多く、
+        # 届いた結果が 0 件になって、調べた返事を「知っているふり」と差し戻していた（11/03〜12/07 の 14 件中 13 件）。
+        # 起動中・失敗・使い切って投げなかった行は、その文のまま渡す（「調べられなかった」「いま調べている」は本当のこと）。
+        # 主LLM・カメラの行と、言い直されてやめた器・中身の無い返りは渡さない（`_not_a_lookup_row`）。
+        out: list[str] = workspace.lookup_lines(
+            self._req, now=time.time(), keep=lambda lk: not _not_a_lookup_row(lk)
+        )
         for r in memories:
             if r.mi.obs_id not in open_set or not r.mi.content:
                 continue
-            if r.mi.obs_id == self._req.request_id:
+            # 頼みの記録と版は載せない。版の中身は頭（「…」と聞かれた＝頼み）と上の結果の行なので、重なる（知-bn）
+            if r.mi.obs_id in (self._req.request_id, self._req.live_version_id):
                 continue
-            if live and r.mi.obs_id == live and self._req.lookups:
-                out += workspace.lookup_lines(self._req, now=time.time())
-            else:
-                out.append(r.mi.content)
+            out.append(r.mi.content)
         return out
 
     def _declare_light_memory_use(
