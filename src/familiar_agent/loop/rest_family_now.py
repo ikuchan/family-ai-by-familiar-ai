@@ -58,6 +58,12 @@ class FamilyNowResult:
     rewrites: "dict[str, int]" = field(default_factory=dict)  # 呼び方 → その晩に書き直した回数
     skipped: int = 0  # 返りが使えず、その人をその晩やめた数
 
+    def told(self) -> str:
+        """ログと内省の記録に書く要約。人数と回数だけ（呼び方は出さない・出-dm の追補）。"""
+        if not self.rewrites:
+            return "書き直しなし"
+        return f"{len(self.rewrites)} 人・{sum(self.rewrites.values())} 回"
+
 
 def _members(agent) -> "list[tuple[str, str, str]]":
     """家族ひとりずつ（呼び方の先頭, 人物 id, `FAMILY.md` のその人の節）。人物表に無い人は除く。"""
@@ -123,7 +129,5 @@ async def update_family_now(agent) -> FamilyNowResult:
             family_now.update(who, text, counted_from=chunk[-1]["timestamp"])
             before = text
             result.rewrites[who] = result.rewrites.get(who, 0) + 1
-    logger.info(
-        "rest いまの様子：%s（見送り %d）", result.rewrites or "書き直しなし", result.skipped
-    )
+    logger.info("rest いまの様子：%s（見送り %d）", result.told(), result.skipped)
     return result

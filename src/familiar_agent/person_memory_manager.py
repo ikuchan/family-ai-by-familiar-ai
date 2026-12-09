@@ -161,13 +161,10 @@ class PersonMemoryManager:
         logger.info("写真の見立てで顔ぶれに入れた・数え直した：%s", self._names_of(ids))
 
     def _names_of(self, ids) -> str:
-        """ログ用の名前。**名前が引けなくても落ちない**（人物表を持たない器もある）。"""
-        out = []
-        for pid in ids:
-            try:
-                out.append(self.get_person_name(pid) or pid)
-            except Exception:  # noqa: BLE001
-                out.append(pid)
+        """ログ用の顔ぶれ（出-dm の追補）。名前は出さず、人の鍵の印（`tag`）にする。名前の分からない人の席
+        （`unknown:1` など）は名前でないのでそのまま出す。鍵で印にするので、名前が引けても引けなくても同じ人は同じ印。
+        """
+        out = [pid if str(pid).startswith(self.UNKNOWN_KEY_PREFIX) else tag(pid) for pid in ids]
         return "・".join(out) or "誰も居ない"
 
     def mark_absent(self, person_id: str) -> None:

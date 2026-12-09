@@ -41,6 +41,7 @@ async def run_rest_pass(agent) -> str:
     層 1 の畳み込みが落ちても例外を外へ出さない——材料は残り、次の晩に持ち越す。
     """
     parts: list[str] = []
+    for_log: "dict[str, str]" = {}  # 記録の文 → ログに出す文（家族の呼び方を伏せる・出-dm の追補）
     # 層 1 の前段：使われる情報量 I を測り、超えていれば参照されなかった核の根づきを減らす（記-a-ろ-ろ）。
     try:
         parts.append(await measure_and_decay(agent))
@@ -148,11 +149,14 @@ async def run_rest_pass(agent) -> str:
     try:
         fam = await update_family_now(agent)
         if fam.rewrites:
-            parts.append(
+            # 記録（内省）には呼び方を残し、ログには人数と回数だけを出す（出-dm の追補）
+            named = (
                 "いまの様子を書き直した（"
                 + "・".join(f"{who} {n} 回" for who, n in fam.rewrites.items())
                 + "）"
             )
+            parts.append(named)
+            for_log[named] = f"いまの様子を書き直した（{fam.told()}）"
         else:
             parts.append("いまの様子は書き直さなかった")
     except Exception as e:  # noqa: BLE001
@@ -211,7 +215,9 @@ async def run_rest_pass(agent) -> str:
         logger.exception("rest 層 4 の再定義に失敗: %s", e)
         parts.append("能力を見直せなかった")
     content = "内省を回した（" + "。".join(parts) + "）"
-    logger.info("rest 内省パス：%s", content)
+    logger.info(
+        "rest 内省パス：%s", "内省を回した（" + "。".join(for_log.get(p, p) for p in parts) + "）"
+    )
     # 書く口は OIF（記-u 段 3）。向き「内省」は REST が回った印でもある（`fresh_since_last_rest`）。
     await agent._oif.write(
         MI(id="", content=content[:500], timestamp=None, direction="内省"),

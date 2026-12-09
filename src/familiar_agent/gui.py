@@ -90,6 +90,7 @@ from . import __version__
 from ._i18n import _t
 from .core import parsing
 from .core.aio import wait_within
+from .core.redact import chars
 from .core.stall_watch import StallWatch
 from .core.wake_window import KeyText
 from .errors import FatalStartupError, check_embedding_fatal
@@ -552,9 +553,9 @@ class ChatLog(QScrollArea):
         """
         sb = self.verticalScrollBar()
         n = self._vbox.count() - 1  # 先頭の伸縮1つを除いた通し番号
-        head = text.replace("\n", " ")[:30]
+        head = chars(text)  # パパ・ママの言葉の頭も名前も出さない（出-dm の追補・字数だけ）
         logger.info(
-            "GUI 吹き出し %d件目を足した スクロール=%d/%d 「%s」", n, sb.value(), sb.maximum(), head
+            "GUI 吹き出し %d件目を足した スクロール=%d/%d %s", n, sb.value(), sb.maximum(), head
         )
 
         def _after() -> None:
@@ -563,10 +564,10 @@ class ChatLog(QScrollArea):
                 visible = row.isVisible()
                 pos, top = sb.value(), sb.maximum()
             except RuntimeError:
-                logger.info("GUI 吹き出し %d件目 描いたあと 窓ごと消えていた 「%s」", n, head)
+                logger.info("GUI 吹き出し %d件目 描いたあと 窓ごと消えていた %s", n, head)
                 return
             logger.info(
-                "GUI 吹き出し %d件目 描いたあと 可視=%s スクロール=%d/%d 「%s」",
+                "GUI 吹き出し %d件目 描いたあと 可視=%s スクロール=%d/%d %s",
                 n,
                 "はい" if visible else "いいえ",
                 pos,

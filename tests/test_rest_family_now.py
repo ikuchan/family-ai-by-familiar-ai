@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 
@@ -133,7 +134,7 @@ def test_each_person_is_read_separately(state):
     assert r.rewrites == {"パパ": 1, "さぶろう": 1}
 
 
-def test_the_rest_pass_runs_it_after_the_calendar():
+def test_the_rest_pass_runs_it_after_the_calendar(caplog):
     from unittest.mock import patch
 
     from familiar_agent.loop import rest_calendar
@@ -161,6 +162,10 @@ def test_the_rest_pass_runs_it_after_the_calendar():
         patch("familiar_agent.loop.rest.write_calendar", new=cal),
         patch("familiar_agent.loop.rest.update_family_now", new=now),
     ):
-        content = asyncio.run(run_rest_pass(agent))
+        with caplog.at_level(logging.INFO, logger="familiar_agent.loop.rest"):
+            content = asyncio.run(run_rest_pass(agent))
     assert order == ["暦", "いまの様子"]
+    # 記録（内省）には呼び方を残す。ログには人数と回数だけ（出-dm の追補・2026-12-09）
     assert "いまの様子を書き直した（パパ 2 回）" in content
+    [line] = [r.getMessage() for r in caplog.records if "内省パス" in r.getMessage()]
+    assert "いまの様子を書き直した（1 人・2 回）" in line and "パパ" not in line

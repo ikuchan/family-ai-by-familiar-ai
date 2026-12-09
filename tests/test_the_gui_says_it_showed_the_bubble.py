@@ -46,7 +46,8 @@ def test_adding_a_bubble_leaves_a_line_in_the_log(chat_log, caplog) -> None:
     assert lines, "吹き出しを足したことがログに残らない"
     # 何件目か・スクロール位置・先頭の文字が、1行で読める。
     assert "1件目" in lines[0]
-    assert "目の前を見ますね。" in lines[0]
+    # 言葉は出さず字数だけ（出-dm の追補・2026-12-09）
+    assert "目の前を見ますね。" not in lines[0] and "9 字" in lines[0]
     assert "スクロール=" in lines[0]
 
 
