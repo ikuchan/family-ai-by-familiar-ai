@@ -137,7 +137,10 @@ capabilities:
       (search snippets carried no dates). The reply starts with the current time and the source.
       If ESPN does not answer, results and fixtures are read from API-Football instead (key
       `API_FOOTBALL_KEY` in .env, free plan: only yesterday to tomorrow, no standings); otherwise it fails
-      rather than giving an old answer. Not yet: remembering an unfinished match to report when it ends.
+      rather than giving an old answer. When the family asks and a match is in play or about to start,
+      it is remembered (`core/football_watch.py`); the T loop checks it by match id every 5 minutes and,
+      when it ends, puts the result on the prefetched-notice list so it is told to whoever is near
+      (or when someone comes). Only then may Paju say it will tell when the match ends.
       How to say it (score and win or loss first, times as seen from now) is in the skill
       `skills/サッカー.md`.
       It is offered both when the family asks and when Paju itself wants to know (seeking).

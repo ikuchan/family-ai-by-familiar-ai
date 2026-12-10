@@ -18,6 +18,7 @@ from typing import Any
 import aiohttp
 
 from ..core import football_sources as fs
+from ..core import football_watch as fw
 
 logger = logging.getLogger(__name__)
 
@@ -102,10 +103,13 @@ class FootballTool:
         targets = self.targets()
         return [tool_definition(targets)] if targets else []
 
-    async def call(self, tool_input: "dict[str, Any]") -> "tuple[str, bool]":
+    async def call(
+        self, tool_input: "dict[str, Any]", *, watch: bool = False
+    ) -> "tuple[str, bool]":
         """（返りの文, 読めたか）。どれも読めなければ偽（古い答えを作らない）。
 
         対象を渡されなければ、見ている対象をすべて並べる（調停が道具を選ぶ道は入力を渡さない・「試合の結果は？」）。
+        `watch`：家族に頼まれて読んだとき。終わっていない試合を覚え、終わったら知らせる（段 2）。
         """
         targets = self.targets()
         name = str(tool_input.get("target") or "").strip()
@@ -135,8 +139,9 @@ class FootballTool:
         now = self._now()
         started = time.monotonic()
         days_read: "dict[str, asyncio.Task[Any]]" = {}  # 予備は同じ日を 1 回だけ引く（1 日 100 回の枠）
+        seen: list[dict] = []  # ESPN で読んだ試合（段 2：終わっていない試合を覚える）
         got = await asyncio.gather(
-            *(self._read(t, kind, team, days, now, top, days_read) for t in chosen),
+            *(self._read(t, kind, team, days, now, top, days_read, seen) for t in chosen),
             return_exceptions=True,
         )
         body: list[str] = []
@@ -167,7 +172,39 @@ class FootballTool:
             f"【いま】{now:%Y-%m-%d}（{_WEEKDAY[now.weekday()]}）{now:%H:%M}",
             f"【出典】{'・'.join(sorted(sources))}（{now:%H:%M} に取得・時刻は日本時間）",
         ]
+        if watch and kind == "結果":
+            # 頼まれて読んだ試合が終わっていなければ覚える（段 2・本人「終わったら知らせる」）。覚えたときだけ、
+            # 「終わったら知らせる」と言ってよい（約束の見張りがこの印を見る）。
+            cands = fw.candidates(seen, now, team=team)
+            # 多くの試合が動いていれば、どれのことか分からないので覚えない（大会ごと覚えて、頼まれていない試合まで
+            # 知らせてしまう・見直しの指摘）。
+            if len(cands) > fw.WIDE_MAX:
+                cands = []
+            added = await asyncio.to_thread(fw.add, cands, now)
+            if added:
+                body.append(
+                    f"{fw.WATCH_MARK}終わっていない {added} 試合を覚えた。終わったら、そばに居る家族に知らせる"
+                    "（「終わったら知らせるね」と言ってよい）"
+                )
         return "\n".join(head + body), True
+
+    async def events_by_id(self, ids: "list[str]") -> "dict[str, dict]":
+        """試合の番号 → ESPN の試合の形（段 2：覚えている試合が終わったかを引く）。読めなかった番号は入れない。"""
+        got = await asyncio.gather(
+            *(self._fetch_json(f"{_SITE}/all/summary?event={i}") for i in ids),
+            return_exceptions=True,
+        )
+        out: dict[str, dict] = {}
+        for i, g in zip(ids, got):
+            if isinstance(g, BaseException):
+                logger.warning(
+                    "サッカー：覚えている試合を読めなかった（%s）", type(g).__name__, exc_info=g
+                )
+                continue
+            comp = ((g.get("header") or {}).get("competitions") or [None])[0]
+            if isinstance(comp, dict):
+                out[i] = {"id": i, "date": comp.get("date"), "competitions": [comp]}
+        return out
 
     async def _read(
         self,
@@ -178,10 +215,11 @@ class FootballTool:
         now: datetime,
         top: int,
         days_read: "dict[str, asyncio.Task[Any]]",
+        seen: "list[dict] | None" = None,
     ) -> "tuple[list[str], str, str]":
         """（行, 添え書き, 出典）。ESPN が答えなければ、結果と日程だけ予備の取り先で補う（段 3）。"""
         try:
-            lines, note = await self._lines(target, kind, team, days, now, top)
+            lines, note = await self._lines(target, kind, team, days, now, top, seen)
             return lines, note, "ESPN"
         except Exception as e:
             # 大会のコードは INFO 以上に出さない（家族が見ている大会が分かる・試験からも外した）。どれかは debug で見る。
@@ -242,8 +280,17 @@ class FootballTool:
         )
 
     async def _lines(
-        self, target: fs.Target, kind: str, team: str, days: int, now: datetime, top: int
+        self,
+        target: fs.Target,
+        kind: str,
+        team: str,
+        days: int,
+        now: datetime,
+        top: int,
+        seen: "list[dict] | None" = None,
     ) -> "tuple[list[str], str]":
+        """`seen`：読んだ試合を足す（終わっていない試合を覚えるため・段 2）。"""
+        seen = seen if seen is not None else []
         if kind == "順位":
             data = await self._fetch_json(f"{_STANDINGS}/{target.league}/standings")
             return fs.standing_lines(data, top=top, team=team), ""
@@ -253,6 +300,7 @@ class FootballTool:
             if kind == "結果":
                 data = await self._fetch_json(f"{base}/schedule")
                 events = list(data.get("events") or [])
+                seen += events
                 return fs.match_lines(events, kind=kind, now=now, days=0, team=team)[
                     -5:
                 ], "（直近 5 試合まで）"
@@ -270,6 +318,7 @@ class FootballTool:
             events = list(got[0].get("events") or []) + list(
                 (info.get("team") or {}).get("nextEvent") or []
             )
+            seen += events
             return fs.match_lines(events, kind=kind, now=now, days=0, team=team)[
                 :5
             ], "（次の 5 試合まで）"
@@ -282,6 +331,7 @@ class FootballTool:
             )
         )
         events = [ev for d in datas for ev in (d.get("events") or [])]
+        seen += events
         last = (
             now if kind == "結果" else end - timedelta(days=1)
         )  # 日程の終わりは次の日の 0 時（含まない）

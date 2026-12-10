@@ -221,7 +221,7 @@ flowchart TD
   CORE -->|8| W
   DIF -->|2| BOOT
   DIF -->|10| C
-  DIF -->|27| CORE
+  DIF -->|28| CORE
   DIF -->|10| O
   DIF -->|6| RES
   DIF -->|1| SS
@@ -250,7 +250,7 @@ flowchart TD
   TIF -->|1| AIF
   TIF -->|1| BOOT
   TIF -->|1| C
-  TIF -->|11| CORE
+  TIF -->|12| CORE
   TIF -->|1| DIF
   TIF -->|7| GMD
   TIF -->|2| O

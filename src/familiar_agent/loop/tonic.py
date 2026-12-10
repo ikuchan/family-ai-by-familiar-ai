@@ -39,6 +39,7 @@ from . import (
 from .rest import run_rest_pass
 from ..core.music_state import playing as music_playing
 from ..core import credit
+from ..core import football_watch
 from ..core.redact import tag
 from ..store import clock
 
@@ -380,6 +381,51 @@ class Tonic:
                 ),
             )
 
+    async def _maybe_poll_football(self, now: float) -> None:
+        """覚えている試合が終わったかを引き、終わったら先回りの知らせ待ちに載せる（知-by 段 2・`設計方針_サッカーの試合`）。
+
+        `football_watch.POLL_SEC` に 1 回。始まった試合だけを、試合の番号で ESPN に聞く。知らせるのは先回りの知らせ（記-ag）の
+        配り方のまま（居れば知らせ、居なければ来たときに、古くなれば捨てる）。読めなければ次の回にまた引く。
+        """
+        last = getattr(self, "_football_polled_at", None)
+        if last is not None and now - last < football_watch.POLL_SEC:
+            return
+        self._football_polled_at = now
+        tool = getattr(self._agent, "_football_tool", None)
+        if tool is None:
+            return
+        at = clock.now_utc()
+        try:
+            ids = await asyncio.to_thread(football_watch.watched, at)
+            if not ids:
+                return
+            got = await tool.events_by_id(ids)
+            notices = await asyncio.to_thread(football_watch.settle, got, at)
+        except Exception:  # noqa: BLE001
+            logger.warning("サッカー：覚えている試合の終わりを確かめられなかった", exc_info=True)
+            return
+        told: list[str] = []
+        for n in notices:
+            item = {
+                "what": n["what"],
+                "at": at.isoformat(),
+                "until": (at + football_watch.TELL_WITHIN).isoformat(),
+            }
+            # 載せられたものだけ見守りから外す（載せられなければ次の回にまた知らせる・約束を黙って落とさない）。
+            if await asyncio.to_thread(prefetch.put, item, at):
+                told.append(n["id"])
+            else:
+                logger.warning(
+                    "サッカー：終わった試合を知らせ待ちに載せられなかった（次の回にまた）"
+                )
+        if told:
+            if not await asyncio.to_thread(football_watch.forget, told, at):
+                # 次の回にまた知らせ待ちに載せようとするが、同じ文は 2 度載らない（`prefetch.put`）。
+                logger.warning(
+                    "サッカー：知らせ待ちに載せた試合を見守りから外せなかった（次の回にまた）"
+                )
+            logger.info("サッカー：終わった %d 試合を知らせ待ちに載せた", len(told))
+
     def _notes_due(self, *, now: float) -> bool:
         """パジュ宛てのメモを読む頃合いか（`notes_watch.INTERVAL_SEC` に 1 回・知-g-ろ）。"""
         last = getattr(self, "_notes_checked_at", None)
@@ -580,6 +626,8 @@ class Tonic:
                 dt, last = now - last, now
                 self.scan_presence()
                 await self._maybe_tell_credit()
+                # 試合の終わりを先回りの知らせより先に見る（載せた知らせを、知らせる頃合いならこの周のうちに知らせる）。
+                await self._maybe_poll_football(now)
                 await self._maybe_tell_prefetched()
                 await self._maybe_check_notes(now)
                 await self._maybe_check_schedule(now)

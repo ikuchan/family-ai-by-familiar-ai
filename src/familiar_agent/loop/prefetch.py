@@ -186,12 +186,28 @@ async def keep(agent, results: str, *, now: datetime) -> bool:
 
 
 def _append(item: dict, now: datetime, keep_n: int) -> bool:
-    """知らせ待ちに 1 件足す（古いものは捨て、多ければ古いほうから捨てる）。読めなければ書かない。"""
+    """知らせ待ちに 1 件足す（古いものは捨て、多ければ知らせ済みの古いほうから捨てる）。読めなければ書かない。
+
+    同じ文がもう待っていれば足さずに真を返す（同じことを 2 度知らせない）。
+    """
     with _LOCK:
         latest = _items()
         if latest is None:
             return False
-        return state_json.write(STATE_KEY, (_fresh(latest, now) + [item])[-keep_n:])
+        items = _fresh(latest, now)
+        if any(x.get("what") == item.get("what") for x in items):
+            return True
+        items.append(item)
+        while len(items) > keep_n:
+            # 知らせ済みを先に捨てる（まだ知らせていないものを、知らせ済みのために押し出さない・見直しの指摘）。
+            told = next((i for i, x in enumerate(items) if x.get("told")), 0)
+            items.pop(told)
+        return state_json.write(STATE_KEY, items)
+
+
+def put(item: dict, now: datetime) -> bool:
+    """ほかの見張りが知らせ待ちに 1 件載せる口（サッカーの試合の終わり・知-by 段 2）。上限は先回りの知らせと同じ。"""
+    return _append(item, now, DriveConfig().prefetch_max_items)
 
 
 def take_due(*, now: datetime) -> "list[str]":

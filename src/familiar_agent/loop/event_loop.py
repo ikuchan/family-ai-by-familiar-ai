@@ -2020,7 +2020,8 @@ class InformationProcessing:
             if tool is None:
                 out, failed = "サッカーの道具が無い", True
             else:
-                out, ok = await tool.call(tool_input)
+                # 家族に頼まれて読んだときだけ、終わっていない試合を覚える（段 2）。自分から見たときは覚えない。
+                out, ok = await tool.call(tool_input, watch=self._req.trigger_kind == "発話")
                 failed = not ok
             self._triggers.put_nowait(
                 Trigger(

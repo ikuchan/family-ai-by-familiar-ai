@@ -987,6 +987,7 @@ class Arbiter:
         """
         from ..backends.jev import choice
         from ..core.completion_kind import is_research, kind_of
+        from ..core.football_watch import WATCH_MARK
         from ..core.jev_judges import _ask
 
         action, failed, result = inp.returned[-1]
@@ -1044,7 +1045,8 @@ class Arbiter:
             final,
             tool=action,
             happened=_what_happened(kind, action, failed, result),
-            no_promise=is_research(action),
+            # 試合を覚えたときだけ「終わったら知らせる」は本当にやること（知-by 段 2・道具が印を書く）。
+            no_promise=is_research(action) and WATCH_MARK not in (result or ""),
         )
         logger.info(
             "調停 %.2f 秒（完了・機械で分けた：%s → %s）",
