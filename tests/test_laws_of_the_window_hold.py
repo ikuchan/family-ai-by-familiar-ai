@@ -6,10 +6,10 @@ law は設計文書の文だけから起こす。
   （書き留めのあいだは保たない）。窓が閉じているときに求めが開いても、窓は開けない（`課題9` §7.4・端-b 段 1-い）。
 - 話しているあいだ窓を保ち、話し終わりから 10 秒で閉じる。話し始めに窓が閉じていれば触らない（`設計方針_話していいかの決まり`・
   環-aw 第 5 段）。
-- 上限は保ち始めから数える（同じく保っているあいだに次の事象が来ても、閉じる時刻を先へ動かさない）。**文書に無く、
-  コードの注釈から起こした仮の law**（§4.7・決定 14）。
 
-「保つ」は、閉じる時刻がふつうの窓（10 秒）より先にあることとして見る。上限の値は読まない。
+「保つ」は、閉じる時刻がふつうの窓（10 秒）より先で、上限（600 秒）より先でないこととして見る。上限は、求めの閉じが届かずに
+止まったときの安全弁で、いつから数えるかは law にしない（決定 14 を取り下げた・§4.7。保ち始めから数えると、長い答えの
+途中で窓が閉じ、10/07 と 11/25 の本人の決定に反する）。
 """
 
 from __future__ import annotations
@@ -26,6 +26,9 @@ from tests.test_laws_of_the_state_chart import LAWFUL, _head, _ids, _producible
 
 SPAN = 10.0  # 文書の窓の長さ（秒）
 SLACK = 1.0  # 事象のあいだに過ぎる時間の余り（秒）
+#: 保つときの上限（秒）。`設計方針_パジュの状態` の対応表「上限（`HOLD_CAP_SEC`＝600 秒）の先に置く」「求めの閉じが届かなくても、
+#: 上限で閉じる」。いつから数えるかは law にしないが、上限より先には置かない（見直しの指摘）。
+CAP = 600.0
 STEPS = st.lists(
     st.sampled_from(
         [
@@ -47,7 +50,7 @@ async def _walk(steps: "list[str]") -> "str | None":
     sm = PajuState()
     await sm.start()
     req = answered = voice = False  # 文書の模型：求めが開いているか、答え終えたか、声が話しているか
-    held_until = None  # 保ち始めに置いた閉じる時刻
+    held_until = None  # 保っていたときの閉じる時刻（保ち終わりを見分ける）
     for n, e in enumerate(steps):
         now = time.monotonic()
         was_open = sm.wake.is_open(now)
@@ -98,8 +101,8 @@ async def _walk(steps: "list[str]") -> "str | None":
         if holding:
             if left <= SPAN + SLACK:
                 return f"{where}：保つときなのに、閉じる時刻が 10 秒のうち（残り {left:.1f} 秒）"
-            if held_until is not None and abs(sm.wake.until - held_until) > 1e-6:
-                return f"{where}：保っているあいだに、閉じる時刻を動かした"
+            if left > CAP + SLACK:
+                return f"{where}：保つときに、閉じる時刻を上限より先に置いた（残り {left:.1f} 秒）"
             held_until = sm.wake.until
         else:
             if left > SPAN + SLACK:
