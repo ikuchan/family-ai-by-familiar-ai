@@ -161,6 +161,8 @@ source_paths = ["src/"]
 only_mutate = [
     "src/familiar_agent/core/football_watch.py",
     "src/familiar_agent/core/silence_rules.py",
+    "src/familiar_agent/core/holidays.py",
+    "src/familiar_agent/core/timer_rules.py",
 ]
 pytest_add_cli_args_test_selection = [
     "tests/test_football_watch.py",
@@ -173,5 +175,7 @@ pytest_add_cli_args_test_selection = [
     "tests/test_misheard_name_is_fixed.py",
     "tests/test_a_near_name_needs_a_meaning.py",
     "tests/test_wake_strictness.py",
+    "tests/test_holidays_are_computed.py",
+    "tests/test_timer_rules.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "-x"]
