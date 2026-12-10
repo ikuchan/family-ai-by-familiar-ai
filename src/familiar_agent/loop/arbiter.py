@@ -635,7 +635,8 @@ _COMPLETION_TEXT: "dict[str, str]" = {
 #: 情動の軸 → 2 回目に並べる動作（出-ay 段 4-3・本人の表）。rest は調停に来ない（REST の内省パス）。
 _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
     # 天気（知-bx・2026-12-07 本人「使えるようにする」）。検索に天気を任せると古い話で知らせる。道具が繋がっているときだけ並べる。
-    "seeking": ("search_deferred", "get_weather"),
+    # サッカーの試合（知-by 候補 1・2026-12-10 本人）。自分から試合を検索した回が 12/07〜12/09 に 23 回あった。
+    "seeking": ("search_deferred", "get_weather", "get_football"),
     "safety": ("look", "search_deferred"),
     # bond の黙るは、少し前に自分から話しかけていたとき（出-ee・2026-12-02・本人の決定 A）。前の話しかけの間は
     # `self_talk_note` が [いま湧いたこと] の頭に載せる。
@@ -646,6 +647,7 @@ _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
 _AFFECT_TEXT: "dict[str, str]" = {
     "silent": "黙る（前に自分から話しかけてから、まだ間がない）",
     "get_weather": "天気予報（気象庁とウェザーニュース）を見る",
+    "get_football": "家族が見ているサッカーの試合の結果・日程・順位を見る",
 }
 #: すすめた曲への返事の動作 → `music_suggestion_reply` に渡す返事（出-ay 段 4-4f）。
 _SUGGESTION_REPLIES: "dict[str, str]" = {
@@ -1055,7 +1057,7 @@ class Arbiter:
     async def _affect_by_rule(self, inp: ArbiterInput, started: float) -> Decision:
         """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-        seeking は調べに行くか天気予報を見るか（天気の道具が繋がっているときだけ並べる）。safety は見るか調べるか、bond は軽く／考えて話しかけるか、esteem はそれに調べるを
+        seeking は調べに行くか天気予報を見るか試合を見るか（天気と試合の道具は繋がっているときだけ並べる・知-bx・知-by）。safety は見るか調べるか、bond は軽く／考えて話しかけるか、esteem はそれに調べるを
         足して Jev に聞く。**確信度は使わない**（本人）。Jev が答えない・書けなければ full。ただし seeking は、Jev に
         聞けない・答えないときも、天気を並べる前と同じく調べに行く（知-bx）。
         """

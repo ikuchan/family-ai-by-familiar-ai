@@ -139,6 +139,7 @@ capabilities:
       unfinished match to report when it ends, and the API-Football fallback.
       How to say it (score and win or loss first, times as seen from now) is in the skill
       `skills/サッカー.md`.
+      It is offered both when the family asks and when Paju itself wants to know (seeking).
       Implemented in `tools/football.py` and `core/football_sources.py`.
     enabled: true
   - id: deferred_search

@@ -1,6 +1,6 @@
 """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-seeking は調べに行くだけ（Jev に聞かない）。天気の道具が繋がっていれば、天気予報を見るも並べて Jev に聞き、Jev が答えなければ
+seeking は調べに行くだけ（Jev に聞かない）。天気や試合の道具が繋がっていれば、それを見るも並べて Jev に聞き、Jev が答えなければ
 調べに行く（知-bx）。safety は見るか調べるか、bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）、esteem は話しかける 2 つに
 調べるを足して Jev に聞く。確信度は使わない（本人）。結果が届いた反復は完了の道（段 4-2）を通る。
 """
@@ -138,3 +138,31 @@ def test_seeking_still_searches_when_jev_does_not_answer():
     jev.ask = AsyncMock(return_value=JevAnswer(ok=False, answers={}))
     d, _ = asyncio.run(_seeking_with_weather(jev))
     assert (d.branch, d.action) == ("action", "search_deferred")
+
+
+def test_seeking_may_also_look_at_the_football():
+    """探す気持ちでも、試合の道具がつながっていれば試合を見る（知-by 候補 1・2026-12-10 本人「候補１も２もやりましょう」）。
+
+    12/07〜12/09 に自分から試合を検索した回が 23 回あり、日付の無い抜粋で古い結果を拾いうる。道具が無ければ並べない。
+    """
+
+    async def go(extra):
+        return await decide(
+            jev=(jev := _jev_picks("get_football")),
+            writer=writer_says({"tool_input": {"kind": "結果"}}),
+            utterance="[内的な促し:seeking] したい",
+            origin="情動",
+            fired_axis="seeking",
+            can_see=True,
+            extra_actions=extra,
+        ), jev
+
+    d, jev = asyncio.run(go(("get_weather", "get_football")))
+    assert set(jev.ask.await_args.args[1]["action"]["criteria"]) == {
+        "search_deferred",
+        "get_weather",
+        "get_football",
+    }
+    assert (d.branch, d.action, d.tool_input) == ("action", "get_football", {"kind": "結果"})
+    _d, jev = asyncio.run(go(("get_weather",)))  # **反証の側**：道具が無ければ並べない
+    assert "get_football" not in jev.ask.await_args.args[1]["action"]["criteria"]

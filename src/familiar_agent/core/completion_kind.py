@@ -135,7 +135,7 @@ def kind_of(
     if _research(action):
         if self_started and action in ("get_weather", "get_football"):
             # 自分から天気予報を見た（知-bx）。天気は検索に任せない（古い抜粋で晴れと伝えた）ので、調べ直すを並べない。
-            # サッカーの試合も同じ（知-by）。いまは情動の動作に載せていないが、載せても調べ直しを並べない。
+            # サッカーの試合も同じ（知-by 候補 1・探す気持ちで自分から試合を見る）。
             return "自分から調べに行った結果が届いた", ("silent", "talk_light")
         if action == "get_football":
             # 頼まれた試合の結果（知-by）。検索で調べ直すと、日付の無い抜粋が取り先の得点と食い違う（見直しの指摘）。
