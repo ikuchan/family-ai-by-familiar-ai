@@ -339,6 +339,8 @@ RETURN_WITHOUT_RECALL = frozenset(
         "print_document",
         # 天気（知-bx）。前に話した天気（別の日のこともある）を新しい予報の横に並べない。
         "get_weather",
+        # サッカーの試合（知-by）。前に話した別の日の結果を、新しい結果の横に並べない。
+        "get_football",
         "confirm",
         "decline",
     }

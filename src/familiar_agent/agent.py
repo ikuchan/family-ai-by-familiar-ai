@@ -45,6 +45,7 @@ from .tools.stt import STTTool
 from .core.confirm_state import PendingConfirm
 from .tools.alarm import AlarmTool
 from .tools.print_tool import PrintTool
+from .tools.football import FootballTool
 from .tools.weather import WeatherTool
 from .core.measure import default_base_dir
 from .core import confirm_state
@@ -276,6 +277,8 @@ class EmbodiedAgent:
         )
         # 天気（知-bx・2026-12-07）。気象庁とウェザーニュースを読む。地点は `ME.md` の「天気のページ」（読み直しにも付いていく）。
         self._weather_tool = WeatherTool(me_md=lambda: self._me_md)
+        # サッカーの試合（知-by・2026-12-10）。結果・日程・順位を ESPN から読む。対象は `ME.md` の「見ているサッカー」。
+        self._football_tool = FootballTool(me_md=lambda: self._me_md)
         # ストップウォッチ（知-u・2026-09-18）。タイマーとは別物：表 `stopwatches`・鳴らない・確認しない・
         # 黙らない・同時 1 本・寿命 6 時間で T が止める。止める口は道具 `stop_stopwatch` と命令 `/stopwatch stop`。
         self._stopwatch_tool = StopwatchTool(

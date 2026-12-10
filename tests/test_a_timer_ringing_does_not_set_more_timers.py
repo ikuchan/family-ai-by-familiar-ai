@@ -54,6 +54,7 @@ def _ip_with_timer():
             k: (lambda ip, k=k: [])
             for k in (
                 "get_weather",  # 天気の器は無い（知-bx）
+                "get_football",  # 試合の器は無い（知-by）
                 "house_rules",
                 "family_schedule",
                 "notion_search",

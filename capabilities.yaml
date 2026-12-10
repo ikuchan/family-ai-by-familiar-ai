@@ -126,6 +126,21 @@ capabilities:
       worse of the two when they differ, rain only at 40% or more) is in the skill `skills/天気.md`.
       Implemented in `tools/weather.py` and `core/weather_sources.py`.
     enabled: true
+  - id: football
+    summary: Read football results, fixtures and standings for the competitions and teams the family follows
+    detail: >
+      `get_football` reads ESPN's public endpoints (no key) and returns, in Japan time, the results
+      (finished and in-play matches), the fixtures (not started, postponed, cancelled) or the
+      standings (top 10 and the asked team) for one target. The targets are the lines of the
+      「見ているサッカー」 section of ME.md (a league code, or a team number for a national team);
+      without that section the tool is not offered. Football results are not looked up with search
+      (search snippets carried no dates). The reply starts with the current time and the source.
+      If ESPN does not answer, it fails rather than giving an old answer. Not yet: remembering an
+      unfinished match to report when it ends, and the API-Football fallback.
+      How to say it (score and win or loss first, times as seen from now) is in the skill
+      `skills/サッカー.md`.
+      Implemented in `tools/football.py` and `core/football_sources.py`.
+    enabled: true
   - id: deferred_search
     summary: Asynchronously perform a search and inject results on the next turn
     detail: >

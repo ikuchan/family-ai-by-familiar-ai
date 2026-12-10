@@ -64,6 +64,7 @@ _FULL_ACTIONS = (
     "stop_stopwatch",
     "print_document",  # 印刷（知-bo 段 2）。主LLM だけに渡す（調停の候補には載せない）
     "get_weather",  # 天気を取る（知-bx）。調停の候補にも載る
+    "get_football",  # サッカーの試合を取る（知-by）。調停の候補にも載る
 )
 #: 思い出し方を変える道具（出-ah）。`recall` と同じく、その場で引いて完了として返る。
 _WIDEN_ACTIONS = (
@@ -96,6 +97,8 @@ _ALARM_ACTIONS = ("set_alarm", "cancel_alarm")
 _PRINT_ACTIONS = ("print_document",)
 # 天気（知-bx・2026-12-07）。気象庁とウェザーニュースを読む（`agent._weather_tool`）。その場で返り、何を言うかは次の反復が決める。
 _WEATHER_ACTIONS = ("get_weather",)
+# サッカーの試合（知-by・2026-12-10）。結果・日程・順位を読む（`agent._football_tool`）。その場で返り、何を言うかは次の反復が決める。
+_FOOTBALL_ACTIONS = ("get_football",)
 # 確認待ちへの答え（出-y・2026-09-18）。預かりが生きているあいだだけ候補と道具に載る（`agent.confirm_alive`）。
 # 機械が預かった入力で掛ける／捨てる。返りは道具の帰りと同じ道（想起なし・`workspace.RETURN_WITHOUT_RECALL`）。
 _CONFIRM_ACTIONS = ("confirm", "decline")
@@ -162,6 +165,7 @@ _LOOKUP_ACTIONS = (
     *_ALARM_ACTIONS,
     *_PRINT_ACTIONS,
     *_WEATHER_ACTIONS,
+    *_FOOTBALL_ACTIONS,
     *_STOPWATCH_ACTIONS,
     *_CONFIRM_ACTIONS,
     # 音楽も主LLM が道具名で呼ぶ。載っていなかったので `play_music` が捨てられ、求めが沈黙で閉じた（2026-10-07 実機）。
@@ -196,6 +200,14 @@ def _query_label(action: str, tool_input: dict) -> str:
         )
     if action in _WEATHER_ACTIONS:
         return "天気予報を見る"
+    if action in _FOOTBALL_ACTIONS:
+        # 対象と取るものごとに別の見出し（同じ求めで結果と順位を続けて引くことがある）。
+        what = "・".join(
+            v
+            for k in ("target", "kind", "team", "days")
+            if (v := str(tool_input.get(k) or "").strip())
+        )
+        return f"サッカーの試合を見る「{what}」" if what else "サッカーの試合を見る"
     if action in _PRINT_ACTIONS:
         what = str(tool_input.get("title") or "").strip()
         return "印刷する" + (f"「{what}」" if what else "")
@@ -601,6 +613,12 @@ def _print_def(agent) -> list[dict]:
 def _weather_def(agent) -> list[dict]:
     """天気の道具定義（知-bx）。器が無ければ空。"""
     tool = getattr(agent, "_weather_tool", None)
+    return tool.get_tool_definitions() if tool is not None else []
+
+
+def _football_def(agent) -> list[dict]:
+    """サッカーの試合の道具定義（知-by）。器が無い・見ているサッカーが無ければ空。"""
+    tool = getattr(agent, "_football_tool", None)
     return tool.get_tool_definitions() if tool is not None else []
 
 

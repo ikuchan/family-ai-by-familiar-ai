@@ -206,6 +206,12 @@ _EXTRA_ACTIONS: dict[str, tuple[str, str]] = {
         "天気予報を見る",
         '"get_weather"（気象庁とウェザーニュースの天気予報を見る。query は要らない）',
     ),
+    # サッカーの試合（知-by）。家族が見ている大会と代表の結果・日程・順位。検索に任せない。
+    "get_football": (
+        "サッカーの試合を見る",
+        '"get_football"（家族が見ている大会と代表の試合の結果・日程・順位を見る。'
+        'tool_input に {"kind":"結果|日程|順位"}。チームが分かれば "team" にそのチームの英語の綴りの一部）',
+    ),
     "house_rules": (
         "家の決まりを見る",
         '"house_rules"（家の決まり・ゲームをしていい曜日・帰宅時の約束を引く。query は要らない）',
@@ -1539,6 +1545,8 @@ _TOOL_ACTIONS = frozenset(
         "stop_music",
         "next_track",
         "music_volume",
+        # サッカーの試合（知-by）。結果・日程・順位のどれかを入力で渡さないと、いつも結果を返す（見直しの指摘）。
+        "get_football",
     }
 )
 _NO_WORDS_ACTIONS = frozenset({"see", "confirm", "decline"})

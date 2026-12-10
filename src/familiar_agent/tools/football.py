@@ -1,0 +1,220 @@
+"""サッカーの試合の結果・日程・順位を取る道具（知-by 段 1・2026-12-10・本人の決定・`設計方針_サッカーの試合`）。
+
+12/10 07:52、試合の結果を検索で調べ、日付の無い抜粋から「まだ結果が出ていない」と答えた。取り先（ESPN の公開の取り口・鍵なし）
+から、日本時間で 1 試合 1 行にして返す。対象は `ME.md` の「見ているサッカー」に書き、節が無ければ調停にも主LLM にも載らない。
+読むのと並べるのは機械（`core/football_sources`）。結果はその場で返り、何を言うかは次の反復が決める。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any
+
+import aiohttp
+
+from ..core import football_sources as fs
+
+logger = logging.getLogger(__name__)
+
+#: 1 回に読む時間の上限（秒・仮）。
+FETCH_TIMEOUT_SEC = 10.0
+#: 窓の既定（日・仮）。結果は今日を含む 3 日、日程は今日から 7 日。
+RESULT_DAYS = 3
+FIXTURE_DAYS = 7
+DAYS_MAX = 30
+#: 順位で返す上からのチーム数（仮）。
+STANDING_TOP = 10
+#: 対象を渡されず、すべてを並べるときの順位のチーム数（仮）。
+STANDING_TOP_ALL = 5
+#: 名乗らない一般の名前（外のサイトへ、作り手の名前を毎回送らない）。
+_HEADERS = {"User-Agent": "Mozilla/5.0"}
+_SITE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
+_STANDINGS = "https://site.api.espn.com/apis/v2/sports/soccer"
+KINDS = ("結果", "日程", "順位")
+_WEEKDAY = "月火水木金土日"
+
+
+def tool_definition(targets: "list[fs.Target]") -> "dict[str, Any]":
+    return {
+        "name": "get_football",
+        "description": (
+            "家族が見ているサッカーの大会と代表の、試合の結果・日程・順位を取る（時刻は日本時間）。"
+            "これらの試合の結果、次の試合、順位を尋ねられたら、検索ではなくこれを使う。"
+            "チームの名前は英語の綴りの一部でよい（例：大会の中の 1 チームに絞るとき）。"
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "target": {
+                    "type": "string",
+                    "enum": [t.name for t in targets],
+                    "description": "対象（省くと、見ているものをすべて並べる）",
+                },
+                "kind": {"type": "string", "enum": list(KINDS)},
+                "team": {
+                    "type": "string",
+                    "description": "絞るチームの名前（英語の綴りの一部・任意）",
+                },
+                "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": DAYS_MAX,
+                    "description": (
+                        f"リーグ戦だけ：結果は今日を含む何日（既定 {RESULT_DAYS}）、日程は今日から何日先まで"
+                        f"（既定 {FIXTURE_DAYS}）。代表やクラブは直近と次の 5 試合"
+                    ),
+                },
+            },
+            "required": ["kind"],
+        },
+    }
+
+
+class FootballTool:
+    def __init__(
+        self,
+        *,
+        me_md: Callable[[], str],
+        now: "Callable[[], datetime] | None" = None,
+        fetch_json: "Callable[[str], Any] | None" = None,
+    ) -> None:
+        self._me_md = me_md  # 対象は `ME.md` の「見ているサッカー」から（読み直しにも付いていく）
+        self._now = now or (lambda: datetime.now(fs.JST))
+        self._fetch_json = fetch_json or _get_json
+
+    def targets(self) -> "list[fs.Target]":
+        return fs.targets_of(self._me_md())
+
+    def get_tool_definitions(self) -> "list[dict[str, Any]]":
+        """見ているサッカーが無ければ空（調停にも主LLM にも載せない）。"""
+        targets = self.targets()
+        return [tool_definition(targets)] if targets else []
+
+    async def call(self, tool_input: "dict[str, Any]") -> "tuple[str, bool]":
+        """（返りの文, 読めたか）。どれも読めなければ偽（古い答えを作らない）。
+
+        対象を渡されなければ、見ている対象をすべて並べる（調停が道具を選ぶ道は入力を渡さない・「試合の結果は？」）。
+        """
+        targets = self.targets()
+        name = str(tool_input.get("target") or "").strip()
+        kind = str(tool_input.get("kind") or "結果")
+        if kind not in KINDS:
+            return f"取るものが分からない（選べるのは {'・'.join(KINDS)}）", False
+        # 呼び名が合わなければ（調停の書き手は呼び名を知らない）すべてを並べる。順位は表のある対象だけ。
+        chosen = [t for t in targets if t.name == name] or targets
+        if kind == "順位" and chosen and not any(t.league for t in chosen):
+            return f"{'・'.join(t.name for t in chosen)}には順位表が無い（代表やクラブ）", True
+        if kind == "順位":
+            chosen = [t for t in chosen if t.league]
+        if not chosen:
+            return (
+                f"対象が分からない（選べるのは {'・'.join(t.name for t in targets) or 'なし'}）",
+                False,
+            )
+        team = str(tool_input.get("team") or "").strip()
+        if team and not team.isascii():
+            team = ""  # 取り先の名前は英語。日本語の名前で絞るとどの試合も落ちるので、絞らない（見直しの指摘）
+        try:
+            days = int(tool_input.get("days") or 0)
+        except (TypeError, ValueError):
+            days = 0
+        days = min(max(days, 0), DAYS_MAX) or (FIXTURE_DAYS if kind == "日程" else RESULT_DAYS)
+        top = STANDING_TOP if len(chosen) == 1 else STANDING_TOP_ALL
+        now = self._now()
+        started = time.monotonic()
+        got = await asyncio.gather(
+            *(self._lines(t, kind, team, days, now, top) for t in chosen), return_exceptions=True
+        )
+        body: list[str] = []
+        read = 0
+        for t, g in zip(chosen, got):
+            if isinstance(g, BaseException):
+                logger.warning(
+                    "サッカー：読めなかった（%s・%s・%s）",
+                    t.league or "チーム",
+                    kind,
+                    type(g).__name__,
+                    exc_info=g,
+                )
+                body += [f"{t.name}の{kind}", "- 読めなかった（取り先が答えない）"]
+                continue
+            lines, note = g
+            if kind == "順位" and not lines:
+                # 順位の行が 1 つも無い（代表・クラブ、取り先の形が変わった）は、読めたことにしない（見直しの指摘）。
+                body += [f"{t.name}の{kind}{note}", "- 順位を読めなかった"]
+                continue
+            read += 1
+            body += [f"{t.name}の{kind}{note}", *(lines or ["- 該当する試合は無い"])]
+        logger.info(
+            "サッカー：読んだ（%d／%d 件・%s・%.1f 秒）",
+            read,
+            len(chosen),
+            kind,
+            time.monotonic() - started,
+        )
+        if not read:
+            return "試合の情報を読めなかった（取り先が答えない）", False
+        head = [
+            f"【いま】{now:%Y-%m-%d}（{_WEEKDAY[now.weekday()]}）{now:%H:%M}",
+            f"【出典】ESPN（{now:%H:%M} に取得・時刻は日本時間）",
+        ]
+        return "\n".join(head + body), True
+
+    async def _lines(
+        self, target: fs.Target, kind: str, team: str, days: int, now: datetime, top: int
+    ) -> "tuple[list[str], str]":
+        if kind == "順位":
+            data = await self._fetch_json(f"{_STANDINGS}/{target.league}/standings")
+            return fs.standing_lines(data, top=top, team=team), ""
+        if target.team:
+            # チーム（代表など）は大会をまたぐので、そのチームの日程から引く。代表は今後の試合が載らないことがある。
+            base = f"{_SITE}/all/teams/{target.team}"
+            if kind == "結果":
+                data = await self._fetch_json(f"{base}/schedule")
+                events = list(data.get("events") or [])
+                return fs.match_lines(events, kind=kind, now=now, days=0, team=team)[
+                    -5:
+                ], "（直近 5 試合まで）"
+            # 次の 1 試合（`nextEvent`）は添えもの。読めなくても日程は返す（見直しの指摘）。
+            got: "list[Any]" = list(
+                await asyncio.gather(
+                    self._fetch_json(f"{base}/schedule?fixture=true"),
+                    self._fetch_json(base),
+                    return_exceptions=True,
+                )
+            )
+            if isinstance(got[0], BaseException):
+                raise got[0]
+            info: "dict[str, Any]" = {} if isinstance(got[1], BaseException) else got[1]
+            events = list(got[0].get("events") or []) + list(
+                (info.get("team") or {}).get("nextEvent") or []
+            )
+            return fs.match_lines(events, kind=kind, now=now, days=0, team=team)[
+                :5
+            ], "（次の 5 試合まで）"
+        start, end = fs.window(kind, now, days)
+        assert start is not None and end is not None
+        datas = await asyncio.gather(
+            *(
+                self._fetch_json(f"{_SITE}/{target.league}/scoreboard?dates={m}")
+                for m in fs.months(start, end)
+            )
+        )
+        events = [ev for d in datas for ev in (d.get("events") or [])]
+        last = (
+            now if kind == "結果" else end - timedelta(days=1)
+        )  # 日程の終わりは次の日の 0 時（含まない）
+        span = f"（{start:%m/%d}〜{last:%m/%d}）"
+        return fs.match_lines(events, kind=kind, now=now, days=days, team=team), span
+
+
+async def _get_json(url: str) -> Any:
+    timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SEC)
+    async with aiohttp.ClientSession(timeout=timeout, headers=_HEADERS) as s:
+        async with s.get(url) as r:
+            r.raise_for_status()
+            return await r.json(content_type=None)
