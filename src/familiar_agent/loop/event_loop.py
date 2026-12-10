@@ -550,8 +550,6 @@ class InformationProcessing:
         self._on_request_state = None
         # 端末の求めの返事の送り先（端-b 段 1-ろ-2）。受け手は（端末の名前, 種類, 中身）を受ける。待ち受けの口は 1-ろ-4。
         self._on_device = None
-        # 投げる前に控える1件（`_start_lookup` が置き、背景タスクが読む）。
-        self._pending_lookup: tuple[str, dict, str] = ("", {}, "recall")
         # 状態図は、ループを作った時点で作って `agent.paju_state` に置く。`/timer stop` は門より前に agent が直に
         # 処理するので、最初の入力を待つと状態図が無く、止めたタイマーの沈黙の控えが残った（2026-11-12 本人の決定ア）。
         # 作れなくても会話は止めない。そのときは、初めて使うときに作り直す。
@@ -7348,18 +7346,20 @@ class InformationProcessing:
 
     def _start_lookup(self, utterance: str, tool_input: dict, *, action: str = "recall") -> None:
         """open 意図を O に残し、RH へ投げる（待たない）。意図は常に高々1件に保つ。"""
-        self._pending_lookup = (utterance, tool_input, action)
         # **戻る前に投げる（器を開く）。** 別の仕事の中で投げていたので、反復が戻ってから器が開くまでのあいだ、駆動体は
         # 「何も飛んでいない」と見て列の求めを取り出し、開いている求めに合流させていた（見回りに先回りの知らせが合流し、
         # 頭は見回りのまま耳だけが聞かないへ移った・出-eq・ふだんのログで 10 回）。版は投げてから書く（版の content は
         # 飛行中の一覧を含む）。投げられなかった場合（重複など）は完了が積まれ、次の取込で版が書かれる。
         self._dispatch_lookup(action, tool_input, _query_label(action, tool_input), None)
-        self._background_tasks.add(t := asyncio.create_task(self._write_lookup_version()))
+        # 版も戻る前に列へ並べる。想起は走り出したときに版の列の末尾を待つので、並べるのが遅れると、いま書く版を
+        # 除けずに拾う（出-bz-ろ）。
+        version = self._queue_version(self._version_content())
+        self._background_tasks.add(t := asyncio.create_task(self._write_lookup_version(version)))
         t.add_done_callback(self._background_tasks.discard)
 
-    async def _write_lookup_version(self) -> None:
-        """投げた調べものを版に書き、O の求めに「調べ始めた」を足す（`_start_lookup` が投げたあと）。"""
-        version_id = await self._write_version()
+    async def _write_lookup_version(self, version: "asyncio.Future[str | None]") -> None:
+        """並べた版が書けるのを待ち、O の求めに「調べ始めた」を足す（`_start_lookup` が投げて並べたあと）。"""
+        version_id = await version
         # 自分が出した検索が、いま書いたばかりの版そのものを拾わないように狭く除外する。
         # 版の content は語を丸ごと含むので、その語で探せば必ず上位に来る。
         self._recall_exclude_id = version_id

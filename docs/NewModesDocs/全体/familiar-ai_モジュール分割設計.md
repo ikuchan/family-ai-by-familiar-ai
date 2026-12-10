@@ -528,7 +528,7 @@ Config は層が持たない。設定は呼び出し側（ファサード）が 
 |---|---|
 | `_request_generation` | `__init__` で 0、打ち切りで `+= 1` のみ。**戻せば「打ち切ったあとに届いた完了」を捨てられなくなる** |
 | `_slow_notice_received` | `_intake` で真、`_iterate` で偽。始まり・終わりでは触らない |
-| `_recall_exclude_id`・`_pending_lookup` | 一度書かれるだけでリセット点が無い |
+| `_recall_exclude_id` | 一度書かれるだけでリセット点が無い（`_pending_lookup` は 2026-12-10 に撤去） |
 | `_recent_cursor` | 会話の履歴をたどる位置。求めをまたぐ |
 | `_w_id_map` | 反復の寿命（に-2 の分類どおり） |
 

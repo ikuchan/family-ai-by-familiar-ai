@@ -317,7 +317,7 @@ if not self._show_seeded:
 | `_abort_investigation` | `_abort_lookups` | `investigation` は用語一覧にない。実体は**調べもの**の打ち切り |
 | `_action_of` | `_action_of_query` | 何の何かが読めない |
 | `_open_intent` | `_start_lookup` | **O へ何も書かない**のに「O に残す」と読める |
-| `_write_intent_and_dispatch` | `_dispatch_and_write_version` | 書くのは意図でなく**版**。しかも順序は「投げてから書く」 |
+| `_write_intent_and_dispatch` | `_dispatch_and_write_version` | 書くのは意図でなく**版**。しかも順序は「投げてから書く」。2026-12-10 に、投げるのを `_start_lookup` へ移し、残りを `_write_lookup_version` に改名した（出-eq） |
 | `_settled`（module） | `_result_or_none` | 何が settled なのか読めない |
 | `_when`（module） | `_elapsed_label` | 実体は「経過時間（時刻）」の文字列 |
 
@@ -390,7 +390,7 @@ if not self._show_seeded:
 | `_lookup_results` | `result is not None` のもの |
 | `_inflight` | `_in_flight_count`（**導出**） |
 | `_lookup_seq` | `_next_lookup_index()`＝`len(_lookups) + 1`（**導出**） |
-| `_pending_intent` | `_pending_lookup`（名前だけ・器へは入れない。投げる前の控えで、`Lookup` はまだ無い） |
+| `_pending_intent` | `_pending_lookup`（名前だけ・器へは入れない。投げる前の控えで、`Lookup` はまだ無い）。2026-12-10 に撤去した（`_start_lookup` がその場で投げるので、控えが要らない） |
 
 **手で揃える箇所が5つから0になった。**
 

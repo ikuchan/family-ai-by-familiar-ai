@@ -194,7 +194,7 @@ def test_a_dispatched_look_is_in_flight_before_the_step_returns():
     ip._req.request_id = "req-1"
     ip._req.trigger_kind = "情動"
     ip._req.fired_axis = "safety"
-    ip._write_version = AsyncMock(return_value="v-1")  # type: ignore[method-assign]
+    ip._write_version_body = AsyncMock(return_value="v-1")  # type: ignore[method-assign]
 
     async def slow_look(*_a, **_k):
         await asyncio.sleep(10)  # 見回しの首はまだ動いている
@@ -214,3 +214,24 @@ def test_a_dispatched_look_is_in_flight_before_the_step_returns():
     flying, held = asyncio.run(go())
     assert flying == 1
     assert held == ["機器"]
+
+
+def test_the_version_is_queued_before_the_recall_runs():
+    """**反証の側**：投げるのを前に出しても、版は想起が走る前に列へ並ぶ（想起が、いま書く版そのものを拾わないように・出-bz-ろ）。"""
+    ip = InformationProcessing(_agent(stream_returns=[]))
+    ip._req.request_id = "req-1"
+    ip._write_version_body = AsyncMock(return_value="v-1")  # type: ignore[method-assign]
+    seen = []
+
+    async def look(*_a, **_k):
+        seen.append(ip.__dict__.get("_version_tail"))  # 想起は、走り出したときに版の列の末尾を見る
+
+    ip._run_lookup = look  # type: ignore[method-assign]
+
+    async def go():
+        ip._start_lookup("", {"query": "x"}, action="recall")
+        await asyncio.sleep(0.05)
+        await ip.close()
+
+    asyncio.run(go())
+    assert seen and seen[0] is not None
