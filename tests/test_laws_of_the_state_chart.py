@@ -80,17 +80,25 @@ def _broken_regions(sm: PajuState, ids: "set[str]") -> "list[str]":
     return bad
 
 
-async def _walk(events: "list[str]") -> "str | None":
-    """列を流し、最初に破れた law を返す（破れなければ None）。"""
+async def _walk(
+    events: "list[str]", *, real: bool = False, logged: "list[str] | None" = None
+) -> "str | None":
+    """列を流し、最初に破れた law を返す（破れなければ None）。
+
+    `real`：ふだんのログから取った本物の列（送り手の決まりで外さない・出-eq）。`logged`：ログに残った、移ったあとの
+    状態の 1 行（`PajuState.describe`）。流し直した状態図が同じ 1 行にならなければ、それも破れとして返す。
+    """
     sm = PajuState()
     await sm.start()
     deaf = False  # 耳が聞かないはずか（§3.1 の入る・抜ける、§3.3 決定ザ、§4 の 1 行目から）
-    for e in events:
+    for n, e in enumerate(events):
         head = _head(_ids(sm))
-        if not _producible(e, head):
+        if not real and not _producible(e, head):
             continue
         await sm.fire(e)
         ids = _ids(sm)
+        if logged is not None and sm.describe() != logged[n]:
+            return f"{n} 番目の {e} のあと、流し直した状態がログと違う"
         if e == "request_opened" and head == "idle":
             deaf = True  # 求めを開くと聞かない（寝ているあいだは開かない・§4 の 3 行目）
         elif e == "speech_began":
@@ -110,11 +118,11 @@ async def _walk(events: "list[str]") -> "str | None":
     return None
 
 
-def _check(events: "list[str]") -> "str | None":
+def _check(events: "list[str]", **kw) -> "str | None":
     before = logging.root.manager.disable
     logging.disable(logging.CRITICAL)  # 捨てた事象のログを列ごとに出さない
     try:
-        return asyncio.run(_walk(events))
+        return asyncio.run(_walk(events, **kw))
     finally:
         logging.disable(before)
 
@@ -174,3 +182,17 @@ def test_the_law_catches_a_request_opened_while_asleep(monkeypatch):
 
     found = _first_broken(monkeypatch, wrong)
     assert len(found) == 2 and found[0] == "sleep_began"
+
+
+# ── ふだんのログで見つけた破れ（出-eq・`scripts/check_state_log.py`） ─────────────────
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="出-eq（2026-12-10）：見回り（話しかけない求め）のあいだに、機器の求め（先回りの知らせ）が合流すると、頭は見回りの"
+    "まま、耳だけが聞かないへ移る。決定ジは声とキーボードの言葉しか決めていない。直し方は本人の確認待ち"
+    "（`設計方針_守るべき振る舞いの検証` §4.3）。直ったら、この印を外す",
+)
+def test_a_request_opened_during_a_patrol_keeps_the_ear_with_the_head():
+    """ふだんのログの起動 33 回のうち 7 回で起きた列を、最短に縮めたもの（2026-12-10）。"""
+    assert _check(["quiet_request_opened", "request_opened"], real=True) is None
