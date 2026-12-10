@@ -34,7 +34,7 @@ ROWS = [
     _mi(1, "パジュ試合の結果を教えて"),
     _mi(2, "自分が答えた：0対3で負けました。"),
     _mi(3, "パジュー、今日はなに"),
-    _mi(4, "ももこが話している", direction="聞こえた"),
+    _mi(4, "ゆめこが話している", direction="聞こえた"),
     _mi(5, "窓を見た。", direction="観察"),
     _mi(6, "おはよう"),
 ]
@@ -56,7 +56,7 @@ def _line(prompt: str, body: str) -> str:
 def test_each_spoken_line_says_who_spoke():
     p = _prompt(SPEAKERS)
     assert "（話した人：パパ） パジュー、今日はなに" in _line(p, "パジュー、今日はなに")
-    assert "（話した人：さぶろう） ももこが話している" in _line(p, "ももこが話している")
+    assert "（話した人：さぶろう） ゆめこが話している" in _line(p, "ゆめこが話している")
 
 
 def test_an_unresolved_speaker_is_said_to_be_unknown_not_paju():

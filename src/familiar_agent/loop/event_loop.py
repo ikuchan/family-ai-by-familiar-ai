@@ -652,10 +652,20 @@ class InformationProcessing:
         鍵で順に通す形では、裏の仕事が走り出す前に、あとから来た待つ書き込みが先に鍵を取り、順番が崩れた。
         """
         before = self.__dict__.get("_version_tail")  # `__new__` で組んだ装置（試験）でも落ちない
+        # 並べた時点の求めに付ける（出-es）。打ち切りは版の書き込みを止めず、求めの器は次の求めで使い回すので、
+        # 書く時点の `self._req` は次の求めのものでありうる。
+        # `__new__` で組んだ装置（試験）は世代を持たない
+        request_id, gen = self._req.request_id, self.__dict__.get("_request_generation", 0)
 
         async def _write() -> "str | None":
             if before is not None:
                 await asyncio.gather(before, return_exceptions=True)
+            if request_id != self._req.request_id or gen != self.__dict__.get(
+                "_request_generation", 0
+            ):
+                # 並べた求めはもう閉じたか打ち切られた。書くと、どの版にも畳まれずに生きている版のように残る（出-es）。
+                logger.info("event-loop 求めが変わったので、並べてあった版を書かない")
+                return None
             return await self._write_version_body(content)
 
         task = asyncio.ensure_future(_write())
@@ -663,8 +673,9 @@ class InformationProcessing:
         return task
 
     async def _write_version_body(self, content: str) -> str | None:
-        """版を 1 つ書いて、直前の版を畳む（`_write_version` の中身・鍵の中で呼ぶ）。"""
+        """版を 1 つ書いて、直前の版を畳む（`_write_version` の中身・列の順に呼ぶ）。"""
         agent = self._agent
+        request_id, gen = self._req.request_id, self.__dict__.get("_request_generation", 0)
         started = time.monotonic()  # 版を書く（埋め込み・新しさ）にかかった時間を残す（出-bz）
         version_id = await agent._oif.write(
             MI(
@@ -672,7 +683,7 @@ class InformationProcessing:
                 content=content[: agent.config.completion_content_max],
                 timestamp=None,
                 direction="求め",
-                parent_id=self._req.request_id,
+                parent_id=request_id,
             ),
             **agent._observation_perspective(),
         )
@@ -681,7 +692,13 @@ class InformationProcessing:
             time.monotonic() - started,
             min(len(content), agent.config.completion_content_max),
         )
-        if version_id:
+        # 書いているあいだに求めが変わるか打ち切られたら、生きている版にしない（出-es）。その版は親の求めの子として
+        # 残り、どの版にも畳まれない（打ち切りで書き終わりを待つと、待つあいだに始まった次の求めを後片付けが消しうる）。
+        if (
+            version_id
+            and self._req.request_id == request_id
+            and gen == self.__dict__.get("_request_generation", 0)
+        ):
             self._note_record(version_id, "版")
             if self._req.live_version_id and self._req.live_version_id != version_id:
                 agent._oif.supersede(self._req.live_version_id, version_id, kind=KIND_REVISION)
@@ -868,11 +885,33 @@ class InformationProcessing:
         writes.add(task)
         task.add_done_callback(writes.discard)
 
-    async def _settle_versions(self) -> None:
-        """裏で書いている版が書き終わるのを待つ（求めを閉じる前・出-bz-ろ）。失敗は書いた側が残す。"""
-        writes = self.__dict__.get("_version_writes") or set()
-        if writes:
+    async def _settle_versions(self, *, gen: "int | None" = None) -> None:
+        """裏で書いている版が書き終わるのを待つ（求めを閉じる前・出-bz-ろ）。失敗は書いた側が残す。
+
+        `gen` は閉じる求めの世代（`_finish` が渡す）。打ち切られた求めなら待たない。打ち切る前に並べた版は書かずに
+        捨てるので待つものは無く、列に残っているのは次の求めの版である（出-es）。
+
+        列の末尾も待つ。調べ始めの版（`_start_lookup`）は `_version_writes` に入らないので、待たないと閉じたあとに
+        書けて、最終版に畳まれずに生きている版のように残る（出-es）。
+        """
+        if gen is not None and gen != self.__dict__.get("_request_generation", 0):
+            return
+        # 待つあいだに並んだ版も待つ（列の末尾が動かなくなるまで）。ただし求めが変わったら（打ち切られた求めの後片付け
+        # のあいだに次の求めが始まった）、次の求めの版は待たない（列は求めをまたいで 1 本）。
+        request_id, gen = self._req.request_id, self.__dict__.get("_request_generation", 0)
+        waited: "set[object]" = set()
+        while True:
+            writes = set(self.__dict__.get("_version_writes") or set())
+            if (tail := self.__dict__.get("_version_tail")) is not None:
+                writes.add(tail)
+            if not writes - waited:
+                return
+            waited |= writes
             await asyncio.gather(*list(writes), return_exceptions=True)
+            if request_id != self._req.request_id or gen != self.__dict__.get(
+                "_request_generation", 0
+            ):
+                return
 
     async def _write_seen_mark(self, content: str, *, image_path: str | None = None) -> str | None:
         """見たことを O へ書く（`direction="観察"`・鎖の外・畳まない）。
@@ -7445,23 +7484,37 @@ class InformationProcessing:
         # 版も戻る前に列へ並べる。想起は走り出したときに版の列の末尾を待つので、並べるのが遅れると、いま書く版を
         # 除けずに拾う（出-bz-ろ）。
         version = self._queue_version(self._version_content())
-        self._background_tasks.add(t := asyncio.create_task(self._write_lookup_version(version)))
+        request_id = self._req.request_id  # 「調べ始めた」は投げた求めに付ける（出-es）
+        self._background_tasks.add(
+            t := asyncio.create_task(self._write_lookup_version(version, request_id))
+        )
         t.add_done_callback(self._background_tasks.discard)
 
-    async def _write_lookup_version(self, version: "asyncio.Future[str | None]") -> None:
-        """並べた版が書けるのを待ち、O の求めに「調べ始めた」を足す（`_start_lookup` が投げて並べたあと）。"""
-        version_id = await version
+    async def _write_lookup_version(
+        self, version: "asyncio.Future[str | None]", request_id: "str | None"
+    ) -> None:
+        """並べた版が書けるのを待ち、O の求めに「調べ始めた」を足す（`_start_lookup` が投げて並べたあと）。
+
+        `request_id` は投げた時点の求め（出-es）。版が書けなくても「調べ始めた」は足す。
+        """
+        version_id = None
+        try:
+            # 打ち切り（`_drop_work`）がこの仕事を止めても、版の書き込みは止めない。止めると、列の前の版まで止まり、
+            # 書けたのに id を失った版が残りうる（出-es）。
+            version_id = await asyncio.shield(version)
+        except Exception:  # noqa: BLE001
+            # 打ち切りでなく書けなかった（DB・埋め込み）。記録して、調べ始めた印は足す（出-es）。
+            logger.exception("event-loop 調べ始めの版を書けなかった")
         # 自分が出した検索が、いま書いたばかりの版そのものを拾わないように狭く除外する。
-        # 版の content は語を丸ごと含むので、その語で探せば必ず上位に来る。
-        self._recall_exclude_id = version_id
+        # 版の content は語を丸ごと含むので、その語で探せば必ず上位に来る。次の求めに移っていれば触らない。
+        if version_id and self._req.request_id == request_id:
+            self._recall_exclude_id = version_id
         # 発話の記録は鎖の外だが、検索を始めたことはそこからも辿れたほうがよい。
         # 一度だけ足す（何を調べているかは版の側が持つ）。埋め込みの作り直しを含むので
         # 別スレッドへ逃がす（同期呼び出しでイベントループを止めない）。
-        if self._req.request_id:
+        if request_id:
             with contextlib.suppress(Exception):
-                await self._agent._oif.append(
-                    self._req.request_id, self._agent._memory.LOOKUP_STARTED_NOTE
-                )
+                await self._agent._oif.append(request_id, self._agent._memory.LOOKUP_STARTED_NOTE)
 
     async def _write_said(
         self, content: str, direction: str, perspective: dict, *, aborted: bool
@@ -7571,7 +7624,7 @@ class InformationProcessing:
         自分が答えた記録は鎖の外にある。要約と内省は背景で遅れて来て、その記録を supersede
         する。
         """
-        await self._settle_versions()  # 裏で書いている版を待ってから閉じる（出-bz-ろ）
+        await self._settle_versions(gen=gen)  # 裏で書いている版を待ってから閉じる（出-bz-ろ）
         agent = self._agent
         logger.info(
             # **数えるのは考えた回数**。反復は主LLM の返りで 0 へ戻るので、閉じた時点では
