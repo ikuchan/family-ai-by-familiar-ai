@@ -70,6 +70,36 @@ def test_the_frame_shows_elapsed_and_warns_before_the_limit():
     assert stopwatch_rules.render_frame([], [], now=NOW, max_sec=SIX_H) == ""
 
 
+# ── 変異テストが教えた穴（出-ep 第 4 段・2026-12-11）──────────────────────────────────
+
+
+def test_elapsed_text_changes_units_exactly_at_the_edges():
+    t = stopwatch_rules.elapsed_text
+    assert [t(-5), t(0), t(59), t(60)] == ["0 秒", "0 秒", "59 秒", "1 分 0 秒"]
+    assert [t(3599), t(3600), t(7200)] == ["59 分 59 秒", "1 時間 0 分", "2 時間 0 分"]
+    assert [t(86399), t(86400), t(2 * 86400)] == ["23 時間 59 分", "1 日 0 時間", "2 日 0 時間"]
+
+
+def test_the_limit_warning_starts_at_thirty_minutes_and_never_says_zero():
+    def warn(left_sec):
+        row = _row(1, "お風呂", started=NOW - timedelta(seconds=SIX_H - left_sec))
+        return stopwatch_rules.render_frame([row], [], now=NOW, max_sec=SIX_H)
+
+    assert "あと 30 分で自動で止まる" in warn(30 * 60)
+    assert "自動で止まる" not in warn(30 * 60 + 1)
+    assert "あと 1 分で自動で止まる" in warn(90)
+    assert "あと 1 分で自動で止まる" in warn(1)
+    assert "自動で止まる" not in warn(0)  # 寿命に届いたら、もう言わない
+
+
+def test_a_stopped_watch_keeps_its_time_and_says_it_was_stopped():
+    stopped = _row(4, "散歩", started=NOW - timedelta(minutes=20), stopped=NOW)
+    assert stopwatch_rules.elapsed(stopped, NOW + timedelta(hours=1)) == timedelta(minutes=20)
+    text = stopwatch_rules.render_frame([], [stopped], now=NOW, max_sec=SIX_H)
+    assert "- id=4 散歩 は 0 分前に止めた（20 分 0 秒）" in text.splitlines()
+    assert "寿命" not in text
+
+
 # ── 器（実 DB）────────────────────────────────────────────────────────────
 
 

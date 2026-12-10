@@ -60,6 +60,47 @@ def test_the_frame_lists_the_next_alarms():
     assert text.startswith("[アラーム]") and "06:30" in text and "起こす" in text
 
 
+# ── 変異テストが教えた穴（出-ep 第 4 段・2026-12-11）──────────────────────────────────
+
+
+def test_the_edges_of_a_clock_time():
+    """0:00 と 23:59 は読む。24 時と 60 分は範囲外。「23 時半」は 23:30、「45 分半」は 75 分で範囲外。"""
+    tomorrow = NOW + timedelta(days=1)
+    assert alarm_rules.resolve_at("0:00", now=NOW) == tomorrow.replace(hour=0, minute=0)
+    assert alarm_rules.resolve_at("23:59", now=NOW) == NOW.replace(hour=23, minute=59)
+    assert alarm_rules.resolve_at("23時半", now=NOW) == NOW.replace(hour=23, minute=30)
+    for bad in ("24:00", "12:60", "12:45半"):
+        with pytest.raises(ValueError):
+            alarm_rules.resolve_at(bad, now=NOW)
+
+
+def test_a_time_equal_to_now_rings_tomorrow_and_seconds_are_dropped():
+    same = alarm_rules.resolve_at(f"{NOW:%H:%M}", now=NOW)  # いまちょうどの時刻は、もう過ぎた扱い
+    assert same == NOW + timedelta(days=1)
+    later = NOW.replace(second=30, microsecond=500)
+    due = alarm_rules.resolve_at("13:00", now=later)
+    assert (due.second, due.microsecond) == (0, 0)
+
+
+def test_the_frame_says_today_tomorrow_or_the_date_and_what_rang():
+    rows = [
+        {"id": 1, "label": "昼", "at": NOW.replace(hour=13)},
+        {"id": 2, "label": "朝", "at": (NOW + timedelta(days=1)).replace(hour=6)},
+        {"id": 3, "label": "旅", "at": (NOW + timedelta(days=3)).replace(hour=6)},
+    ]
+    fired = [{"id": 4, "label": "薬", "fired_at": NOW - timedelta(minutes=2)}]
+    assert alarm_rules.render_frame(rows, fired, now=NOW).splitlines() == [
+        "[アラーム]",
+        "- id=1 昼 今日 13:00 に鳴る",
+        "- id=2 朝 明日 06:00 に鳴る",
+        "- id=3 旅 09/21 06:00 に鳴る",
+        "- id=4 薬 は 2 分前に鳴った（もう止まっている）",
+    ]
+    just = [{"id": 5, "label": "薬", "fired_at": NOW}]
+    assert "は 0 分前に鳴った" in alarm_rules.render_frame([], just, now=NOW)
+    assert alarm_rules.render_frame([], [], now=NOW) == ""
+
+
 # ── 器（実 DB）────────────────────────────────────────────────────────────
 
 

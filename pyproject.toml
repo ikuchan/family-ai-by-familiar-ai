@@ -163,6 +163,8 @@ only_mutate = [
     "src/familiar_agent/core/silence_rules.py",
     "src/familiar_agent/core/holidays.py",
     "src/familiar_agent/core/timer_rules.py",
+    "src/familiar_agent/core/alarm_rules.py",
+    "src/familiar_agent/core/stopwatch_rules.py",
 ]
 pytest_add_cli_args_test_selection = [
     "tests/test_football_watch.py",
@@ -177,5 +179,18 @@ pytest_add_cli_args_test_selection = [
     "tests/test_wake_strictness.py",
     "tests/test_holidays_are_computed.py",
     "tests/test_timer_rules.py",
+    "tests/test_alarm.py",
+    "tests/test_stopwatch.py",
 ]
-pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "-x"]
+# 器のテストは DB が要るので、変異テストでは外す（DB なしでは変異と関係なく落ちる）
+# 名前が変わって外れなくなると、mutmut は変異の前の素の回し（failed to collect stats）で止まるので、黙って通りはしない
+pytest_add_cli_args = [
+    "-p",
+    "no:cacheprovider",
+    "-q",
+    "-x",
+    "--deselect",
+    "tests/test_alarm.py::test_the_store_adds_lists_fires_and_cancels",
+    "--deselect",
+    "tests/test_stopwatch.py::test_the_store_adds_stops_and_expires",
+]
