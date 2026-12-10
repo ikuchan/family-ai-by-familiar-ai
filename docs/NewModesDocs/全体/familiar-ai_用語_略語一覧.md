@@ -131,7 +131,8 @@
 | I | 入力の出どころ | input source | `core/wake_window.VoiceText`・`source_of`・`Trigger.source` | 会話入力が声（`voice`）かキーボード（`keyboard`）か。声の書き起こしは積むときに `VoiceText`、キーボードは `KeyText` の印が付き、どちらも**届いた時刻**を持つ（`arrived_at`・出-au）。印が無ければキーボードで、届いた時刻は読んだ時刻。 |
 | I | チェッカーの規則 | checker rules | `CHECKER_RULE_IDS` | 発話前の検査（Jev）に渡す規則の部分集合。文と機械の事実だけで反しているか言える 8 つ（`no-fake-perception`・`no-invented-knowledge`・`no-past-comparison-without-memory`・`memory-evidence-confidence`・`workspace-is-notes-not-script`・`no-raw-internal-metrics`・`no-tts-tags`・`no-claim-while-confirming`）。正本 `(rules …)` から `rules_for_checker()` が落として作る（出-n・2026-09-13。8 つめは出-ag-ろ・2026-09-21）。 |
 | I | 試合の取り先 | ESPN | ESPN | 米国のスポーツ放送局。サッカーの試合の結果、日程、順位を鍵なしの公開の取り口（非公式）で読む（知-by・2026-12-10）。`tools/football.py` の主の取り先。 |
-| I | 試合の予備の取り先 | API-Football | なし | 鍵の要るサッカーの試合の取り口。ESPN が読めないときの予備にする予定（知-by 段 3・未実装・本人が鍵を `.env` に置いてから）。 |
+| I | 試合の予備の取り先 | API-Football | `tools/football.py` | 鍵の要るサッカーの試合の取り口。ESPN が答えないときに、結果と日程だけを無料の枠（日本時間の昨日〜明日を日付で引く）で補う（知-by 段 3・2026-12-10）。鍵は `.env` の `API_FOOTBALL_KEY`。 |
+| I | 守るべき振る舞い | law | なし（出-eo で作る） | 設計文書から、実装とは別に書き起こした「どんな事象の列でも成り立つべきこと」（例：「分かったら知らせます」と約束しない）。事象の列を生成して実装に当て、破れたら最短の再現に縮める（出-eo・2026-12-10 新設）。コードから作った模型（`lean/PajuState.lean`）は、コードと突き合わせても循環してずれが出ないので law にしない。 |
 | MI／記憶モデル | MI（メンタルアイテム：Mental Item） | — | — | 記憶 O のレコード。基底 **PI＝emotion/drive**、**MI＝PI＋id/content/vector/supersedes/根づき**。timestamp は store メタdata。kind なし・意味は content→LLM 解釈（[D-MIモデル]・別紙 v2）。**実装クラス名は `MentalItem`**（`PrimitiveMentalItem` を継承し `id`／`content`／`vector`／`supersedes`／`根づき` を足す拡張クラス）。 |
 | MI／記憶モデル | 状態種別（廃止） | state_type | — | 〔**廃止**〕B 解体（[D-B分離]）。drive→PI.drive／mood→PI.emotion／norm・presence→T(G) private レジスタ。 |
 | MI／記憶モデル | 出所（廃止） | source | — | 〔**廃止**〕由来は content（PI か否かは取込時に解決済み・[D-MIモデル]）。 |
