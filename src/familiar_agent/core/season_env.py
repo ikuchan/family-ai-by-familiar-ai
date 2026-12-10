@@ -93,13 +93,23 @@ def last_term(today: date) -> str:
 
 
 def calendar_line(today: date) -> str:
-    """いまの暦の行。直前の節気と次の節気を言う。"""
+    """いまの暦の行。直前の節気と次の節気、今日が祝日ならその名前、次の祝日を言う。"""
     key = (today.month, today.day)
     last = _last(today)
     upcoming = [(m, d) for m, d, _ in SOLAR_TERMS if (m, d) > key]
     nxt = upcoming[0] if upcoming else (SOLAR_TERMS[0][0], SOLAR_TERMS[0][1])  # 年末は小寒
     now = f"今日は{_term(*last)}" if last == key else f"{_term(*last)}を過ぎたころ"
-    return f"{now}。次は{_term(*nxt)}。"
+    # 祝日（候補 2・2026-12-10）。暦や祝日の問いを検索に任せていたので、今日と次の祝日を計算して載せる。
+    from .holidays import RESTS, holiday_of, next_holiday
+
+    today_name = holiday_of(today)
+    day, name = next_holiday(today)
+    kind = "休日" if today_name in RESTS else "祝日"  # 振替休日は祝日と呼ばない
+    holiday = f"今日は{kind}（{today_name}）。" if today_name else ""
+    weekday = "月火水木金土日"[day.weekday()]
+    return (
+        f"{now}。次は{_term(*nxt)}。{holiday}次の祝日は{day.month}/{day.day}（{weekday}）{name}。"
+    )
 
 
 def check(env: SeasonEnv, *, material_ids: "set[str]") -> "str | None":

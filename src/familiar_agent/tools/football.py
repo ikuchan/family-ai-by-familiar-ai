@@ -184,9 +184,11 @@ class FootballTool:
             lines, note = await self._lines(target, kind, team, days, now, top)
             return lines, note, "ESPN"
         except Exception as e:
+            # 大会のコードは INFO 以上に出さない（家族が見ている大会が分かる・試験からも外した）。どれかは debug で見る。
+            logger.debug("サッカー：読めなかった対象のコード %s", target.league or target.team)
             logger.warning(
                 "サッカー：読めなかった（%s・%s・%s）",
-                target.league or "チーム",
+                "リーグ" if target.league else "チーム",
                 kind,
                 type(e).__name__,
                 exc_info=e,
@@ -211,7 +213,7 @@ class FootballTool:
         except Exception as e:
             logger.warning(
                 "サッカー：予備でも読めなかった（%s・%s・%s）",
-                target.league or "チーム",
+                "リーグ" if target.league else "チーム",
                 kind,
                 type(e).__name__,
                 exc_info=e,
@@ -220,7 +222,7 @@ class FootballTool:
         events = [fs.backup_event(fx) for fx in fixtures if fs.backup_matches(fx, target)]
         logger.info(
             "サッカー：予備で読んだ（%s・%s・%d 日・%d 試合）",
-            target.league or "チーム",
+            "リーグ" if target.league else "チーム",
             kind,
             len(want),
             len(events),

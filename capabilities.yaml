@@ -477,6 +477,8 @@ capabilities:
       If no page could be read, nothing is stored and the next REST pass tries again.
       Older than 7 days it is marked with its age; older than 30 days only the solar-term
       line remains. `/season clear` wipes it. Stored in `agent_state.season_env`.
+      The 暦 line also gives today's national holiday (or substitute holiday) and the next holiday's
+      date, weekday and name, computed in `core/holidays.py` (no lookup).
       Implemented in `core/season_env.py` and `loop/rest_season.py`.
     enabled: true
   - id: credit_alert

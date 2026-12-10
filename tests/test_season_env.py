@@ -29,16 +29,24 @@ GOOD = dict(
 
 
 def test_the_calendar_names_the_last_and_the_next_solar_term():
-    assert se.calendar_line(date(2026, 9, 26)) == "秋分（9/23）を過ぎたころ。次は寒露（10/8）。"
+    assert se.calendar_line(date(2026, 9, 26)) == (
+        "秋分（9/23）を過ぎたころ。次は寒露（10/8）。次の祝日は10/12（月）スポーツの日。"
+    )
 
 
 def test_the_calendar_says_today_on_the_day():
-    assert se.calendar_line(date(2026, 9, 23)) == "今日は秋分（9/23）。次は寒露（10/8）。"
+    assert se.calendar_line(date(2026, 9, 23)) == (
+        "今日は秋分（9/23）。次は寒露（10/8）。今日は祝日（秋分の日）。次の祝日は10/12（月）スポーツの日。"
+    )
 
 
 def test_the_calendar_wraps_around_the_new_year():
-    assert se.calendar_line(date(2027, 1, 2)) == "冬至（12/22）を過ぎたころ。次は小寒（1/6）。"
-    assert se.calendar_line(date(2026, 12, 30)) == "冬至（12/22）を過ぎたころ。次は小寒（1/6）。"
+    assert se.calendar_line(date(2027, 1, 2)) == (
+        "冬至（12/22）を過ぎたころ。次は小寒（1/6）。次の祝日は1/11（月）成人の日。"
+    )
+    assert se.calendar_line(date(2026, 12, 30)) == (
+        "冬至（12/22）を過ぎたころ。次は小寒（1/6）。次の祝日は1/1（金）元日。"
+    )  # 年をまたいで次の祝日を探す
 
 
 # ── 検査（通すかどうかは機械） ───────────────────────────────────────────
@@ -117,7 +125,9 @@ def test_after_thirty_days_only_the_calendar_is_given():
 
 def test_nothing_written_gives_only_the_calendar():
     text = se.render(None, today=date(2026, 9, 26))
-    assert text == "[いまの季節とまわり]\n- 暦：秋分（9/23）を過ぎたころ。次は寒露（10/8）。"
+    assert text == (
+        "[いまの季節とまわり]\n- 暦：秋分（9/23）を過ぎたころ。次は寒露（10/8）。次の祝日は10/12（月）スポーツの日。"
+    )
 
 
 # ── 置き場（テスト DB） ──────────────────────────────────────────────────
