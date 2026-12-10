@@ -71,8 +71,8 @@ def candidates(events: "list[dict]", now: datetime, *, team: str = "") -> "list[
             continue
         t = fs._kickoff(ev)
         state, _word = fs._status(ev)
-        if t is None or not ev.get("id"):
-            continue
+        if t is None or not ev.get("id") or t + KEEP <= now:
+            continue  # 始まって `KEEP` を過ぎた試合は見守れないので覚えない（覚えたと言ってすぐ捨てない・出-eo の law）
         if state == "in" or (state == "pre" and now - fs.KICKOFF_LAG <= t <= now + HORIZON):
             out.append({"id": str(ev["id"]), "kickoff": t.isoformat()})
     return out

@@ -153,3 +153,14 @@ voice    = ["openai-whisper", "sounddevice>=0.5.5", "soundfile>=0.13.1", "av>=14
 memo = [
     "peft>=0.13",
 ]
+
+# 変異テスト（出-ep・`設計方針_守るべき振る舞いの検証` §5）。DB を使わない純な部品と、それを確かめるテストに絞る。
+# 絞らずに回すと、`src/` 全体の変異ごとに一式を回し、何時間もかかる。部品を足すときは、両方の一覧に足す。
+[tool.mutmut]
+source_paths = ["src/"]
+only_mutate = ["src/familiar_agent/core/football_watch.py"]
+pytest_add_cli_args_test_selection = [
+    "tests/test_football_watch.py",
+    "tests/test_laws_of_the_football_watch.py",
+]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "-x"]
