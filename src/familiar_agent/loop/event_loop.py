@@ -434,6 +434,50 @@ class Trigger:
 _LOOKUP_LABEL = {"get_weather": "天気予報", "get_football": "サッカーの試合"}
 
 
+#: 家族を呼ぶ続柄の言葉（`_called_family`・出-er）。名前やあだ名は使わない（文の頭の言葉と重なりうる・見直しの指摘）。
+#: ひらがなの書き方は家の呼び名と重なりうるので置かない（git のファイルに家族の呼び名を書かない番人）。書き起こしは漢字で書く。
+_FAMILY_ROLES = (
+    "お母さん お父さん お兄ちゃん お姉ちゃん おじいちゃん おばあちゃん"
+    " ママ パパ にいに ねえね じいじ ばあば".split()
+)
+#: 窓の会話の最後のこの行数に、返事を待つパジュの言葉（問いかけ・頼み）があれば、続柄で呼んだ言葉もパジュへの返事でありうる
+#: ので Jev に聞く（`_called_family`）。
+_PAJU_SPOKE_LINES = 3
+#: 呼びかけの続柄のあとに続く印（`_called_family`）。
+_CALL_MARKS = ("、", ",", "，", "！", "!", "？", "?", " ", "　")
+
+
+def _talk_line_parts(line: str) -> "tuple[str, str]":
+    """窓の会話の 1 行（`- 時:分:秒 だれ：中身`）の、だれと中身。読めなければ空の組。"""
+    m = re.match(r"^- \S+ ([^：]*)：(.*)$", line)
+    return (m.group(1), m.group(2)) if m else ("", "")
+
+
+def _waits_for_reply(said: str) -> bool:
+    """パジュの言葉が返事を待つ形（問いかけ「…？」「…かな」「…の」、頼み「…て」「…ください」）か（`_called_family`）。"""
+    end = said.rstrip("。！!　 」』）)…♪〜～ー")
+    return end.endswith(
+        (
+            "？",
+            "?",
+            "て",
+            "てね",
+            "てよ",
+            "で",
+            "でね",
+            "でよ",
+            "ください",
+            "ちょうだい",
+            "くれる",
+            "か",
+            "かな",
+            "の",
+            "よね",
+            "でしょ",
+        )
+    )
+
+
 class InformationProcessing:
     """I：情報処理機構（Information-processing）。③ I 詳細図の器。
 
@@ -6289,11 +6333,56 @@ class InformationProcessing:
         送るのはその言葉・直前のやりとり（窓の会話の全部・`_recent_for_judges`）・顔ぶれ・ME.md の呼び名・声の似かた。ロボット宛ての確率が
         `jev_judges.ADDRESSEE_ROBOT_MIN` 未満なら宛てでない（真）。Jev が使えないときは受ける（偽）。
         """
+        called = self._called_family(trigger)
+        if called:
+            # 家族の話の途中で家族を続柄で呼んでからの頼みは、聞かずに宛てでない。jev-1.14.0 は「ママ、いま何時？」をパジュ宛てと
+            # 読み（8 回中 7 回）、問いの書き足しでは直らなかった（出-er・2026-12-10・本人「流れも見て直す」）。
+            logger.info(
+                "event-loop 家族を呼んだ言葉なので、パジュ宛てでない（%s・%d 字）",
+                called,
+                len(trigger.query or ""),
+            )
+            return True
         # 窓の会話かは、門で受けたときの番号で見る。判定するまでに窓が切れても、窓の会話で判定する。
         verdict = await self._ask_addressee(
             trigger, recent=self._recent_for_judges(trigger.window_session)
         )
         return verdict == jev_judges.NOT_TO_PAJU
+
+    def _called_family(self, trigger: "Trigger") -> str:
+        """窓の中の言葉が、家族を続柄（ママ・パパなど）で呼んでからの頼みなら、その続柄。でなければ空（出-er・本人「流れも見て直す」）。
+
+        次のすべてを満たすときだけ：文の頭（「ねえ」のあとでもよい）の続柄に読点・感嘆・空白が続き、そのあとに中身がある
+        （「ママ！」だけはパジュの問いへの答えにもなる）。パジュの呼び名（崩れた書き起こしも・続柄のすぐあとは 1 字違いも）を
+        含まない。窓の会話の最後の 3 行に、返事を待つパジュの言葉（問いかけ「…？」、頼み「…て」）が無い（パジュが問いかけた・
+        頼んだあとの「ママ、いいって！」は、あいだに 1〜2 行はさまっても、パジュへの返事でありうる。答えただけの「七時だよ」の
+        あとの家族の話は、待っていない）。名前やあだ名では見ない（「まあ」「なんか」のような文の頭の言葉と
+        重なりうる）。どれかが外れたら Jev に聞く。
+        """
+        from ..core.silence_rules import mentions_me, starts_like_me
+
+        text = trigger.query or ""
+        names = list(getattr(self._agent.config, "agent_names", None) or [])
+        if mentions_me(text, names):
+            return ""
+        if self._confirming() or getattr(self._paju(), "question", None) is not None:
+            return ""  # 確認・申し出・聞き返しの答えを待っている（窓の会話に問いの行が無いこともある・見直しの指摘）
+        talk = self._talk_of(trigger.window_session)
+        if talk is not None and any(
+            who.startswith(self._me()) and _waits_for_reply(said)
+            for who, said in map(_talk_line_parts, talk.lines[-_PAJU_SPOKE_LINES:])
+        ):
+            return ""
+        # 続柄は、呼びかけの語（ねえ）を削る前の文でも見る（「ねえね、…」の「ねえ」を削ると、続柄が消える・見直しの指摘）
+        heads = (text.lstrip(), re.sub(r"^\s*(ねえ|ねぇ|ね)?[、,，\s]*", "", text))
+        for head, role in ((h, r) for h in heads for r in _FAMILY_ROLES):
+            rest = head[len(role) :]
+            body = rest.strip("".join(_CALL_MARKS))
+            if head.startswith(role) and rest[:1] in _CALL_MARKS and body:
+                # 続柄のすぐあとが崩れたパジュの呼び名（1 字違い）なら、パジュを呼んでいる（「ママ、パチュー音楽かけて」）
+                after = re.sub(r"^(ねえ|ねぇ|ね|あのさ|あの)?[、,，\s]*", "", body)
+                return "" if starts_like_me(after, names) else role
+        return ""
 
     @staticmethod
     def _follows_tentative(at: float, tentative: "float | None") -> bool:

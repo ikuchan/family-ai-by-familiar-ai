@@ -158,3 +158,107 @@ def test_a_failing_name_lookup_is_unknown():
 
     ip._call_name_for = boom
     assert ip._voice_line(object()) == ""
+
+
+# ── 家族を続柄で呼んでからの頼みは、Jev に聞かずに宛てでない（出-er・2026-12-10・本人「流れも見て直す」） ─────────
+
+
+def _window(*lines):
+    """窓を開け、窓の会話に行を足した装置。Jev はいつもパジュ宛てと答える（呼ばれたら分かる）。"""
+    import time
+
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from tests.test_event_loop import _agent
+
+    a = _agent(stream_returns=[])
+    a.config.agent_names = ["パジュ"]
+    a._jev = _client(_robot(0.9))
+    ip = InformationProcessing(a)
+    ip._wake_window().open(time.monotonic())
+    ip._req.window_session = ip._wake_window().session
+    for who, text in lines:
+        ip._talk_line(ip._me() if who == "me" else who, text)
+    return ip, a
+
+
+def _between(ip, text):
+    from familiar_agent.loop.event_loop import Trigger
+
+    t = Trigger(kind="会話入力", query=text, source="voice", window_session=ip._req.window_session)
+    return asyncio.run(ip._between_family(t))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ママ、いま何時？",
+        "ねえパパ、音楽かけて",
+        "お兄ちゃん！タイマー見てきて",
+        "ママ、ジュース取って",  # 「ジュ」はパジュの呼び名ではない
+        "ママ、パジャマ取って",  # 最後の 1 音違いは、書き起こしの取り違えではない
+        "ねえね、タイマー見てきて",  # 続柄が「ねえ」で始まる
+    ],
+)
+def test_a_request_that_calls_a_family_member_is_not_for_paju(text):
+    """jev-1.14.0 は、家族の話の途中の「ママ、いま何時？」「パパ、音楽かけて」をパジュ宛てと読んだ（8 回中 7 回・境目 0.3 を
+    超えた）。問いの書き足しでは直らなかった（`設計方針_守るべき振る舞いの検証` §4.4）。「ジュース」はパジュの呼び名ではない。"""
+    ip, a = _window(
+        ("パパ", "パジュ、いま何時？"), ("me", "七時だよ"), ("ママ", "そろそろ夕飯にしようか")
+    )
+    assert _between(ip, text) is True
+    a._jev.ask.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("lines", "text"),
+    [
+        (
+            (("ママ", "そろそろ夕飯にしようか"),),
+            "ママ！",
+        ),  # 続柄だけ（パジュの問いへの一語の答えにもなる）
+        (
+            (("パパ", "パジュ、しりとり"), ("me", "だれと来たの？")),
+            "ママ、いっしょに来たよ",
+        ),  # パジュの言葉への返事
+        ((("パパ", "パジュ、お菓子食べていい？"), ("me", "ママに聞いてみて")), "ママ、いいって！"),
+        (
+            (("ママ", "そろそろ夕飯にしようか"),),
+            "ママ、パジュー音楽かけて",
+        ),  # 崩れた書き起こしの呼び名
+        (
+            (("ママ", "そろそろ夕飯にしようか"),),
+            "ママ、パチュー音楽かけて",
+        ),  # 続柄のすぐあとの 1 字違い
+        (
+            (("パパ", "パジュ、しりとり"), ("me", "だれと来たの？"), ("パパ", "ほら、答えて")),
+            "ママ、いっしょに来たよ",
+        ),  # パジュの問いのあとに 1 行はさまっても、まだ返事でありうる
+        (
+            (("パパ", "パジュ、お菓子食べていい？"), ("me", "ママに聞いてみてください。")),
+            "ママ、いいって！",
+        ),  # 丁寧な頼みも、返事を待つ形
+        (
+            (("ママ", "そろそろ夕飯にしようか"),),
+            "ママ、ねえパチュー、音楽かけて",
+        ),  # 呼びかけの語のあとの 1 字違い
+        (
+            (("パパ", "パジュ、お菓子食べていい？"), ("me", "ママに頼んで")),
+            "ママ、いいって！",
+        ),  # 濁った「…で」の頼みも、返事を待つ形
+        ((("ママ", "そろそろ夕飯にしようか"),), "ママがね、音楽かけてって"),  # 続柄が話に出るだけ
+        ((("ママ", "そろそろ夕飯にしようか"),), "まあ、いいや。音楽かけて"),
+    ],
+)
+def test_answers_to_paju_and_words_naming_paju_still_ask_jev(lines, text):
+    """**反証の側**：パジュの言葉の直後、続柄だけの一語、パジュの呼び名（崩れたものも）がある言葉は、いままでどおり Jev に聞く。"""
+    ip, a = _window(*lines)
+    assert _between(ip, text) is False
+    a._jev.ask.assert_awaited_once()
+
+
+def test_a_pending_confirm_keeps_the_answer_for_jev():
+    """**反証の側**：確認・申し出・聞き返しの答えを待っているあいだは、窓の会話に問いの行が無くても Jev に聞く（見直しの指摘）。"""
+    ip, a = _window(("ママ", "そろそろ夕飯にしようか"))
+    ip._confirming = lambda: True  # type: ignore[method-assign]
+    assert _between(ip, "ママ、かけていいって！") is False
+    a._jev.ask.assert_awaited_once()

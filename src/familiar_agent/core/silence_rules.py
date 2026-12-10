@@ -84,6 +84,46 @@ def names_me(utterance: str, names: "list[str] | tuple[str, ...]", *, fuzzy: boo
     return False
 
 
+def mentions_me(utterance: str, names: "list[str] | tuple[str, ...]") -> bool:
+    """発話の**どこかに**自分の名前があるか（`names_me` と同じゆるい読み・1 文字違いは許さない）。
+
+    窓の中で家族を呼んだ言葉に、崩れて書き起こされた自分の名前（「パジュー」）が入っていないかを見る（出-er・2026-12-10）。
+    1 文字違いを文のどこでも許すと、2 文字の窓が「ジュース」などに当たる（見直しの指摘）。
+    """
+    text = _loose(utterance)
+    return any(n and n in text for n in (_loose(raw) for raw in names))
+
+
+def starts_like_me(utterance: str, names: "list[str] | tuple[str, ...]") -> bool:
+    """発話が自分の名前に似た語で始まるか。3 文字以上の名前は、書き起こしが取り違える音（し⇔ち など）の 1 文字の置き換えまで
+    許す（「パチュー」）。
+
+    `names_me` と違い、1 文字の抜け・足しも、ほかの音の置き換えも許さない。家族を呼んだ言葉の続きでは、2 文字の「じゅ」
+    （「ジュース」）や、最後の 1 音違い（「パジャマ」）まで当たってしまう（出-er・見直しの指摘）。
+    """
+    text = _head(_loose(utterance))
+    for raw in names:
+        n = _loose(raw)
+        if n and (
+            text.startswith(n)
+            or (len(n) >= 3 and len(text) >= len(n) and _confused_once(text[: len(n)], n))
+        ):
+            return True
+    return False
+
+
+#: 書き起こしが取り違える音の組（ゆるい読みのあと・濁点と小書きは落ちている）。「パジュ」を「パチュー」と書いた（2026-09-17）。
+_CONFUSED = frozenset(
+    {("し", "ち"), ("ち", "し"), ("し", "ひ"), ("ひ", "し"), ("ち", "つ"), ("つ", "ち")}
+)
+
+
+def _confused_once(a: str, b: str) -> bool:
+    """同じ長さの 2 語が、取り違える音の組（`_CONFUSED`）の置き換え 1 つだけで一致するか。"""
+    diff = [(x, y) for x, y in zip(a, b) if x != y]
+    return len(diff) == 1 and diff[0] in _CONFUSED
+
+
 def _one_insertion_apart(a: str, b: str) -> bool:
     """長さが 1 違う 2 語が、1 文字の挿入だけで一致するか。"""
     if len(a) > len(b):
