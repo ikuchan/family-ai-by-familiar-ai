@@ -39,3 +39,7 @@ MUSIC.md
 
 # 人の検出のモデル（ultralytics が無ければ取ってくる・5.6 MB）
 *.pt
+
+# 性質テストの例の置き場と、変異テストの作業場（出-eo・出-ep）
+.hypothesis/
+mutants/

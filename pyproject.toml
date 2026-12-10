@@ -144,6 +144,8 @@ dev      = [
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.3.0",
     "vulture>=2.14",
+    "hypothesis>=6.168.5",
+    "mutmut>=3.10.0",
 ]
 gui      = ["PySide6>=6.7.0", "qasync>=0.27.0"]
 camera   = ["opencv-python>=4.00", "onvif-zeep-async>=4.0.0", "Pillow>=10.0.0", "zeroconf>=0.132.2"]

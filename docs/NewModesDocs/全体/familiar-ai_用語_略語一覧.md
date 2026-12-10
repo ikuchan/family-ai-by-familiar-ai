@@ -133,6 +133,9 @@
 | I | 試合の取り先 | ESPN | ESPN | 米国のスポーツ放送局。サッカーの試合の結果、日程、順位を鍵なしの公開の取り口（非公式）で読む（知-by・2026-12-10）。`tools/football.py` の主の取り先。 |
 | I | 試合の予備の取り先 | API-Football | `tools/football.py` | 鍵の要るサッカーの試合の取り口。ESPN が答えないときに、結果と日程だけを無料の枠（日本時間の昨日〜明日を日付で引く）で補う（知-by 段 3・2026-12-10）。鍵は `.env` の `API_FOOTBALL_KEY`。 |
 | I | 守るべき振る舞い | law | なし（出-eo で作る） | 設計文書から、実装とは別に書き起こした「どんな事象の列でも成り立つべきこと」（例：「分かったら知らせます」と約束しない）。事象の列を生成して実装に当て、破れたら最短の再現に縮める（出-eo・2026-12-10 新設）。コードから作った模型（`lean/PajuState.lean`）は、コードと突き合わせても循環してずれが出ないので law にしない。 |
+| I | 性質テストの道具 | Hypothesis | dev の依存 | 生成した入力で性質を確かめ、破れた入力を自動で最短に縮める Python の道具（出-eo・2026-12-10 本人の承認）。 |
+| I | 変異テストの道具 | mutmut | dev の依存 | コードを少しずつ変えた変異を作り、テストが捕まえるかを数える Python の道具（出-ep・2026-12-10 本人の承認）。 |
+| I | TanStack Oracles | TanStack Oracles | なし | law を平文で書き、変更の列を生成して本物に流し、失敗を最短に縮め、わざと壊して検査の歯を確かめ、変異で穴を探す、検証の進め方（出-eo〜出-es が倣った型）。 |
 | MI／記憶モデル | MI（メンタルアイテム：Mental Item） | — | — | 記憶 O のレコード。基底 **PI＝emotion/drive**、**MI＝PI＋id/content/vector/supersedes/根づき**。timestamp は store メタdata。kind なし・意味は content→LLM 解釈（[D-MIモデル]・別紙 v2）。**実装クラス名は `MentalItem`**（`PrimitiveMentalItem` を継承し `id`／`content`／`vector`／`supersedes`／`根づき` を足す拡張クラス）。 |
 | MI／記憶モデル | 状態種別（廃止） | state_type | — | 〔**廃止**〕B 解体（[D-B分離]）。drive→PI.drive／mood→PI.emotion／norm・presence→T(G) private レジスタ。 |
 | MI／記憶モデル | 出所（廃止） | source | — | 〔**廃止**〕由来は content（PI か否かは取込時に解決済み・[D-MIモデル]）。 |
