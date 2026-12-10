@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any
 
 from ..core.completion_kind import is_spent
+from ..core.tool_gate import PERSONAL_PREFIXES, personal_action
 from .arbiter import CONFIRM_QUERY
 
 # ループの記録と同じ名前で書く（`iteration.py` と同じ。試験は `caplog` をこの名前で絞って見る）。
@@ -139,12 +140,9 @@ _MCP_LOOKUPS: dict[str, tuple[str, str]] = {
     "vault": ("ask_vault_", "記録に「{query}」を聞く"),
 }
 # 名前に持ち主の英字が付く道具（個人ティア）の頭と、その動作名。話者ゲート（`_gated`）が本人以外を落とす。
-_PERSONAL_PREFIXES = {"ask_vault_": "vault", "get_journal_": "journal"}
-
-
-def _personal_action(name: str) -> str:
-    """持ち主の英字が付いた道具名なら動作名（`ask_vault_ichiro` → `vault`）。違えば空。"""
-    return next((a for p, a in _PERSONAL_PREFIXES.items() if name.startswith(p)), "")
+# MCP の口のログでも使うので `core/tool_gate` に置く（出-es）。
+_PERSONAL_PREFIXES = PERSONAL_PREFIXES
+_personal_action = personal_action
 
 
 # 調べる動作＝結果が後の反復に届くもの。投げたらその反復は終わる。

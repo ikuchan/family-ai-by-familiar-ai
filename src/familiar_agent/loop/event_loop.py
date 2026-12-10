@@ -1792,7 +1792,7 @@ class InformationProcessing:
             if recovered:
                 logger.info(
                     "event-loop 主LLM が道具呼び出しを文で書いたので拾い直す：%s",
-                    "/".join(tc.name for tc in recovered),
+                    "/".join(_action_family(tc.name) for tc in recovered),
                 )
                 result = replace(result, stop_reason="tool_use", text="", tool_calls=recovered)
         return result
@@ -1817,7 +1817,7 @@ class InformationProcessing:
             # **思わぬ例外でも完了を必ず届ける**（出-dd）。届かないと飛行中のまま残り、待ちの電子音と、電子音のあいだ声を
             # 聞かない状態が続く（音楽・範囲を広げる道具には受け口が無かった）。道具が済んだ後の段（確認の問いを言うなど）で
             # 落ちることもあるので、「使えなかった」とは言わず、できたかは分からないと届ける。
-            logger.exception("event-loop %s の実行に失敗: %s", action, e)
+            logger.exception("event-loop %s の実行に失敗: %s", _action_family(action), e)
             self._triggers.put_nowait(
                 Trigger(
                     kind="完了",
@@ -1832,7 +1832,7 @@ class InformationProcessing:
             # 入力も残す（`days=2`・`query=…`）。無いと「何で呼んだか」が後から分からない。
             logger.info(
                 "event-loop 調べもの %s %.2f 秒：%s（%s）",
-                action,
+                _action_family(action),  # 個人の道具は持ち主の英字を出さない（出-es）
                 time.monotonic() - started,
                 chars(query),
                 # 数と真偽はそのまま、言葉は字数だけ（家族の言葉を出さない・出-dn）。
@@ -1991,7 +1991,7 @@ class InformationProcessing:
         # 確認待ちを作り直したうえで「セットしました」と言った（実機 17:34・掛かっていない）。
         if self._home_only(action):
             # 主LLM が定義に無い名前で呼んでも、家で音が出る道具は端末の求めでは使わない（端-b 段 1-ろ-2）
-            logger.info("event-loop 端末の求めなので %s は使わない", action)
+            logger.info("event-loop 端末の求めなので %s は使わない", _action_family(action))
             self._triggers.put_nowait(
                 Trigger(
                     kind="完了",
@@ -2162,12 +2162,14 @@ class InformationProcessing:
                 if not ok:
                     # 生の文（`TypeError …`）は対処できる情報ではない。ログにだけ残し、
                     # 人へは「道具が使えなかった」だけを運ぶ（出-o）。
-                    logger.warning("event-loop %s が使えなかった：%s", tool_name, chars(out))
+                    logger.warning(
+                        "event-loop %s が使えなかった：%s", _action_family(tool_name), chars(out)
+                    )
                     out, failed = f"「{query}」は道具が使えず失敗した", True
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
-                logger.exception("event-loop %s の実行に失敗: %s", tool_name, e)
+                logger.exception("event-loop %s の実行に失敗: %s", _action_family(tool_name), e)
                 out, failed = f"「{query}」は道具が使えず失敗した", True
             self._triggers.put_nowait(
                 Trigger(
@@ -4711,7 +4713,7 @@ class InformationProcessing:
             self._start_lookup(
                 utterance or self._req.cue, dict(lookup_tc.input), action=lookup_tc.name
             )
-            logger.info("event-loop 出力=%s（続きは完了で起きる）", lookup_tc.name)
+            logger.info("event-loop 出力=%s（続きは完了で起きる）", _action_family(lookup_tc.name))
             if speak_now:
                 await self._say_on_the_way(so_far, decision)
             return ""

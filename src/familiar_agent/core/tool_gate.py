@@ -13,6 +13,19 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+#: 名前に持ち主の英字が付く道具（個人ティア）の頭と、その動作名。英字は家族の名前なので、ログには動作名を出す（出-es）。
+PERSONAL_PREFIXES = {"ask_vault_": "vault", "get_journal_": "journal"}
+
+
+def personal_action(name: str) -> str:
+    """持ち主の英字が付いた道具名なら動作名（`ask_vault_<英字>` → `vault`）。違えば空。"""
+    return next((a for p, a in PERSONAL_PREFIXES.items() if name.startswith(p)), "")
+
+
+def shown_tool(name: str) -> str:
+    """ログに出す道具の名前。個人の道具は動作名にし、ほかはそのまま（出-es）。"""
+    return personal_action(name) or name
+
 
 def gate_personal_tools(defs: list[dict], *, speaker: str, members: list[dict]) -> list[dict]:
     """個人ティアの道具を、その人が話しているときだけ残す。家族ティアはそのまま。"""

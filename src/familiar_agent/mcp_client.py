@@ -44,6 +44,7 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
 from .core.redact import chars
+from .core.tool_gate import shown_tool
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,7 @@ class MCPClientManager:
                 existing = self._tool_router[tool_name]
                 logger.warning(
                     "MCP tool name collision: '%s' provided by both '%s' and '%s'; '%s' wins",
-                    tool_name,
+                    shown_tool(tool_name),  # 持ち主の英字を出さない（出-es）
                     existing,
                     name,
                     existing,
@@ -374,18 +375,20 @@ class MCPClientManager:
                 tool_input["time_range"] = _time_range_map[tool_input["time_range"]]
 
         _call_timeout = call_timeout_for(tool_name)
+        # ログには個人の道具の持ち主の英字（家族の名前）を出さず、動作名にする（出-es）
+        shown = shown_tool(tool_name)
         try:
             result = await asyncio.wait_for(
                 session.call_tool(tool_name, arguments=tool_input),
                 timeout=_call_timeout,
             )
         except asyncio.TimeoutError:
-            logger.warning("MCP tool '%s' call timed out after %.0fs", tool_name, _call_timeout)
+            logger.warning("MCP tool '%s' call timed out after %.0fs", shown, _call_timeout)
             return CallResult(
                 f"MCP tool '{tool_name}' timed out after {_call_timeout:.0f}s", None, False
             )
         except Exception as e:
-            logger.warning("MCP tool '%s' session error, attempting reconnect: %s", tool_name, e)
+            logger.warning("MCP tool '%s' session error, attempting reconnect: %s", shown, e)
             reconnected = await self._reconnect_server(server_name)
             if not reconnected:
                 return CallResult(f"MCP tool '{tool_name}' error: {e}", None, False)
@@ -399,7 +402,7 @@ class MCPClientManager:
                     timeout=_call_timeout,
                 )
             except Exception as e2:
-                logger.warning("MCP tool '%s' retry failed: %s", tool_name, e2)
+                logger.warning("MCP tool '%s' retry failed: %s", shown, e2)
                 return CallResult(f"MCP tool '{tool_name}' error: {e2}", None, False)
 
         # Extract text and optional image from content blocks
@@ -421,5 +424,5 @@ class MCPClientManager:
         # サーバー側の失敗（`isError`）。本文はサーバーが書いた失敗の説明である。
         is_error = bool(getattr(result, "isError", False))
         if is_error:
-            logger.warning("MCP tool '%s' returned isError: %s", tool_name, chars(text))
+            logger.warning("MCP tool '%s' returned isError: %s", shown, chars(text))
         return CallResult(text, image_b64, not is_error)

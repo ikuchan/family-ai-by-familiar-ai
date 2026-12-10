@@ -238,7 +238,7 @@ flowchart TD
   O -->|7| GMD
   O -->|1| RES
   O -->|6| W
-  RES -->|18| CORE
+  RES -->|19| CORE
   RES -->|1| GMD
   RES -->|1| W
   REST -->|8| C
