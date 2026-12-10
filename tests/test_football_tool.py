@@ -40,8 +40,18 @@ def _row_line(rank, name):
     return f"- {rank} 位 {name} 勝ち点 30（15 試合 9 勝 3 分 3 敗）"
 
 
-def _tool(pages, *, me=ME):
+def _tool(pages, *, me=ME, key="", backup=None):
     asked: list[str] = []
+    backup_asked: list[str] = []
+
+    async def fetch_backup(url, k):
+        backup_asked.append(url)
+        for day, page in (backup or {}).items():
+            if day in url:
+                if isinstance(page, Exception):
+                    raise page
+                return page
+        return {"response": []}
 
     async def fetch(url):
         asked.append(url)
@@ -52,7 +62,15 @@ def _tool(pages, *, me=ME):
                 return page
         return {}
 
-    return FootballTool(me_md=lambda: me, now=lambda: NOW, fetch_json=fetch), asked
+    tool = FootballTool(
+        me_md=lambda: me,
+        now=lambda: NOW,
+        fetch_json=fetch,
+        backup_key=lambda: key,
+        fetch_backup=fetch_backup,
+    )
+    tool.backup_asked = backup_asked  # type: ignore[attr-defined]
+    return tool, asked
 
 
 def _call(tool, **inp):
@@ -452,3 +470,137 @@ def test_the_arbiter_path_keeps_the_input_and_a_second_kind_is_a_new_lookup():
     assert actions._query_label("get_football", {"kind": "結果"}) != actions._query_label(
         "get_football", d.tool_input
     )
+
+
+# ── 段 3：ESPN が答えないときの予備（API-Football・無料は昨日〜明日の日付で引くだけ）────────────
+
+ME_B = "## 見ているサッカー\n\n- 一のリーグ：aaa.1 予備 7\n- 代表：チーム 1 予備 9\n"
+
+
+def _fx(ts, short, home, away, hid, aid, hg, ag, league=7, elapsed=None):
+    return {
+        "fixture": {"timestamp": ts, "status": {"short": short, "elapsed": elapsed}},
+        "league": {"id": league},
+        "teams": {"home": {"id": hid, "name": home}, "away": {"id": aid, "name": away}},
+        "goals": {"home": hg, "away": ag},
+    }
+
+
+# 2026-12-09T17:45Z（日本時間 12/10 02:45）
+TS = 1796838300
+
+
+def test_the_backup_number_is_read_from_me_md():
+    from familiar_agent.core import football_sources as fs
+
+    assert fs.targets_of(ME_B) == [
+        fs.Target("一のリーグ", league="aaa.1", backup="7"),
+        fs.Target("代表", team="1", backup="9"),
+    ]
+
+
+def test_when_espn_does_not_answer_the_backup_gives_the_results():
+    day = {"response": [_fx(TS, "FT", "チームA", "チームB", 1, 2, 2, 1)]}
+    tool, _ = _tool(
+        {"scoreboard": TimeoutError()},
+        me=ME_B,
+        key="k",
+        backup={"2026-12-10": day},
+    )
+    text, ok = _call(tool, target="一のリーグ", kind="結果")
+    assert ok and "12/10（木）02:45 試合終了 チームA 2-1 チームB" in text
+    assert "API-Football" in text  # 出典に予備を書く
+    # 予備は昨日〜明日の日付で引くだけ（無料の枠）。結果の 3 日は昨日と今日だけを引く
+    assert all(("2026-12-09" in u) or ("2026-12-10" in u) for u in tool.backup_asked)
+
+
+def test_the_backup_reads_each_day_once_for_every_target():
+    """対象が 2 つでも、同じ日は 1 回だけ引く（1 日 100 回の枠）。代表はチームの番号で選ぶ。"""
+    day = {
+        "response": [
+            _fx(TS, "FT", "チームA", "チームB", 1, 2, 2, 1),
+            _fx(TS, "FT", "代表A", "代表B", 9, 8, 0, 0, league=99),
+        ]
+    }
+    tool, _ = _tool(
+        {"scoreboard": TimeoutError(), "teams/1": TimeoutError()},
+        me=ME_B,
+        key="k",
+        backup={"2026-12-10": day, "2026-12-09": {"response": []}},
+    )
+    text, ok = _call(tool, kind="結果")
+    assert ok and "チームA 2-1 チームB" in text and "代表A 0-0 代表B" in text
+    assert sorted(tool.backup_asked) == sorted(set(tool.backup_asked))
+
+
+def test_without_a_key_or_a_backup_number_espn_failing_is_a_failure():
+    """**反証の側**：鍵が無い・予備の番号が無ければ、いままでどおり読めなかったと返す。"""
+    tool, _ = _tool({"scoreboard": TimeoutError()}, me=ME_B)
+    assert not _call(tool, target="一のリーグ", kind="結果")[1]
+    tool, _ = _tool({"scoreboard": TimeoutError()}, key="k")  # ME の行に予備が無い
+    assert not _call(tool, target="一のリーグ", kind="結果")[1]
+    assert tool.backup_asked == []
+
+
+def test_standings_and_far_fixtures_have_no_backup():
+    """無料の枠では順位も先の日程も取れない。予備に聞かずに、読めなかったと返す。"""
+    tool, _ = _tool({"standings": TimeoutError()}, me=ME_B, key="k")
+    assert not _call(tool, target="一のリーグ", kind="順位")[1]
+    assert tool.backup_asked == []
+
+
+def test_backup_statuses_become_the_same_words():
+    from familiar_agent.core import football_sources as fs
+
+    evs = [
+        fs.backup_event(_fx(TS, "2H", "A", "B", 1, 2, 1, 0, elapsed=63)),
+        fs.backup_event(_fx(TS, "PST", "C", "D", 3, 4, None, None)),
+        fs.backup_event(_fx(TS + 86400, "TBD", "E", "F", 5, 6, None, None)),
+        fs.backup_event(_fx(TS, "SUSP", "G", "H", 7, 8, 1, 1)),
+    ]
+    got = fs.match_lines(evs, kind="結果", now=NOW, days=3)
+    assert any("試合中 63' A 1-0 B" in x for x in got)
+    assert any("中断 G 1-1 H" in x for x in got)
+    fix = fs.match_lines(evs, kind="日程", now=NOW.replace(hour=1), days=7)
+    assert any("延期 C 対 D" in x for x in fix)
+    assert any("時刻未定 予定 E 対 F" in x for x in fix)
+
+
+def test_backup_review_points():
+    """見直しの指摘：予備の失敗をログに残す・チームは 5 試合まで・予備：7 も読む・日時の無い試合とハーフタイム。"""
+    from familiar_agent.core import football_sources as fs
+
+    assert fs.targets_of("## 見ているサッカー\n- 一のリーグ：aaa.1 予備：7\n")[0].backup == "7"
+    assert (
+        fs.match_lines(
+            [fs.backup_event(_fx(None, "FT", "A", "B", 1, 2, 1, 0))], kind="結果", now=NOW, days=0
+        )
+        == []
+    )
+    (ht,) = fs.match_lines(
+        [fs.backup_event(_fx(TS, "HT", "A", "B", 1, 2, 1, 0, elapsed=45))],
+        kind="結果",
+        now=NOW,
+        days=3,
+    )
+    assert "ハーフタイム" in ht and "45'" not in ht
+    many = {
+        "response": [_fx(TS - k * 600, "FT", f"代表{k}", "代表Z", 9, 8, 1, 0) for k in range(7)]
+    }
+    tool, _ = _tool({"teams/1": TimeoutError()}, me=ME_B, key="k", backup={"2026-12-10": many})
+    text, ok = _call(tool, target="代表", kind="結果")
+    assert ok and sum(1 for x in text.splitlines() if "試合終了" in x) == 5
+
+
+def test_a_backup_refusal_is_logged_without_the_key(caplog):
+    tool, _ = _tool(
+        {"scoreboard": TimeoutError()},
+        me=ME_B,
+        key="ひみつのかぎ",
+        backup={"2026-12-10": {"errors": {"requests": "limit"}}},
+    )
+    with caplog.at_level(logging.WARNING):
+        text, ok = _call(tool, target="一のリーグ", kind="結果")
+    assert not ok
+    assert "予備でも読めなかった" in caplog.text and "requests" in caplog.text
+    assert "ひみつのかぎ" not in caplog.text

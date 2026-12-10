@@ -36,6 +36,8 @@ class Target:
     name: str
     league: str = ""
     team: str = ""
+    #: 予備の取り先（API-Football）での番号。リーグ戦なら大会の、チームならチームの番号（段 3・仮）。無ければ予備を使わない。
+    backup: str = ""
 
 
 def targets_of(me_md: str) -> "list[Target]":
@@ -51,12 +53,16 @@ def targets_of(me_md: str) -> "list[Target]":
             continue
         name, sep, code = line.lstrip("-").strip().replace(":", "：", 1).partition("：")
         name, code = name.strip(), code.strip().lower()
+        code, _, backup = code.partition("予備")
+        code, backup = code.strip(), backup.strip()
+        backup = backup.lstrip("：: ")
+        backup = backup if backup.isdigit() else ""
         if not sep or not name:
             continue
         if _LEAGUE.match(code):
-            out.append(Target(name, league=code))
+            out.append(Target(name, league=code, backup=backup))
         elif m := _TEAM.match(code):
-            out.append(Target(name, team=m.group(1)))
+            out.append(Target(name, team=m.group(1), backup=backup))
     return out
 
 
@@ -209,4 +215,101 @@ def standing_lines(data: "dict[str, Any]", *, top: int, team: str = "") -> "list
                 f"（{_stat(e, 'gamesPlayed')} 試合 {_stat(e, 'wins')} 勝 {_stat(e, 'ties')} 分 "
                 f"{_stat(e, 'losses')} 敗）"
             )
+    return out
+
+
+# ── 予備の取り先（API-Football・段 3）──────────────────────────────────
+
+#: 予備の取り先の試合の状態（`fixture.status.short`）→ ESPN の形（`state`, 状態の名前）。無いものは予定として読む。
+_BACKUP_STATUS = {
+    "NS": ("pre", ""),
+    "TBD": ("pre", ""),
+    "1H": ("in", ""),
+    "HT": ("in", ""),
+    "2H": ("in", ""),
+    "ET": ("in", ""),
+    "BT": ("in", ""),
+    "P": ("in", ""),
+    "LIVE": ("in", ""),
+    "FT": ("post", ""),
+    "AET": ("post", ""),
+    "PEN": ("post", ""),
+    "AWD": ("post", ""),
+    "WO": ("post", ""),
+    "PST": ("post", "STATUS_POSTPONED"),
+    "CANC": ("post", "STATUS_CANCELED"),
+    "ABD": ("post", "STATUS_ABANDONED"),
+    "SUSP": ("in", "STATUS_SUSPENDED"),
+    "INT": ("in", "STATUS_SUSPENDED"),
+}
+#: 無料の枠で引ける日（日本時間の昨日・今日・明日）。
+BACKUP_SPAN_DAYS = 1
+
+
+def backup_event(fx: dict) -> dict:
+    """予備の取り先の 1 試合を、ESPN の試合の形にする（並べるのは `match_lines` に任せる）。"""
+    f = fx.get("fixture") or {}
+    st = f.get("status") or {}
+    short = str(st.get("short") or "")
+    state, name = _BACKUP_STATUS.get(short, ("pre", ""))
+    if not f.get("timestamp"):
+        return {}  # 日時の無い試合は並べない（ESPN の道と同じく `_kickoff` が None になる）
+    t = datetime.fromtimestamp(int(f["timestamp"]), timezone.utc)
+    teams, goals = fx.get("teams") or {}, fx.get("goals") or {}
+
+    def side(where: str) -> dict:
+        g = goals.get(where)
+        return {
+            "homeAway": where,
+            "team": {"displayName": str((teams.get(where) or {}).get("name") or "")},
+            "score": "" if g is None else str(g),
+        }
+
+    elapsed = st.get("elapsed")
+    return {
+        "date": t.strftime("%Y-%m-%dT%H:%MZ"),
+        "competitions": [
+            {
+                "timeValid": short != "TBD",
+                "status": {
+                    "type": {"state": state, "name": name},
+                    # ハーフタイムは「試合中 45'」と言わない（見直しの指摘）。
+                    "displayClock": (
+                        "ハーフタイム"
+                        if short in ("HT", "BT")
+                        else f"{elapsed}'"
+                        if state == "in" and elapsed
+                        else ""
+                    ),
+                },
+                "competitors": [side("home"), side("away")],
+            }
+        ],
+    }
+
+
+def backup_matches(fx: dict, target: Target) -> bool:
+    """予備の取り先の試合が、この対象のものか（リーグ戦は大会の番号、チームは両チームの番号で見る）。"""
+    if not target.backup:
+        return False
+    if target.league:
+        return str((fx.get("league") or {}).get("id")) == target.backup
+    teams = fx.get("teams") or {}
+    return target.backup in {str((teams.get(w) or {}).get("id")) for w in ("home", "away")}
+
+
+def backup_days(kind: str, now: datetime, days: int) -> "list[str]":
+    """予備で引く日（日本時間の `YYYY-MM-DD`）。窓と、無料の枠（昨日〜明日）の重なりだけ。"""
+    today = now.astimezone(JST).replace(hour=0, minute=0, second=0, microsecond=0)
+    start, end = window(kind, now, days)
+    out: list[str] = []
+    for k in range(-BACKUP_SPAN_DAYS, BACKUP_SPAN_DAYS + 1):
+        d = today + timedelta(days=k)
+        if start is not None and d + timedelta(days=1) <= start:
+            continue
+        if end is not None and d >= end:
+            continue
+        if kind == "結果" and d > now:
+            continue
+        out.append(f"{d:%Y-%m-%d}")
     return out

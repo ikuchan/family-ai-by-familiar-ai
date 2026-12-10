@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -34,6 +35,8 @@ STANDING_TOP_ALL = 5
 _HEADERS = {"User-Agent": "Mozilla/5.0"}
 _SITE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 _STANDINGS = "https://site.api.espn.com/apis/v2/sports/soccer"
+#: 予備の取り先（API-Football・鍵あり）。無料の枠は日付で引くだけ、日本時間の昨日〜明日（2026-12-10 に確かめた）。
+_BACKUP = "https://v3.football.api-sports.io"
 KINDS = ("結果", "日程", "順位")
 _WEEKDAY = "月火水木金土日"
 
@@ -81,10 +84,15 @@ class FootballTool:
         me_md: Callable[[], str],
         now: "Callable[[], datetime] | None" = None,
         fetch_json: "Callable[[str], Any] | None" = None,
+        backup_key: "Callable[[], str] | None" = None,
+        fetch_backup: "Callable[[str, str], Any] | None" = None,
     ) -> None:
         self._me_md = me_md  # 対象は `ME.md` の「見ているサッカー」から（読み直しにも付いていく）
         self._now = now or (lambda: datetime.now(fs.JST))
         self._fetch_json = fetch_json or _get_json
+        # 予備の取り先（API-Football・段 3）の鍵は資格情報なので `.env`。無ければ予備を使わない。
+        self._backup_key = backup_key or (lambda: os.environ.get("API_FOOTBALL_KEY", "").strip())
+        self._fetch_backup = fetch_backup or _get_backup_json
 
     def targets(self) -> "list[fs.Target]":
         return fs.targets_of(self._me_md())
@@ -126,23 +134,20 @@ class FootballTool:
         top = STANDING_TOP if len(chosen) == 1 else STANDING_TOP_ALL
         now = self._now()
         started = time.monotonic()
+        days_read: "dict[str, asyncio.Task[Any]]" = {}  # 予備は同じ日を 1 回だけ引く（1 日 100 回の枠）
         got = await asyncio.gather(
-            *(self._lines(t, kind, team, days, now, top) for t in chosen), return_exceptions=True
+            *(self._read(t, kind, team, days, now, top, days_read) for t in chosen),
+            return_exceptions=True,
         )
         body: list[str] = []
         read = 0
+        sources: set[str] = set()
         for t, g in zip(chosen, got):
             if isinstance(g, BaseException):
-                logger.warning(
-                    "サッカー：読めなかった（%s・%s・%s）",
-                    t.league or "チーム",
-                    kind,
-                    type(g).__name__,
-                    exc_info=g,
-                )
                 body += [f"{t.name}の{kind}", "- 読めなかった（取り先が答えない）"]
                 continue
-            lines, note = g
+            lines, note, source = g
+            sources.add(source)
             if kind == "順位" and not lines:
                 # 順位の行が 1 つも無い（代表・クラブ、取り先の形が変わった）は、読めたことにしない（見直しの指摘）。
                 body += [f"{t.name}の{kind}{note}", "- 順位を読めなかった"]
@@ -160,9 +165,79 @@ class FootballTool:
             return "試合の情報を読めなかった（取り先が答えない）", False
         head = [
             f"【いま】{now:%Y-%m-%d}（{_WEEKDAY[now.weekday()]}）{now:%H:%M}",
-            f"【出典】ESPN（{now:%H:%M} に取得・時刻は日本時間）",
+            f"【出典】{'・'.join(sorted(sources))}（{now:%H:%M} に取得・時刻は日本時間）",
         ]
         return "\n".join(head + body), True
+
+    async def _read(
+        self,
+        target: fs.Target,
+        kind: str,
+        team: str,
+        days: int,
+        now: datetime,
+        top: int,
+        days_read: "dict[str, asyncio.Task[Any]]",
+    ) -> "tuple[list[str], str, str]":
+        """（行, 添え書き, 出典）。ESPN が答えなければ、結果と日程だけ予備の取り先で補う（段 3）。"""
+        try:
+            lines, note = await self._lines(target, kind, team, days, now, top)
+            return lines, note, "ESPN"
+        except Exception as e:
+            logger.warning(
+                "サッカー：読めなかった（%s・%s・%s）",
+                target.league or "チーム",
+                kind,
+                type(e).__name__,
+                exc_info=e,
+            )
+            key = self._backup_key()
+            want = fs.backup_days(kind, now, 0 if target.team else days)
+            if kind == "順位" or not key or not target.backup or not want:
+                raise
+        try:
+            fixtures: list[dict] = []
+            for day in want:
+                if day not in days_read:
+                    url = f"{_BACKUP}/fixtures?date={day}&timezone=Asia/Tokyo"
+                    days_read[day] = asyncio.ensure_future(self._fetch_backup(url, key))
+                data = await days_read[day]
+                if (data or {}).get("errors"):
+                    # 断った理由の種類（回数の枠・鍵・日付など）だけを残す。鍵は入らない。
+                    raise RuntimeError(
+                        f"予備の取り先が断った：{sorted((data or {}).get('errors') or {})}"
+                    )
+                fixtures += list((data or {}).get("response") or [])
+        except Exception as e:
+            logger.warning(
+                "サッカー：予備でも読めなかった（%s・%s・%s）",
+                target.league or "チーム",
+                kind,
+                type(e).__name__,
+                exc_info=e,
+            )
+            raise
+        events = [fs.backup_event(fx) for fx in fixtures if fs.backup_matches(fx, target)]
+        logger.info(
+            "サッカー：予備で読んだ（%s・%s・%d 日・%d 試合）",
+            target.league or "チーム",
+            kind,
+            len(want),
+            len(events),
+        )
+        lines = fs.match_lines(
+            events, kind=kind, now=now, days=0 if target.team else days, team=team
+        )
+        if target.team:
+            lines = (
+                lines[-5:] if kind == "結果" else lines[:5]
+            )  # ESPN の道と同じ形（直近と次の 5 試合）
+        span = "〜".join(d[5:].replace("-", "/") for d in (want[0], want[-1]))
+        return (
+            lines,
+            f"（予備の取り先・{span} だけ）",
+            "API-Football（予備）",
+        )
 
     async def _lines(
         self, target: fs.Target, kind: str, team: str, days: int, now: datetime, top: int
@@ -215,6 +290,15 @@ class FootballTool:
 async def _get_json(url: str) -> Any:
     timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SEC)
     async with aiohttp.ClientSession(timeout=timeout, headers=_HEADERS) as s:
+        async with s.get(url) as r:
+            r.raise_for_status()
+            return await r.json(content_type=None)
+
+
+async def _get_backup_json(url: str, key: str) -> Any:
+    timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SEC)
+    headers = {**_HEADERS, "x-apisports-key": key}
+    async with aiohttp.ClientSession(timeout=timeout, headers=headers) as s:
         async with s.get(url) as r:
             r.raise_for_status()
             return await r.json(content_type=None)
