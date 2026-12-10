@@ -158,9 +158,20 @@ memo = [
 # 絞らずに回すと、`src/` 全体の変異ごとに一式を回し、何時間もかかる。部品を足すときは、両方の一覧に足す。
 [tool.mutmut]
 source_paths = ["src/"]
-only_mutate = ["src/familiar_agent/core/football_watch.py"]
+only_mutate = [
+    "src/familiar_agent/core/football_watch.py",
+    "src/familiar_agent/core/silence_rules.py",
+]
 pytest_add_cli_args_test_selection = [
     "tests/test_football_watch.py",
     "tests/test_laws_of_the_football_watch.py",
+    "tests/test_silence_rules.py",
+    "tests/test_the_name_comes_first.py",
+    "tests/test_timer_silence.py",
+    "tests/test_addressee_by_probability.py",
+    "tests/test_wake_window.py",
+    "tests/test_misheard_name_is_fixed.py",
+    "tests/test_a_near_name_needs_a_meaning.py",
+    "tests/test_wake_strictness.py",
 ]
 pytest_add_cli_args = ["-p", "no:cacheprovider", "-q", "-x"]

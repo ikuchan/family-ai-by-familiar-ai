@@ -14,7 +14,16 @@ from __future__ import annotations
 import time
 from unittest.mock import MagicMock
 
-from familiar_agent.core.silence_rules import is_release, names_me, silence_note
+from types import SimpleNamespace
+
+from familiar_agent.core.silence_rules import (
+    _loose,
+    is_release,
+    mentions_me,
+    names_me,
+    silence_note,
+    starts_like_me,
+)
 from familiar_agent.loop.arbiter import Decision
 from familiar_agent.silence_state import SilenceRequest
 
@@ -122,3 +131,78 @@ def test_the_arbiters_release_flag_still_works():
     ip, calls = _ip()
     _apply(ip, Decision(branch="light", lift_silence=True), utterance="もういいよ")
     assert calls == ["解く"]
+
+
+# ── 変異テストが教えた穴（出-ep・2026-12-10）──────────────────────────────────────
+
+
+def test_long_vowel_marks_and_waves_are_ignored():
+    """ゆるい読みは長音と波線（〜・～）を落とす。1 字違いを許さない厳しい基準でも、波線をはさんだ名前は名前。"""
+    for text in ("パ〜ジュ", "パ～ジュ", "パージュ"):
+        assert names_me(text, NAMES, fuzzy=False), text
+
+
+def test_latin_letters_are_read_without_case():
+    """ゆるい読みは大文字と小文字を分けない（書き起こしがローマ字で名前を書いたとき）。"""
+    assert names_me("PAJU, hello", ["paju"], fuzzy=False)
+
+
+def test_small_katakana_at_both_ends_of_the_range_become_hiragana():
+    """カタカナ → ひらがなは、範囲の両端（小さいァ・ヶ）も含む。"""
+    assert _loose("ァ") == _loose("ぁ")
+    assert _loose("ヶ") == _loose("ゖ")
+
+
+def test_the_next_name_is_still_tried():
+    """名前が複数あれば、前の名前が空でも、2 文字で 1 字違いを許さなくても、次の名前を見る。"""
+    assert names_me("パジュ、聞いて", ["", "パジュ"])
+    assert names_me(
+        "パチュ、聞いて", ["ぽち", "パジュ"]
+    )  # 2 文字の名前を飛ばして、次の名前の 1 字違い
+
+
+def test_one_dropped_or_added_sound_still_names_me():
+    """3 文字以上の名前は、文頭で 1 文字の抜け・足しまで許す（`names_me` の注釈）。"""
+    # どれも、同じ長さの置き換え 1 つでは当たらず、抜け・足しの道でだけ当たる形
+    assert names_me("パジ", NAMES)  # 1 文字の抜け（文がそこで終わる）
+    assert names_me("パアジュ、音楽かけて", NAMES)  # 1 文字の足し
+    # **反証の側**：2 文字の抜け・足しは名前ではない
+    assert not names_me("パ、音楽かけて", NAMES)
+    assert not names_me("パアアジュ、音楽かけて", NAMES)
+
+
+def test_a_line_of_only_marks_is_not_a_name():
+    """文頭の記号を飛ばす（`_head`）。記号だけの文でも止まらず、名前ではない。記号が続いたあとの名前は名前。"""
+    assert not names_me("、。！", NAMES)
+    assert names_me("、、パジュ", NAMES)
+
+
+def test_mentions_me_finds_my_name_anywhere_but_exactly():
+    """`mentions_me`：文のどこかに名前があるか。ゆるい読みで比べ、1 文字違いは許さない。"""
+    assert mentions_me("ママ、音楽かけてってパジューに言って", NAMES)
+    assert not mentions_me("ママ、ジュース取って", NAMES)
+    assert not mentions_me("ママ、パチュに言って", NAMES)
+
+
+def test_starts_like_me_accepts_a_misheard_sound_of_the_same_length():
+    """`starts_like_me`：取り違える音（し⇔ち）の 1 字の置き換えは、文が名前と同じ長さで終わっても当たる。"""
+    assert starts_like_me("パチュ", NAMES)
+    assert not starts_like_me("パジャ", NAMES)  # ほかの音の置き換えは当たらない
+
+
+def test_the_note_counts_whole_minutes_left():
+    """残りは分の切り捨てで、1 分未満でも「約 1 分」。切れる時刻ちょうどは、もう黙っていない。"""
+    now = 1_000_000.0
+    assert "あと約 30 分" in silence_note(SilenceRequest(person="パパ", until=now + 1830), now=now)
+    assert "あと約 1 分" in silence_note(SilenceRequest(person="パパ", until=now + 59), now=now)
+    assert "あと約 60 分" in silence_note(SilenceRequest(person="パパ", until=now + 3600), now=now)
+    assert silence_note(SilenceRequest(person="パパ", until=now), now=now) == ""
+
+
+def test_the_note_says_when_a_timer_keeps_me_quiet():
+    """タイマーで黙っているときは、そう書く。由来を持たない依頼（古い形）でも落ちない。"""
+    now = 1_000_000.0
+    timer = SilenceRequest(person="ママ", until=now + 600, reason="timer:1")
+    assert "タイマーが鳴るまで" in silence_note(timer, now=now)
+    old = SimpleNamespace(person="パパ", until=now + 600)  # reason の無い形
+    assert "黙っているよう頼まれている" in silence_note(old, now=now)
