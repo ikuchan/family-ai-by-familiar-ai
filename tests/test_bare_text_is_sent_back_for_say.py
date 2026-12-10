@@ -50,6 +50,23 @@ def test_a_reply_is_read_as_a_reply():
     assert set(questions["reply"]["criteria"]) == {"reply", "monologue"}
 
 
+def test_short_reactions_are_named_in_the_reply_choice():
+    """独り言の形の短い反応（「いいなあ」「急げ急げ」）を返事の選択肢に書かないと、jev-1.14.0 は例に無い反応を 24 回中 10 回
+    独り言と読み、家族に何も返らなかった（出-er・2026-12-10 の一度きりの試し）。"""
+    c = _client("reply")
+    _judge(c)
+    criteria = c.ask.await_args.args[1]["reply"]["criteria"]
+    for word in ("短い反応", "いいなあ"):
+        assert word in criteria["reply"], word
+    # **反証の側**：独り言の選択肢は元のまま。「覚えておくこと・次にすること」を足すと、「メモしておくね」の返事まで
+    # 独り言に寄った（見直しの指摘・本物の Jev で 4/18 → 7/18）
+    assert criteria["monologue"] == "自分の考えや独り言。相手に向けて言う形になっていない"
+    # 迷いや自分の様子の独り言とも重なる言葉は、返事の例に並べない（見直しの指摘）
+    for word in ("どうしようかな", "眠くなってきた"):
+        assert word not in criteria["reply"], word
+    assert "いいなあ" not in criteria["monologue"]
+
+
 def test_monologue_low_confidence_and_no_jev_are_not_replies():
     assert _judge(_client("monologue")) is False
     assert _judge(_client("reply", conf=0.59)) is False
