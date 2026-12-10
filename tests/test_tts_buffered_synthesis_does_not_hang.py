@@ -31,7 +31,7 @@ def _say(tool, chunks):
         patch("familiar_agent.tools.tts._pw_play_binary", return_value=None),
     ):
         started = time.monotonic()
-        result = asyncio.run(asyncio.wait_for(tool.say("明日は晴れです"), timeout=8.0))
+        result = asyncio.run(asyncio.wait_for(tool.say("明日は晴れです"), timeout=60.0))
     return result, played, time.monotonic() - started
 
 
@@ -39,9 +39,12 @@ def test_a_silent_synthesis_gives_up_and_falls_back(monkeypatch, caplog):
     monkeypatch.setattr(tts, "_STREAM_IDLE_SEC", 0.2)
     stop = threading.Event()
 
+    ended: list = []
+
     def stalled():
         yield _chunk(_PCM, "audio/pcm;rate=24000")
-        stop.wait(5.0)  # 次の音が届かない
+        if not stop.wait(30.0):  # 次の音が届かない
+            ended.append(True)
         yield _chunk(_PCM, "audio/pcm;rate=24000")
 
     tool = _tool()
@@ -58,7 +61,10 @@ def test_a_silent_synthesis_gives_up_and_falls_back(monkeypatch, caplog):
             result, played, took = _say(tool, stalled())
     finally:
         stop.set()
-    assert took < 3.0, f"音を待ち続けた（{took:.2f} 秒）"
+    # 細かい秒では測らない（全体テストの負荷で準備が遅れると揺れた）。止まりが終わる前に返ったかで見る
+    assert not ended, "音が届くまで待ち続けた"
+    # 本物の上限（10 秒）でなく、差し替えた上限で止めたこと。負荷で揺れないよう、線は 10 秒の手前に置く
+    assert took < 9.0, f"差し替えた上限で止めていない（{took:.2f} 秒）"
     assert result == "Said: 控え" and spare == ["明日は晴れです"]
     assert not played  # 途中までの音は鳴らさない（控えが頭から言う）
     assert "音が届かない" in caplog.text

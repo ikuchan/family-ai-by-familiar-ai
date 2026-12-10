@@ -40,12 +40,16 @@ def _ip():
     return ip, heard
 
 
-def _push(ip, text):
+def _push(ip, text, heard):
     async def go():
+        before = len(heard)
         task = asyncio.ensure_future(ip.push_utterance(text, source="voice"))
-        # 門を通って「聞いた」を知らせるまで待つ。0.01 秒では、名前で起こす道（名前の聞き違いを直す）が間に合わない
-        # ことがあり、知らせが届く前に止めて揺れた（2026-11-21）。
-        await asyncio.sleep(0.05)
+        # 門を通って「聞いた」を知らせるまで待つ。決まった秒では、初めの読み込みが遅いと知らせが届く前に止めて揺れた
+        # （0.01 秒で 2026-11-21、0.05 秒で 2026-12-11 の全体テスト）。知らせが届いたら止める（上限 5 秒）。
+        for _ in range(500):
+            if len(heard) > before:
+                break
+            await asyncio.sleep(0.01)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -55,15 +59,15 @@ def _push(ip, text):
 
 def test_the_gate_tells_what_it_dropped():
     ip, heard = _ip()
-    _push(ip, "ごちそうさまでした")
+    _push(ip, "ごちそうさまでした", heard)
     assert heard == [("ごちそうさまでした", False)]
 
 
 def test_the_gate_tells_what_it_heard():
     ip, heard = _ip()
-    _push(ip, "パジュ、おはよう")
+    _push(ip, "パジュ、おはよう", heard)
     ip._wake_window().open(time.monotonic())
-    _push(ip, "うん")
+    _push(ip, "うん", heard)
     assert heard == [("パジュ、おはよう", True), ("うん", True)]
 
 

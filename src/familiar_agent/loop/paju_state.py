@@ -1202,6 +1202,9 @@ class PajuState(StateChart):
             raise
         except Exception:  # noqa: BLE001
             logger.warning("状態図 窓が切れたことを送れなかった", exc_info=True)
+            # 持ち主はデータから読むので、送りが落ちても、いまの持ち主を知らせる（ほかの端末が話せない表示のまま
+            # 残らない・出-es 第 4 段）。
+            self._tell_window_owner()
         finally:
             if self._window_task is asyncio.current_task():
                 self._window_task = None

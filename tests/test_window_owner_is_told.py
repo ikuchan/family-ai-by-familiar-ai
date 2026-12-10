@@ -233,3 +233,61 @@ def test_the_agent_registers_the_link_as_the_window_listener():
             await a._close_device_link()
 
     asyncio.run(go())
+
+
+def test_a_failed_lapse_still_tells_that_the_window_is_free():
+    """窓が切れたことを状態図へ送り損ねても、端末へは空いたと知らせる（出-es 第 4 段・2026-12-11）。
+
+    知らせは切れたことを送り終えたあとにしか出ていなかったので、送りが落ちると、ほかの端末は話せない表示のまま残った。
+    次に窓が開くまで直らない。持ち主はデータから読むので、送りが落ちても、いまの持ち主を知らせてよい。
+    """
+
+    async def go():
+        sm, told = _sm()
+        await sm.start()
+        await sm.open_window(time.monotonic(), owner=TAB)
+        fire = sm._fire
+
+        async def broken(event, *a, **k):
+            if event == "window_lapsed":
+                raise RuntimeError("送りが落ちた")
+            return await fire(event, *a, **k)
+
+        sm._fire = broken
+        sm.wake.until = time.monotonic() + 0.05
+        sm._stop_window_task()
+        sm._arm_window()
+        for _ in range(100):
+            if told[-1] is None:
+                break
+            await asyncio.sleep(0.01)
+        assert told[-1] is None
+        sm.end_timers()
+
+    asyncio.run(asyncio.wait_for(go(), 3.0))
+
+
+def test_a_failed_lapse_while_reopened_tells_the_new_owner():
+    """**反証の側**：送りが落ちたあいだに家が開け直していれば、空いたとは言わず、家のものと知らせる。"""
+
+    async def go():
+        sm, told = _sm()
+        await sm.start()
+        await sm.open_window(time.monotonic(), owner=TAB)
+        fire = sm._fire
+
+        async def broken(event, *a, **k):
+            if event == "window_lapsed":
+                sm.wake.open(time.monotonic(), owner="")
+                raise RuntimeError("送りが落ちた")
+            return await fire(event, *a, **k)
+
+        sm._fire = broken
+        sm.wake.until = time.monotonic() + 0.05
+        sm._stop_window_task()
+        sm._arm_window()
+        await asyncio.sleep(0.3)
+        assert told[-1] == ""
+        sm.end_timers()
+
+    asyncio.run(asyncio.wait_for(go(), 3.0))
