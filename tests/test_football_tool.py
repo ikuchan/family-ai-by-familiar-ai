@@ -341,8 +341,8 @@ def test_groups_suspended_and_untimed_matches():
 def test_a_half_width_colon_and_capitals_are_read():
     from familiar_agent.core import football_sources as fs
 
-    assert fs.targets_of("## 見ているサッカー\n- 一のリーグ: ENG.1\n") == [
-        fs.Target("一のリーグ", league="eng.1")
+    assert fs.targets_of("## 見ているサッカー\n- 一のリーグ: AAA.1\n") == [
+        fs.Target("一のリーグ", league="aaa.1")
     ]
 
 
@@ -417,3 +417,38 @@ def test_football_comes_after_search_in_the_material():
     ]
     got = ip._search_results()
     assert got.index("検索") < got.index("試合")
+
+
+def test_the_arbiter_path_keeps_the_input_and_a_second_kind_is_a_new_lookup():
+    """**相談役の指摘**：調停の道で書き手の入力が道具まで残り、結果のあとに日程を引いても「既に調べた」で弾かれない。"""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from familiar_agent.backends.jev import JevAnswer
+    from familiar_agent.loop import actions
+    from tests._arbiter_fakes import decide, writer_says
+
+    jev = MagicMock()
+    jev.available = True
+    answers = {
+        "meaning": {"choice": "research", "confidence": 0.9, "probabilities": {"research": 0.9}},
+        "action_research": {
+            "choice": "get_football",
+            "confidence": 1.0,
+            "probabilities": {"get_football": 1.0},
+        },
+    }
+    jev.ask = AsyncMock(return_value=JevAnswer(ok=True, answers=answers))
+    d = asyncio.run(
+        decide(
+            jev=jev,
+            writer=writer_says({"tool_input": {"kind": "日程"}}),
+            utterance="次の試合いつ？",
+            origin="発話",
+            extra_actions=("get_football",),
+        )
+    )
+    assert (d.branch, d.action, d.tool_input) == ("action", "get_football", {"kind": "日程"})
+    # ループは見出しを入力から作り直す（`_dispatch_and_write_version`）。結果と日程は別の調べもの
+    assert actions._query_label("get_football", {"kind": "結果"}) != actions._query_label(
+        "get_football", d.tool_input
+    )
