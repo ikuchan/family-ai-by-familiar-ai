@@ -2425,11 +2425,13 @@ class InformationProcessing:
             return f"（{action} を実行できなかった：{e}）"
         if action not in _CAMERA_ACTIONS or not image_b64:
             return str(text)
+        # 写真の場所は撮った直後に、待ちを挟まずに読む。調べものは並んで走るので、下の定点の名前を
+        # 待つあいだに次の `see`・`look` が撮ると、場所が次の写真に書き換わる（出-es 第 6 段）。
+        image_path = getattr(self._dif.camera(), "last_capture_path", None)
         # どの定点を見たかを記録に残す。`ユースケース③` の「見た定点の印」で、これが
         # 根づきで薄れ、W 構築で薄れた順に上がることで巡回が創発する。
         where = await self._current_pose_name()
         prefix = f"{where}を見た。" if where else ""
-        image_path = getattr(self._dif.camera(), "last_capture_path", None)
         # **VLM を待たない。** 意味づけ（Gemini へ画像を送る）は実測 2.3 秒で、`see` の帰りの
         # ほぼ全部だった。まずローカルの人検出（YOLO・COCO 80 種・数十ミリ秒）で即席の印を
         # 書いて完了を積み、主LLM は画像そのものを見て話す（`_seen_image`）。VLM は背景で
