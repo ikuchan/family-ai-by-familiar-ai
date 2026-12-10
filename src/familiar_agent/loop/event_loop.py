@@ -1443,11 +1443,14 @@ class InformationProcessing:
 
     async def _hear_again(self) -> None:
         """求めが閉じる所に届かずに終わった（例外・中断）。電子音を止め、耳を聞く側へ戻す（環-aw・出-dd）。"""
-        # 端末が待ち続けない（閉じる所に届かなかった求めも、閉じたと知らせる）。閉じたあとの例外では送り直さない。
-        device = self._req_device() if self._req.request_id is not None else ""
+        # 端末が待ち続けない（閉じる所に届かなかった求めも、閉じたと知らせる）。閉じたあとや、同じ求めが 2 度落ちたときは
+        # 送り直さない（`_closing_device`）。状態図へ送るあいだに次の求めが始まりうるので、送り先は先に取る。
+        device = self._closing_device()
         self._stop_beeps()
-        await self._to_state("request_closed")
-        self._tell_device_closed(device)
+        try:
+            await self._to_state("request_closed")
+        finally:
+            self._tell_device_closed(device)  # 印を立てたので、待つあいだに落ちても必ず送る
 
     def _on_head_idle(self) -> None:
         """頭が何もしていないに入った。電子音の仕事を片付け、回数を 0 に戻す（求めの閉じ方によらず、状態の移りで片付ける）。"""
@@ -2932,6 +2935,7 @@ class InformationProcessing:
         self._req.named = bool(getattr(self, "_pending_named", False)) if kind == "発話" else False
         self._pending_named = False
         self._req.device = str(getattr(self, "_pending_device", "")) if kind == "発話" else ""
+        self._req.closed_told = False
         self._pending_device = ""
         # 端末の求めの話者は求めが持つ（家の顔ぶれにも明示の話者にも書かない・端-b 段 1-ろ-3・b3）。
         self._req.speaker = (
@@ -3436,12 +3440,24 @@ class InformationProcessing:
         except Exception:  # noqa: BLE001
             logger.exception("event-loop 窓の持ち主を端末へ知らせられなかった")
 
-    def _tell_device_closed(self, device: "str | None" = None) -> None:
+    def _closing_device(self) -> str:
+        """閉じたを知らせる先（いまの求めの端末）。この求めでまだ知らせていなければ返して、知らせたと印す（出-es 第 5 段）。
+
+        家の求めと、もう知らせた求めは空。待つ前に同期で呼ぶ（待つあいだに次の求めが器を使い始めると、その求めに印してしまう）。
+        """
+        req = self.__dict__.get("_req")  # 殻だけの器（テスト）でも落ちない
+        if req is None or getattr(req, "closed_told", False):
+            return ""
+        device = self._req_device()
+        if device:
+            req.closed_told = True
+        return device
+
+    def _tell_device_closed(self, device: str) -> None:
         """端末の求めが閉じたら、その端末へ知らせる（返事の無いまま閉じても、端末が待ち続けない）。閉じる所だけが呼ぶ。
 
-        `device` を渡さなければ、いまの求めの口。
+        `device` は `_closing_device` で取る（1 つの求めに 2 度送らない）。空なら送らない。
         """
-        device = self._req_device() if device is None else device
         if device:
             self._to_device("closed", {}, device=device)
 
@@ -3481,9 +3497,11 @@ class InformationProcessing:
             return
         logger.info("event-loop %s により求めを打ち切る", reason)
         # 打ち切りは画面の仕事から呼ばれ、待つあいだに次の求めが始まることがある。端末は待つ前に控える。
-        device = self._req_device() if self._req.request_id is not None else ""
-        await self._abort_lookups()
-        self._tell_device_closed(device)
+        device = self._closing_device()
+        try:
+            await self._abort_lookups()
+        finally:
+            self._tell_device_closed(device)  # 印を立てたので、待つあいだに落ちても必ず送る
         self._notify_request_state(False)
 
     def set_output(self, on_text, on_action=None) -> None:
@@ -7688,28 +7706,33 @@ class InformationProcessing:
         # 畳む（未実装・`設計方針_求めの版チェーン`）。
         # **最終版を書く**（記-t 段 1）。求めの状態を消す前に組む。収まれば閉じたその場で、超えれば下で背景に出す。
         self._keep_prefetched()  # 先回りして調べた結果を知らせ待ちへ（記-ag 段 2）。求めの状態を消す前に
-        pending_final = await self._close_final(outcome, text, timed_out=timed_out)
-        self._stop_wait_watch()  # 待たせている時間の見張りは求めと一緒に閉じる（出-au 段 2）
-        # 会話の要約は裏で書くので、書き手と顔ぶれは閉じる前のいまの求めで決める（端末の話者は閉じる所で外す・端-b 段 1-ろ-3）。
-        perspective = agent._conversation_perspective()
-        self._req.speaker = None
-        self._req.request_id = None
-        await self._to_state("request_closed")  # 頭は何もしていない、耳は聞く（環-aw）
-        self._req.live_version_id = None
-        self._ledger.close_request(self._req.lookups, state=_intents.CLOSED)
-        self._req.lookups.clear()
-        self._req.told_unsaid = []
-        self._req.said_on_the_way = []
-        self._req.added = []
-        self._req.added_rang = set()
-        self._req.draft = ""
-        self._req.seen_image_path = None
-        self._req.failed_actions.clear()
-        self._req.spent_actions.clear()
-        self._req.fired_axis = ""
-        self._req.iterations = 0
-        self._req.iterations_capped = False
-        self._tell_device_closed()
+        # 閉じたを知らせる端末は待つ前に取る（待つあいだに次の求めが器を使い始めると、その端末に送って印を立ててしまう）。
+        # 印を立てたので、閉じる途中で落ちても必ず送る（落ちたあとの `_hear_again` は、印を見て送らない）。
+        device = self._closing_device()
+        try:
+            pending_final = await self._close_final(outcome, text, timed_out=timed_out)
+            self._stop_wait_watch()  # 待たせている時間の見張りは求めと一緒に閉じる（出-au 段 2）
+            # 会話の要約は裏で書くので、書き手と顔ぶれは閉じる前のいまの求めで決める（端末の話者は閉じる所で外す・端-b 段 1-ろ-3）。
+            perspective = agent._conversation_perspective()
+            self._req.speaker = None
+            self._req.request_id = None
+            await self._to_state("request_closed")  # 頭は何もしていない、耳は聞く（環-aw）
+            self._req.live_version_id = None
+            self._ledger.close_request(self._req.lookups, state=_intents.CLOSED)
+            self._req.lookups.clear()
+            self._req.told_unsaid = []
+            self._req.said_on_the_way = []
+            self._req.added = []
+            self._req.added_rang = set()
+            self._req.draft = ""
+            self._req.seen_image_path = None
+            self._req.failed_actions.clear()
+            self._req.spent_actions.clear()
+            self._req.fired_axis = ""
+            self._req.iterations = 0
+            self._req.iterations_capped = False
+        finally:
+            self._tell_device_closed(device)
         self._notify_request_state(False)
         # やりとりへ渡す区間を取り出してから捨てる（渡す前に消すと空で渡る）。共起はターンの記録を使わない
         # （起点と答えに使った記憶だけ・記-s）。

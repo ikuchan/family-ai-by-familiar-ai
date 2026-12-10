@@ -345,3 +345,24 @@ def test_home_words_heard_while_silent_keep_the_home_speaker_when_the_device_spe
     asyncio.run(ip._note_muted(Trigger(kind="会話入力", query="おなかすいた"), 1.0))
     assert ip._muted[-1].who == "パパ"
     assert a._oif.write.await_args.kwargs["writer_id"] == "id:パパ"
+
+
+def test_each_device_request_is_told_it_closed_once():
+    """求めの始めに「閉じたを知らせた」の印を戻す（出-es 第 5 段）。戻さないと、2 つ目からの端末の求めに閉じたが届かない。"""
+    a, ip = _agent()
+    ip._open_request = AsyncMock()
+    ip._write_origin = AsyncMock(return_value="obs-1")
+    ip._note_origin = MagicMock()
+    ip._confirm_frame = MagicMock(return_value="")
+    ip._paju().window_owner_at = MagicMock(return_value=TAB)
+    ip._to_state = AsyncMock()
+    got: list = []
+    ip.set_device_listener(lambda dev, kind, payload: got.append((dev, kind)))
+    for _ in range(2):
+        ip._pending_device, ip._pending_speaker = TAB, "ママ"
+        asyncio.run(
+            ip._begin_request(kind="発話", text="明日の天気は？", utterance="明日の天気は？")
+        )
+        asyncio.run(ip._hear_again())  # 閉じる所に届かずに終わる
+        asyncio.run(ip._hear_again())  # 同じ求めがもう一度落ちても送り直さない
+    assert [k for _, k in got if k == "closed"] == ["closed", "closed"]

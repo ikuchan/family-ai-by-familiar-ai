@@ -136,11 +136,12 @@ def test_the_waiting_cue_is_sent_again_after_a_reply_to_the_device():
 
 def test_the_device_is_told_when_its_request_closes():
     ip, got, _ = _ip()
-    ip._tell_device_closed()
+    ip._tell_device_closed(ip._closing_device())
     assert (TAB, "closed", {}) in got
     got.clear()
     ip._req.device = ""
-    ip._tell_device_closed()
+    ip._req.closed_told = False
+    ip._tell_device_closed(ip._closing_device())
     assert got == []
 
 
@@ -209,17 +210,18 @@ def test_the_device_cue_is_sent_while_home_is_sounding():
 
 def test_closed_is_not_sent_again_by_an_abort_after_the_request_closed():
     ip, got, _ = _ip()
-    ip._req.request_id = None
+    ip._req.request_id, ip._req.closed_told = None, True  # 閉じる所が閉じたを知らせた
     ip._background_tasks.add(MagicMock())
     ip._abort_lookups = AsyncMock()
     asyncio.run(ip.abort_current())
     assert not [k for _, k, _ in got if k == "closed"]
-    ip._req.request_id = "obs-1"
+    ip._req.request_id, ip._req.closed_told = "obs-1", False  # 次の端末の求め
     asyncio.run(ip.abort_current())
     assert [k for _, k, _ in got if k == "closed"] == ["closed"]
 
 
 def test_a_request_that_ends_without_closing_still_tells_the_device():
+    """状態図が求めを開けなかった（頭が何もしていないまま）ときも、端末へ閉じたを知らせる。"""
     ip, got, _ = _ip()
     ip._to_state = AsyncMock()
     ip._req.request_id = "obs-1"
@@ -273,6 +275,125 @@ def test_no_home_reaction_cue_for_a_device_request():
 def test_a_closed_request_is_not_closed_again_by_a_later_failure():
     ip, got, _ = _ip()
     ip._to_state = AsyncMock()
-    ip._req.request_id = None  # もう閉じた（閉じたあとの例外）
+    ip._req.request_id, ip._req.closed_told = None, True  # もう閉じた（閉じたあとの例外）
     asyncio.run(ip._hear_again())
     assert got == []
+
+
+def _failed_once():
+    """端末の求めが、閉じる所に届かずに 1 度落ちた（`_hear_again`）。"""
+    ip, got, shown = _ip()
+    ip._to_state = AsyncMock()
+    ip._abort_lookups = AsyncMock()
+    ip._req.request_id = "obs-1"
+    asyncio.run(ip._hear_again())
+    return ip, got
+
+
+def _closed(got):
+    return [d for d, k, _ in got if k == "closed"]
+
+
+def test_a_second_failure_of_the_same_request_does_not_close_it_again():
+    """閉じる所に届かずに終わった求めが、次の求めの前にもう一度落ちても、端末へ閉じたを送り直さない（出-es 第 5 段・
+    2026-12-11）。
+
+    `_hear_again` は求めの番号を消さないので、番号だけを見ると 2 度目も閉じたを送った。端末は閉じたが届くと返事を待つのを
+    やめ、預かった頼み（音楽）を渡す（`Talk.on`）。余分な閉じたは、次の求めの返事の前に待つのをやめさせ、頼みを早く
+    渡しうる。
+    """
+    ip, got = _failed_once()
+    asyncio.run(ip._hear_again())
+    assert _closed(got) == [TAB]
+
+
+def test_an_abort_after_a_failure_does_not_close_it_again():
+    ip, got = _failed_once()
+    ip._background_tasks.add(MagicMock())
+    asyncio.run(ip.abort_current())
+    assert _closed(got) == [TAB]
+
+
+def test_the_next_request_is_told_once_after_a_failure():
+    """**反証の側**：次の求め（別の端末）は、始めに印が戻るので、落ちれば閉じたが届く。前の求めの番号が残っていても、
+    番号を付ける前に落ちても届く。"""
+    ip, got = _failed_once()
+    ip._req.device, ip._req.closed_told = "phone-2", False  # `_begin_request` が始めに置く 2 つ
+    asyncio.run(ip._hear_again())
+    asyncio.run(ip._hear_again())
+    assert _closed(got) == [TAB, "phone-2"]
+
+
+def test_the_next_request_begun_during_an_abort_keeps_its_own_closed():
+    """打ち切りを待つあいだに次の端末の求めが始まっても、印は打ち切った求めに付け、次の求めは自分の閉じたを受ける。"""
+    ip, got, _ = _ip()
+    ip._req.request_id = "obs-1"
+
+    async def next_request_begins():
+        ip._req.device, ip._req.closed_told = "phone-2", False
+
+    ip._abort_lookups = next_request_begins
+    asyncio.run(ip.abort_current())
+    assert _closed(got) == [TAB]
+    ip._to_state = AsyncMock()
+    asyncio.run(ip._hear_again())
+    assert _closed(got) == [TAB, "phone-2"]
+
+
+def _closing_request():
+    """端末の求めを本物の始めで開き、閉じる所（`_finish`）まで流せる器。"""
+    from tests.test_paju_state_follows_the_loop import _ip as _loop_ip
+
+    ip = _loop_ip()
+    got: list = []
+    ip.set_device_listener(lambda dev, kind, payload: got.append((dev, kind)))
+    ip._pending_device = TAB
+    asyncio.run(ip._begin_request(kind="発話", text="x", utterance="x"))
+    return ip, got
+
+
+def test_the_close_tells_the_device_it_had_before_waiting():
+    """閉じる所は、待つ前に送り先を取る。閉じるのを待つあいだに次の端末の求めが器を使い始めても、閉じたは閉じた求めの
+    端末へ送り、次の求めには印を立てない。"""
+    ip, got = _closing_request()
+    close_final = ip._close_final
+
+    async def next_request_begins(*a, **k):
+        result = await close_final(*a, **k)
+        ip._req.device, ip._req.closed_told = "phone-2", False
+        return result
+
+    ip._close_final = next_request_begins
+    asyncio.run(ip._finish("晴れだよ", [], "独白", gen=ip._request_generation))
+    assert [d for d, k in got if k == "closed"] == [TAB]
+    assert ip._req.closed_told is False
+
+
+def test_a_close_that_fails_halfway_still_tells_the_device_once():
+    """閉じる途中で落ちても、閉じたは送る。落ちたあとの `_hear_again` は送り直さない。"""
+    ip, got = _closing_request()
+    ip._close_final = AsyncMock(side_effect=RuntimeError("最終版を書けなかった"))
+    with pytest.raises(RuntimeError):
+        asyncio.run(ip._finish("晴れだよ", [], "独白", gen=ip._request_generation))
+    asyncio.run(ip._hear_again())
+    assert [d for d, k in got if k == "closed"] == [TAB]
+
+
+def test_an_abort_that_fails_still_tells_the_device_once():
+    ip, got, _ = _ip()
+    ip._req.request_id = "obs-1"
+    ip._abort_lookups = AsyncMock(side_effect=RuntimeError("打ち切りが落ちた"))
+    with pytest.raises(RuntimeError):
+        asyncio.run(ip.abort_current())
+    ip._to_state = AsyncMock()
+    asyncio.run(ip._hear_again())
+    assert _closed(got) == [TAB]
+
+
+def test_a_failure_whose_state_send_fails_still_tells_the_device():
+    ip, got, _ = _ip()
+    ip._req.request_id = "obs-1"
+    ip._to_state = AsyncMock(side_effect=RuntimeError("状態図が落ちた"))
+    with pytest.raises(RuntimeError):
+        asyncio.run(ip._hear_again())
+    assert _closed(got) == [TAB]
