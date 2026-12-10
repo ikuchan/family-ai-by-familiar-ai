@@ -189,10 +189,10 @@ def test_the_law_catches_a_request_opened_while_asleep(monkeypatch):
 
 @pytest.mark.xfail(
     strict=True,
-    reason="出-eq（2026-12-10）：見回り（話しかけない求め）のあいだに、機器の求め（先回りの知らせ）が合流すると、頭は見回りの"
-    "まま、耳だけが聞かないへ移る。決定ジは声とキーボードの言葉しか決めていない。直し方は本人の確認待ち"
-    "（`設計方針_守るべき振る舞いの検証` §4.3）。直ったら、この印を外す",
+    reason="出-eq（2026-12-10）：状態図そのものは、見回り（話しかけない求め）のあいだに求めが開くのを止めない（頭は見回りの"
+    "まま、耳だけが聞かないへ移る）。止めているのは送り手のループで、投げた調べものを反復が戻る前に飛行中にし、閉じるまで"
+    "待たせる（`test_quiet_firing_keeps_listening.py`・`設計方針_守るべき振る舞いの検証` §4.3）。状態図で縛ったら、この印を外す",
 )
 def test_a_request_opened_during_a_patrol_keeps_the_ear_with_the_head():
-    """ふだんのログの起動 33 回のうち 7 回で起きた列を、最短に縮めたもの（2026-12-10）。"""
+    """ふだんのログの起動 33 回のうち 7 回（合流は 10 回）で起きた列を、最短に縮めたもの（2026-12-10）。"""
     assert _check(["quiet_request_opened", "request_opened"], real=True) is None

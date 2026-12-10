@@ -180,3 +180,37 @@ def test_a_word_nobody_waits_for_does_not_stop_the_quiet_firing():
     assert ip._req.request_id == "req-1"
     assert ip._in_flight_count == 1
     ip._attach_to_request.assert_not_awaited()
+
+
+# ── 投げた調べものは、反復が戻る前に飛行中になる（出-eq・2026-12-10） ──────────────────────────────
+
+
+def test_a_dispatched_look_is_in_flight_before_the_step_returns():
+    """ふだんのログで、見回りの反復が look を投げた直後に、先回りの知らせ（9 回）と bond の発火（1 回）が取り出されて見回りに
+    合流し、頭は見回りのまま耳だけが聞かないへ移っていた（`設計方針_守るべき振る舞いの検証` §4.3）。器を開くのが別の仕事の
+    中だったので、反復が戻ってから器が開くまでのあいだ、駆動体は「何も飛んでいない」と見て列の求めを取り出していた。
+    器は反復が戻る前に開き、そのあいだに届いた求めは、いままでどおり閉じるまで待たせる。"""
+    ip = InformationProcessing(_agent(stream_returns=[]))
+    ip._req.request_id = "req-1"
+    ip._req.trigger_kind = "情動"
+    ip._req.fired_axis = "safety"
+    ip._write_version = AsyncMock(return_value="v-1")  # type: ignore[method-assign]
+
+    async def slow_look(*_a, **_k):
+        await asyncio.sleep(10)  # 見回しの首はまだ動いている
+
+    ip._run_lookup = slow_look  # type: ignore[method-assign]
+
+    async def go():
+        ip._start_lookup("", {"direction": "前"}, action="look")
+        flying = ip._in_flight_count  # 戻った直後（まだ一度も譲っていない）
+        ip._triggers.put_nowait(Trigger(kind="機器", query="調べておいたこと", result="中身"))
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(ip._take_trigger(), timeout=0.1)
+        held = [t.kind for t in ip._held]
+        await ip.close()
+        return flying, held
+
+    flying, held = asyncio.run(go())
+    assert flying == 1
+    assert held == ["機器"]

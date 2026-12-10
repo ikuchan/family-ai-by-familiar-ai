@@ -466,7 +466,7 @@ def test_the_arbiter_path_keeps_the_input_and_a_second_kind_is_a_new_lookup():
         )
     )
     assert (d.branch, d.action, d.tool_input) == ("action", "get_football", {"kind": "日程"})
-    # ループは見出しを入力から作り直す（`_dispatch_and_write_version`）。結果と日程は別の調べもの
+    # ループは見出しを入力から作り直す（`_start_lookup`）。結果と日程は別の調べもの
     assert actions._query_label("get_football", {"kind": "結果"}) != actions._query_label(
         "get_football", d.tool_input
     )

@@ -347,7 +347,7 @@ Config は層が持たない。設定は呼び出し側（ファサード）が 
 
 - `_said_fillers` と `_speech_to_deliver` は**動作器が書き、想起が読む**
 - `_request_id` は 7箇所が書き 9箇所が読む。書き手には連鎖の始まり・想起（`_link_follows`）・
-  調べもの（`_dispatch_and_write_version`）・終わり（`_finish`）が並ぶ
+  調べもの（`_start_lookup`）・終わり（`_finish`）が並ぶ
 - `_iterations_capped`・`_iterations`・`_lookup_seq`・`_lookup_results` は、**書き手が始まりの3つと
   `_finish` だけ**である。これは振る舞いの印ではなく、**寿命の印**である
 

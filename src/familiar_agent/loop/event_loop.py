@@ -7349,16 +7349,16 @@ class InformationProcessing:
     def _start_lookup(self, utterance: str, tool_input: dict, *, action: str = "recall") -> None:
         """open 意図を O に残し、RH へ投げる（待たない）。意図は常に高々1件に保つ。"""
         self._pending_lookup = (utterance, tool_input, action)
-        self._background_tasks.add(t := asyncio.create_task(self._dispatch_and_write_version()))
+        # **戻る前に投げる（器を開く）。** 別の仕事の中で投げていたので、反復が戻ってから器が開くまでのあいだ、駆動体は
+        # 「何も飛んでいない」と見て列の求めを取り出し、開いている求めに合流させていた（見回りに先回りの知らせが合流し、
+        # 頭は見回りのまま耳だけが聞かないへ移った・出-eq・ふだんのログで 10 回）。版は投げてから書く（版の content は
+        # 飛行中の一覧を含む）。投げられなかった場合（重複など）は完了が積まれ、次の取込で版が書かれる。
+        self._dispatch_lookup(action, tool_input, _query_label(action, tool_input), None)
+        self._background_tasks.add(t := asyncio.create_task(self._write_lookup_version()))
         t.add_done_callback(self._background_tasks.discard)
 
-    async def _dispatch_and_write_version(self) -> None:
-        _utterance, tool_input, action = self._pending_lookup
-        query = _query_label(action, tool_input)
-        # **先に投げる。** 版の content は飛行中の一覧を含むので、投げてから書かないと
-        # 「1番：… を起動中」が入らない。投げられなかった場合（重複など）は完了が積まれ、
-        # 次の取込で版が書かれる。
-        self._dispatch_lookup(action, tool_input, query, None)
+    async def _write_lookup_version(self) -> None:
+        """投げた調べものを版に書き、O の求めに「調べ始めた」を足す（`_start_lookup` が投げたあと）。"""
         version_id = await self._write_version()
         # 自分が出した検索が、いま書いたばかりの版そのものを拾わないように狭く除外する。
         # 版の content は語を丸ごと含むので、その語で探せば必ず上位に来る。

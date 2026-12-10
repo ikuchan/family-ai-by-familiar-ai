@@ -92,7 +92,7 @@ def test_the_new_names_are_there():
         "_note_origin",
         "_abort_lookups",
         "_start_lookup",
-        "_dispatch_and_write_version",
+        "_write_lookup_version",
     ):
         assert hasattr(InformationProcessing, name), name
 
