@@ -498,12 +498,11 @@ class TTSTool:
             ),
         )
 
-    def _stream_gemini(self, text: str, binary: str) -> "tuple[str, bytes, bool]":
-        """Gemini から逐次に受け取りながら、`pw-play` の標準入力へ流し込んで鳴らす（出-by）。
+    def _gemini_items(self, text: str) -> "queue.Queue[object]":
+        """Gemini の逐次の返りを、別のスレッドで受けて列へ入れる。
 
-        返りは（結果, 届いた音, WAV か）。結果は `played`（1 つでも鳴らした。途中で止まっても控えへは落ちない。同じ文を
-        頭から 2 回聞かせないため）・`buffered`（WAV で届いたので、溜めた音を呼び手が今までどおり鳴らす）・`failed`
-        （何も鳴らさないうちに失敗。呼び手は控えへ落ちる）。音が `_STREAM_IDLE_SEC` 届かなければ止める。
+        列に入るのは（音, mime）・終わりの `None`・失敗の例外。受け手は `_STREAM_IDLE_SEC` を上限に待つ（Gemini が
+        途中で黙っても、声の錠を握ったまま返らなくならないように）。逐次に鳴らす道と溜めてから鳴らす道が使う。
         """
         client = _gemini_client(self.gemini_api_key)
         config = self._gemini_config()
@@ -526,6 +525,16 @@ class TTSTool:
                 items.put(e)
 
         threading.Thread(target=_read, daemon=True, name="tts-stream").start()
+        return items
+
+    def _stream_gemini(self, text: str, binary: str) -> "tuple[str, bytes, bool]":
+        """Gemini から逐次に受け取りながら、`pw-play` の標準入力へ流し込んで鳴らす（出-by）。
+
+        返りは（結果, 届いた音, WAV か）。結果は `played`（1 つでも鳴らした。途中で止まっても控えへは落ちない。同じ文を
+        頭から 2 回聞かせないため）・`buffered`（WAV で届いたので、溜めた音を呼び手が今までどおり鳴らす）・`failed`
+        （何も鳴らさないうちに失敗。呼び手は控えへ落ちる）。音が `_STREAM_IDLE_SEC` 届かなければ止める。
+        """
+        items = self._gemini_items(text)
         started = time.monotonic()
         first: "float | None" = None
         began = 0.0
@@ -689,26 +698,33 @@ class TTSTool:
 
         **`mime_type` で見分ける。** 逐次は生 PCM、一括は WAV で返る（2026-09-24 実測）。
         包み方を間違えると、雑音になるか無音になる。
+
+        音が `_STREAM_IDLE_SEC` 届かなければ、途中まで届いた音を捨てて `TimeoutError` を投げる（出-es 第 3 段）。
+        まだ何も鳴らしていないので、呼び手は話せなかったとして控えへ落ちる（控えが頭から言う）。
         """
-        client = _gemini_client(self.gemini_api_key)
-        config = self._gemini_config()
+        items = self._gemini_items(text)
         started = time.monotonic()
         first: float | None = None
         buf: list[bytes] = []
         is_wav = False
-        for chunk in client.models.generate_content_stream(
-            model=self.gemini_model,
-            contents=self._text_for_synth(text, engine="gemini"),
-            config=config,
-        ):
-            for part in (chunk.candidates[0].content.parts or []) if chunk.candidates else []:
-                blob = getattr(part, "inline_data", None)
-                if blob is None or not blob.data:
-                    continue
-                if first is None:
-                    first = time.monotonic() - started
-                is_wav = is_wav or "wav" in str(blob.mime_type or "")
-                buf.append(blob.data)
+        while True:
+            try:
+                item = items.get(timeout=_STREAM_IDLE_SEC)
+            except queue.Empty:
+                logger.warning(
+                    "TTS: Gemini の音が届かないので止めた（%.1f 秒・溜めてから鳴らす道）",
+                    _STREAM_IDLE_SEC,
+                )
+                raise TimeoutError("Gemini の音が届かない") from None
+            if item is None:
+                break
+            if isinstance(item, Exception):
+                raise item
+            data, mime = cast("tuple[bytes, str]", item)
+            if first is None:
+                first = time.monotonic() - started
+            is_wav = is_wav or "wav" in mime
+            buf.append(data)
         logger.info(
             "TTS: Gemini で合成した（%s・%s・最初の音 %.2f 秒・全部 %.2f 秒・%d 字）",
             self.gemini_model,
