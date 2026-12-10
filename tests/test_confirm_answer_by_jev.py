@@ -59,3 +59,17 @@ def test_a_low_confidence_falls_to_other():
 def test_no_jev_falls_to_other():
     assert _judge(_client("yes", available=False)) == jev_judges.CONFIRM_OTHER
     assert _judge(None) == jev_judges.CONFIRM_OTHER
+
+
+def test_declining_idioms_are_named_in_the_no_choice():
+    """「いい」「結構」は、はいにもいいえにも使う。断りの言い回しを「いいえ」の選択肢に書かないと、jev-1.14.0 は
+    「この曲をかけますか？」への「やっぱりいい」を はい 0.96 と読み、断ったのに曲をかけた（出-er・2026-12-10 の一度きりの試し）。"""
+    client = _client("no")
+    _judge(client, "やっぱりいい")
+    options = client.ask.await_args.args[1]["answer"]
+    text = str(options)
+    for idiom in ("やっぱりいい", "もういい", "断りとして"):
+        assert idiom in text, idiom
+    # **反証の側**：受け入れの「それで結構です」は、はいの選択肢に書く（いいえに並べると、受け入れまで いいえに寄った）
+    assert "それで結構です" in options["criteria"]["yes"]
+    assert "結構です" not in options["criteria"]["no"]
