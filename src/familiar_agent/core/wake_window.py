@@ -98,33 +98,46 @@ def fix_name(text: str, names: "list[str]") -> "tuple[str, str]":
         return text, text
     i0 = _head_at(text)
     rest = text[i0:]
-    for raw in names:
-        n = _loose(raw)
-        if not n:
-            continue
-        # 当たり方の近い順に探す：ゆるい読みが同じ → 同じ長さで 1 字違い → 1 字の抜け・足し（`names_me` と同じ許し方）。
-        # 同じ段では長いほうを取り、名前の後ろの長音まで聞き違いに含める。
-        tiers: "list[list[int]]" = [[], [], []]
-        for k in range(1, len(rest) + 1):
-            lp = _loose(rest[:k])
-            if lp == n:
-                tiers[0].append(k)
-            elif len(n) >= 3 and len(lp) == len(n) and _within_one_edit(lp, n):
-                tiers[1].append(k)
-            elif len(n) >= 3 and abs(len(lp) - len(n)) == 1 and _one_insertion_apart(lp, n):
-                tiers[2].append(k)
-        for found in tiers:
-            if not found:
-                continue
-            k = max(found)
-            heard = rest[:k]
-            if _plain(heard) == _plain(raw):
-                return text, text  # 呼び方の違いだけ
-            return (
-                text[:i0] + raw + rest[k:],
-                text[:i0] + heard + f"（{raw}）" + rest[k:],
-            )
-    return text, text
+    # 名前ごとに、当たった長さを取る。直すのは、前に書いた名前から順に見て最初に当たった名前（いままでどおり）。
+    picks = [(raw, k) for raw in names if (k := _heard_span(rest, raw))]
+    if not picks:
+        return text, text
+    raw, k = picks[0]
+    heard = rest[:k]
+    if _plain(heard) == _plain(raw):
+        return text, text  # 呼び方の違いだけ
+    # ほかの呼び名を、少なくとも同じ長さまでそのまま言っていれば直さない。前の名前から順に見るだけだと、1 字違いの呼び名が
+    # 2 つあるとき（「パジュ」と「アジュ」）、2 つ目をそのまま言っても 1 つ目に直していた（出-eo 第 7 段の law で見つけた）。
+    if any(kk >= k and _plain(rest[:kk]) == _plain(r) for r, kk in picks[1:]):
+        return text, text
+    return (
+        text[:i0] + raw + rest[k:],
+        text[:i0] + heard + f"（{raw}）" + rest[k:],
+    )
+
+
+def _heard_span(rest: str, raw: str) -> int:
+    """文頭から何字までを、その名前の聞こえとみなすか（当たらなければ 0）。
+
+    当たり方の近い順に探す：ゆるい読みが同じ → 同じ長さで 1 字違い → 1 字の抜け・足し（`names_me` と同じ許し方）。
+    同じ段では長いほうを取り、名前の後ろの長音まで聞き違いに含める。
+    """
+    n = _loose(raw)
+    if not n:
+        return 0
+    tiers: "list[list[int]]" = [[], [], []]
+    for k in range(1, len(rest) + 1):
+        lp = _loose(rest[:k])
+        if lp == n:
+            tiers[0].append(k)
+        elif len(n) >= 3 and len(lp) == len(n) and _within_one_edit(lp, n):
+            tiers[1].append(k)
+        elif len(n) >= 3 and abs(len(lp) - len(n)) == 1 and _one_insertion_apart(lp, n):
+            tiers[2].append(k)
+    for found in tiers:
+        if found:
+            return max(found)
+    return 0
 
 
 class InputText(str):
