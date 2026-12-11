@@ -140,20 +140,24 @@ def replace_candidates(ctx, since, *, per_key: int, min_cos: float) -> list:
     live_n, live_o = not_hidden("n"), not_hidden("o")
     with ctx.lock:
         conn = ctx.conn()
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""
-                SELECT nk.id
-                FROM obs_fact_runs r
-                JOIN observations n ON n.id = r.obs_id
-                JOIN obs_fact_keys nk ON nk.obs_id = n.id AND nk.side = '答え'
-                WHERE r.extracted_at > %(since)s AND {live_n}
-                ORDER BY n.timestamp, nk.id
-                """,
-                {"since": since},
-            )
-            new_keys = [int(r["id"] if isinstance(r, dict) else r[0]) for r in cur.fetchall()]
-        conn.rollback()  # 読むだけの取引を閉じる（共有の接続に錠を残さない）
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT nk.id
+                    FROM obs_fact_runs r
+                    JOIN observations n ON n.id = r.obs_id
+                    JOIN obs_fact_keys nk ON nk.obs_id = n.id AND nk.side = '答え'
+                    WHERE r.extracted_at > %(since)s AND {live_n}
+                    ORDER BY n.timestamp, nk.id
+                    """,
+                    {"since": since},
+                )
+                new_keys = [int(r["id"] if isinstance(r, dict) else r[0]) for r in cur.fetchall()]
+        finally:
+            # 読むだけの取引を閉じる（共有の接続に錠を残さない）。落ちても戻す（錠の外で借りて使うタイマーの保存などが、
+            # 失敗した取引の上で落ちる・出-es 第 8 段）。
+            conn.rollback()
     rows: list = []
     step = max(1, int(REPLACE_KEYS_PER_LOOKUP))
     for start in range(0, len(new_keys), step):
