@@ -256,7 +256,11 @@ def _run(ops: list, store: StopwatchStore, left_over: int) -> None:
 @LAWFUL
 @given(OPS, st.sampled_from([0, 0, 0, 1, 2]))
 def test_a_run_of_starts_stops_and_ticks_keeps_every_promise(ops, left_over):
-    _run(ops, _store(), left_over)
+    store = _store()
+    try:
+        _run(ops, store, left_over)
+    finally:
+        store._conn.close()  # 例ごとに閉じる（閉じないと、縮めるあいだに接続が溜まって DB が断る）
 
 
 # ── 経過の言い方（§3）─────────────────────────────────────────────────────
