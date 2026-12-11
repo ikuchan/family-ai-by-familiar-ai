@@ -59,7 +59,8 @@ def decide(
     """いまの話者（既定の人なら None）と人ごとの似かたから、話者をどうするかを決める。"""
     if not scores:
         return Verdict("skip")
-    best = max(scores, key=lambda pid: scores[pid])
+    # 同点ならいまの話者を最も近いとみる（付け替えは「いまの話者より近い」ときだけ・出-eo 第 14 段・仮）。
+    best = max(scores, key=lambda pid: (scores[pid], pid == current))
     top = scores[best]
     if current is not None and current in scores:
         mine = scores[current]
