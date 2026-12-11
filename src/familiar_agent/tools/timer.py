@@ -302,8 +302,16 @@ class TimerTool:
 
     async def _cancel(self, inp: dict) -> tuple[str, bool]:
         # 鳴っている音を先に止める。止めたなら返りに言う（出-af・実機 13:34：音は止めたのに
-        # 「止めるものが無い」と返し、本人は「無視された」と受け取った）。
+        # 「止めるものが無い」と返し、本人は「無視された」と受け取った）。どの返りでも言う（出-eo 第 10 段・
+        # 2026-12-12：番号で止めると、音を止めても「動いていない」「止めた：…」とだけ返していた）。
         stopped_ring = bool(self._on_cancel()) if self._on_cancel is not None else False
+        text, ok = await self._cancel_rows(inp, stopped_ring=stopped_ring)
+        if not stopped_ring or "音を止めた" in text:
+            return text, ok
+        # 止めるタイマーが無くても、音を止めたなら頼みは果たした。失敗の文は括弧に下げて、矛盾して聞こえないようにする。
+        return (f"音を止めた。{text}" if ok else f"音を止めた（{text}）"), True
+
+    async def _cancel_rows(self, inp: dict, *, stopped_ring: bool) -> tuple[str, bool]:
         now = self._now()
         store = self._store()
         target = inp.get("id")
