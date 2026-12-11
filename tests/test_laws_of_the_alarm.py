@@ -63,7 +63,8 @@ def _at(draw) -> tuple[str, int, int]:
     return _say(h, m, form), h, m
 
 
-SET = st.tuples(st.just("set"), _at(), LABEL, st.booleans())  # 最後は「いい」と確かめた後か
+#: 4 つ目は「いい」と確かめた後か（機械が立てる）。5 つ目は LLM の入力に `"confirmed": true` を混ぜるか（§3：読まない）。
+SET = st.tuples(st.just("set"), _at(), LABEL, st.booleans(), st.booleans())
 CANCEL = st.tuples(
     st.just("cancel"), st.integers(-1, 6)
 )  # 掛かっているものの何番目か（-1 は読めない id）
@@ -132,6 +133,17 @@ def _run(ops: list, store: AlarmStore) -> None:
         ask=ask,
     )
     dif = MagicMock()
+    #: 音を鳴らす・求めを積むたびに、そのときまだ鳴っていない（鳴る時刻を過ぎた）ものの数と、それまでに積んだ求めの数を残す。
+    seen: list[tuple[str, int, int]] = []
+
+    def _left(kind):
+        def side(*_a, **_k):
+            seen.append((kind, len(store.due_now(now=clock["now"])), dif.device.call_count))
+
+        return side
+
+    dif.ring.side_effect = _left("ring")
+    dif.device.side_effect = _left("device")
     #: 期待する姿：id → {label, at, passes, fired, cancelled}
     model: dict[int, dict] = {}
 
@@ -145,12 +157,12 @@ def _run(ops: list, store: AlarmStore) -> None:
         asked.clear()
         stopped_sound.clear()
         dif.reset_mock()
+        seen.clear()
         if op[0] == "set":
-            _, (said, h, m), label, confirmed = op
+            _, (said, h, m), label, confirmed, smuggled = op
             name = clean_label(label, "アラーム")  # §3：名前は検めたもの
-            text, ok = asyncio.run(
-                tool.call("set_alarm", {"at": said, "label": label}, confirmed=confirmed)
-            )
+            said_by_llm = {"at": said, "label": label} | ({"confirmed": True} if smuggled else {})
+            text, ok = asyncio.run(tool.call("set_alarm", said_by_llm, confirmed=confirmed))
             # §3：ローカル時刻のその時刻。ちょうどか過ぎていれば翌日。いつも、いまより後の 24 時間以内。
             at = now.replace(hour=h, minute=m, second=0, microsecond=0)
             if at <= now:
@@ -241,6 +253,11 @@ def _run(ops: list, store: AlarmStore) -> None:
         n = alarm_watch.fire_due(store, dif, now=now, ring_sec=RING_SEC, quiet=quiet_now, gain=1.5)
         # §4：鳴る時刻ちょうどか過ぎたものを、1 度だけ鳴らす。
         assert n == len(due)
+        # §4：先に鳴った印を打ってから、音を鳴らし求めを積む。音（その回の求めの前）も求め（積んだ後に数える）も、
+        # そのアラームの印はもう打ってあるので、まだ鳴っていないものは、印を打った数だけ減っている。
+        for kind, left, asks_so_far in seen:
+            done = asks_so_far + 1 if kind == "ring" else asks_so_far
+            assert left <= len(due) - done, seen
         rings = [c for c in dif.ring.call_args_list]
         asks = [c for c in dif.device.call_args_list]
         assert len(asks) == len(due)
