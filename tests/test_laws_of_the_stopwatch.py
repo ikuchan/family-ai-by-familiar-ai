@@ -260,7 +260,12 @@ def test_a_run_of_starts_stops_and_ticks_keeps_every_promise(ops, left_over):
     try:
         _run(ops, store, left_over)
     finally:
-        store._conn.close()  # 例ごとに閉じる（閉じないと、縮めるあいだに接続が溜まって DB が断る）
+        try:
+            with store._conn.cursor() as cur:
+                # 後のテストに行を残さない（この表は試験ごとに空にする一覧に無い）
+                cur.execute("DELETE FROM stopwatches")
+        finally:
+            store._conn.close()  # 例ごとに閉じる。消すのに失敗しても閉じる（閉じないと接続が溜まって DB が断る）
 
 
 # ── 経過の言い方（§3）─────────────────────────────────────────────────────
