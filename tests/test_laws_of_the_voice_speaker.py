@@ -253,8 +253,11 @@ def test_a_heard_voice_moves_the_speaker_as_written(start, steps):
                 occ[0] = occupied
                 store.fail = fail
                 store.added.clear()
+                store.dropped.clear()
                 before_last = {k: r.last_signal_at for k, r in body._pmm._present.items()}
-                with mock.patch.object(ip, "_voice_scores", lambda _v, s=scores: dict(s)):
+                store.centroid_calls.clear()
+                # 似かたを測る口（`_voice_scores`）は本物を通し、重心からの計算だけを生成した似かたにする
+                with mock.patch.object(voice_speaker, "scores", lambda *_a, s=scores: dict(s)):
                     await ip._match_voice(np.ones(3, dtype=np.float32))
                 if fail:
                     # 器が読めない：何も変えない
@@ -264,6 +267,13 @@ def test_a_heard_voice_moves_the_speaker_as_written(start, steps):
                         k: r.last_signal_at for k, r in body._pmm._present.items()
                     } == before_last
                     continue
+                # 照らす前に、前の日までの今日の声を捨てる（§2「前の日までの分は照らすたびに捨てる」）
+                assert store.dropped == [el_mod.clock.today_local()]
+                # 登録の声は日を問わず、今日の声は今日の分だけ引く（§2）
+                assert store.centroid_calls == [
+                    ("voice", "registered", None),
+                    ("voice", "today", el_mod.clock.today_local()),
+                ]
                 strict = DOC_SWITCH if occupied else DOC_ALONE
                 action, allowed, sure = expected(current, scores, loose=DOC_LOOSE, strict=strict)
                 if action == "switch":
@@ -354,6 +364,9 @@ def test_a_claim_counts_only_when_the_voice_is_the_claimed_persons(
         # 照らしたなら、本人の基準だけを渡している
         for reg, tod in seen:
             assert set(reg) <= {pid} and set(tod) <= {pid}
+        # 今日の声は今日の分だけ引く（§2）
+        for _kind, origin, day in store.centroid_calls:
+            assert day == (el_mod.clock.today_local() if origin == "today" else None)
 
     asyncio.run(go())
 
