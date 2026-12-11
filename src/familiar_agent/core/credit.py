@@ -43,8 +43,8 @@ def is_credit_exhausted(err: object) -> bool:
     """`err`（例外・状態の番号・文）が残高切れを表すか。"""
     if isinstance(err, int):
         return err == 402
-    code = getattr(err, "code", None) or getattr(err, "status_code", None)
-    if code == 402:
+    # 両方を見る（`code` が文や別の番号でも、`status_code` が 402 なら残高切れ・出-eo 第 12 段）。
+    if 402 in (getattr(err, "code", None), getattr(err, "status_code", None)):
         return True
     text = str(err).lower()
     return any(m in text for m in _MARKERS)
