@@ -392,8 +392,11 @@ class DIF:
         """
         # クレジット切れの知らせは、いままでどおり合図を待たず、音楽も絞らない。
         played = await self.say_recorded(f"credit_{name}", gain=gain, like_speech=False)
-        if played is not None:  # 黙っていて止めたときは、輪ごとに試すので残さない
+        # 黙っていて止めた（None）ときは、輪ごとに試すので残さない
+        if played:
             logger.info("DIF クレジット切れを知らせた：%s", name)
+        elif played is False:
+            logger.warning("DIF クレジット切れの録音を鳴らせなかった：%s", name)
         return played
 
     async def say_recorded(
