@@ -241,3 +241,37 @@ def test_a_device_word_without_the_name_is_heard_but_not_named():
     heard, t = _push(ip, "了解", source="device", device=TAB)
     assert heard and not t.named
     assert ip._paju().wake.owner_at(time.monotonic()) == TAB
+
+
+def test_a_nameless_device_word_after_the_window_lapsed_continues_that_conversation(monkeypatch):
+    """機体の窓は返事の字を送ったときから数え、端末は声を鳴らし終えてから数えるので、端末の名前の無い続きが機体の窓の
+    切れたあとに届く（2026-12-12 実機・「もう1度言って」が 0.5 秒遅れ、前の会話を知らずに答えた）。名前の無い端末の言葉は、
+    端末が会話の続きと見て送ったものなので、同じ端末の前の会話の続きとして受ける。"""
+    ip = _ip()
+    heard, t = _push(ip, "パジュ、いま何時？", source="device", device=TAB)
+    first = t.window_session
+    ip._paju().wake.until = time.monotonic() - 0.5  # 機体の窓は切れた
+    heard, t = _push(ip, "もう1度言って", source="device", device=TAB)
+    assert heard and t.window_session == first
+
+
+def test_a_named_device_word_after_the_window_lapsed_starts_a_new_conversation():
+    """**反証の側**：名前で呼んだ言葉は、新しい会話を始める。"""
+    ip = _ip()
+    heard, t = _push(ip, "パジュ、いま何時？", source="device", device=TAB)
+    first = t.window_session
+    ip._paju().wake.until = time.monotonic() - 0.5
+    heard, t = _push(ip, "パジュ、明日の天気は？", source="device", device=TAB)
+    assert heard and t.window_session == first + 1
+
+
+def test_a_nameless_device_word_long_after_starts_a_new_conversation():
+    """**反証の側**：窓が切れて長くたってから（名前だけで呼んだ続きや、打った字）は、昔の会話に戻さない。"""
+    from familiar_agent.loop.event_loop import DEVICE_LATE_SEC
+
+    ip = _ip()
+    heard, t = _push(ip, "パジュ、いま何時？", source="device", device=TAB)
+    first = t.window_session
+    ip._paju().wake.until = time.monotonic() - DEVICE_LATE_SEC - 1
+    heard, t = _push(ip, "明日の天気は？", source="device", device=TAB)
+    assert heard and t.window_session == first + 1

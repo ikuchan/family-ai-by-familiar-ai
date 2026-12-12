@@ -478,6 +478,11 @@ def _waits_for_reply(said: str) -> bool:
     )
 
 
+#: 端末の名前の無い言葉を、機体の窓が切れたあとでも前の会話の続きとして受けるのは、切れてから何秒までか（仮・2026-12-12）。
+#: 端末は返事の声を鳴らし終えてから会話を数えるので、声の長さと作る間だけ機体より遅れる。
+DEVICE_LATE_SEC = 30.0
+
+
 class InformationProcessing:
     """I：情報処理機構（Information-processing）。③ I 詳細図の器。
 
@@ -5558,7 +5563,14 @@ class InformationProcessing:
         from ..core.wake_window import heard_name
 
         trigger.named = heard_name(trigger.query, names)
-        await self._paju().open_window(at, owner=trigger.device)
+        # 名前の無い言葉は、端末が会話の続きと見て送ったもの。機体の窓は返事の字を送ったときから数え、端末は声を鳴らし終えて
+        # から数えるので、機体の窓が切れたあとに届くことがある（2026-12-12 実機で 0.5 秒）。同じ端末の前の会話の続きとして
+        # 受ける（ほかの口が窓を開けたあとなら、`WakeWindow.open` が新しい会話にする）。続きとみなすのは、窓が切れてから
+        # `DEVICE_LATE_SEC` まで（名前だけで呼んだ続きや打った字が、長くたってから昔の会話に戻らないように）。
+        late = at - self._wake_window().until
+        await self._paju().open_window(
+            at, owner=trigger.device, resume=not trigger.named and late <= DEVICE_LATE_SEC
+        )
         trigger.window_session = self._wake_window().session  # 窓で受けた（環-ar 段 B）
         return False
 
