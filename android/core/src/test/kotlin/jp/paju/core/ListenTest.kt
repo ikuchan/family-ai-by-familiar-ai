@@ -137,4 +137,21 @@ class ListenTest {
         ear.spoke(0)
         assertNull(ear.heard("明日は？", names, Screen.FREE, 1_000))
     }
+
+    @Test
+    fun openForTellsHowLongNamelessWordsAreStillSent() {
+        // 背景の色（名前なしで話せる・呼びかけが要る）に使う。名前なしの言葉を送るあいだと同じでなければならない
+        val ear = Listen()
+        assertEquals(0L, ear.openFor(0)) // はじめは呼びかけが要る
+        ear.heard("パジュ", names, Screen.FREE, 1_000) // 名前だけ
+        assertEquals(Listen.WINDOW_MS - 500, ear.openFor(1_500))
+        assertEquals(0L, ear.openFor(1_000 + Listen.WINDOW_MS)) // 切れたら呼びかけが要る
+        ear.sent(20_000)
+        ear.speaking() // 声を鳴らすあいだは、名前なしの言葉を送らない
+        assertEquals(0L, ear.openFor(21_000))
+        ear.spoke(22_000)
+        assertEquals(Listen.WINDOW_MS, ear.openFor(22_000))
+        ear.cut()
+        assertEquals(0L, ear.openFor(22_000))
+    }
 }

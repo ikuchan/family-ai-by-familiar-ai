@@ -8,6 +8,7 @@ import jp.paju.core.FromMachine
 import jp.paju.core.Listen
 import jp.paju.core.Play
 import jp.paju.core.ReplyVoice
+import jp.paju.core.Screen
 import jp.paju.core.Talk
 import jp.paju.core.VoiceIn
 import jp.paju.core.Wire
@@ -47,6 +48,21 @@ class PajuVoice(context: Context, private val host: Host) {
 
         /** マイクがいま音を取っているかが変わった（聞き直しのすき間と、声を鳴らすあいだは取っていない）。 */
         fun mic(on: Boolean) = Unit
+
+        /** いま話しかけるのに要ることが変わった（[Hearing]・背景の色に使う・§8.6）。 */
+        fun hearing(now: Hearing) = Unit
+    }
+
+    /** いま話しかけるのに要ること。 */
+    enum class Hearing {
+        /** マイクが音を取っていないか、機体とつながっていない・窓がほかの口のもの（話しても届かない）。 */
+        OFF,
+
+        /** 「パジュ」と呼びかけてから話す。 */
+        NAME,
+
+        /** 会話が続いていて、名前なしで話せる。 */
+        OPEN,
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -61,8 +77,8 @@ class PajuVoice(context: Context, private val host: Host) {
     private val ear = Ear(
         context,
         ::onHeard,
-        onLost = { why -> wantEar = false; host.earLost(why); host.changed() },
-        onMic = { host.mic(it) },
+        onLost = { why -> wantEar = false; host.earLost(why); changed() },
+        onMic = { mic = it; host.mic(it); changed() },
     )
     private val player: Player = Player(
         context,
@@ -73,6 +89,8 @@ class PajuVoice(context: Context, private val host: Host) {
     private var names: List<String> = emptyList()
     private var wantEar = false // 使い手が聞いてほしいか（声を鳴らすあいだ耳を止めても、鳴り終われば戻す）
     private var speaking = false
+    private var mic = false // マイクがいま音を取っているか
+    private var hearing = Hearing.OFF // 使い手へ最後に知らせたもの
 
     /** 返事の声の頼み方（画面のトグル）。次に送る言葉から効く。 */
     var replyVoice = ReplyVoice.OFF
@@ -101,7 +119,7 @@ class PajuVoice(context: Context, private val host: Host) {
         if (speaking) return true // 鳴り終われば聞き始める
         val ok = ear.start()
         if (!ok) wantEar = false
-        host.changed()
+        changed()
         return ok
     }
 
@@ -109,7 +127,7 @@ class PajuVoice(context: Context, private val host: Host) {
         wantEar = false
         ear.stop()
         listen.cut()
-        host.changed()
+        changed()
     }
 
     /** 使い終えた（画面を壊した）。 */
@@ -140,14 +158,14 @@ class PajuVoice(context: Context, private val host: Host) {
         host.line("${talk.speaker.ifEmpty { "わたし" }}：${text.trim()}")
         val serial = talk.sent()
         listen.sent(SystemClock.elapsedRealtime())
-        main.postDelayed({ talk.timedOut(serial); host.changed() }, WAIT_MS)
-        host.changed()
+        main.postDelayed({ talk.timedOut(serial); changed() }, WAIT_MS)
+        changed()
         return true
     }
 
     private fun onHeard(text: String, startedAt: Long) {
-        val words = listen.heard(text, names, talk.screen, startedAt) ?: return
-        say(words)
+        val words = listen.heard(text, names, talk.screen, startedAt)
+        if (words == null) changed() else say(words) // 名前だけなら、そこから名前なしで話せる
     }
 
     private fun onMessage(msg: FromMachine) {
@@ -174,7 +192,7 @@ class PajuVoice(context: Context, private val host: Host) {
             FromMachine.Refused -> host.line("（いまは話せません）")
             else -> Unit
         }
-        host.changed()
+        changed()
         orders.forEach(host::order)
     }
 
@@ -189,7 +207,7 @@ class PajuVoice(context: Context, private val host: Host) {
         voiceDue(false)
         onSpoke() // 声を待っていたなら、耳を戻す（会話は切ったまま）
         talk.disconnected()
-        host.changed()
+        changed()
     }
 
     private fun onSpeaking() {
@@ -198,7 +216,7 @@ class PajuVoice(context: Context, private val host: Host) {
         if (speaking) return
         speaking = true
         ear.stop() // 自分の声を聞かない
-        host.changed()
+        changed()
     }
 
     private fun onSpoke() {
@@ -206,8 +224,24 @@ class PajuVoice(context: Context, private val host: Host) {
         speaking = false
         listen.spoke(SystemClock.elapsedRealtime())
         main.postDelayed(earBack, EAR_BACK_MS) // 声の尻尾（ブルートゥースの遅れなど）を聞かないように、少し待ってから聞き直す
+        changed()
+    }
+
+    /** 使い手へ、描き直しと、話しかけるのに要ることの変わり目を知らせる。会話が切れる時刻に、もう一度見る。 */
+    private fun changed() {
+        main.removeCallbacks(recheck)
+        val left = listen.openFor(SystemClock.elapsedRealtime())
+        val heard = mic && talk.screen != Screen.OFFLINE && talk.screen != Screen.BUSY // 話せない画面では、名前つきでも届かない
+        val now = if (!heard) Hearing.OFF else if (left > 0) Hearing.OPEN else Hearing.NAME
+        if (left > 0) main.postDelayed(recheck, left)
+        if (now != hearing) {
+            hearing = now
+            host.hearing(now)
+        }
         host.changed()
     }
+
+    private val recheck = Runnable { changed() }
 
     /** 返事の字が届いて声を待つ（真）・声が始まったか、待つのをやめた（偽）。待つのは [NO_VOICE_MS] まで。 */
     private fun voiceDue(on: Boolean) {
@@ -224,7 +258,7 @@ class PajuVoice(context: Context, private val host: Host) {
 
     private val earBack = Runnable {
         if (wantEar && !speaking && !ear.start()) wantEar = false
-        host.changed()
+        changed()
     }
 
     private companion object {

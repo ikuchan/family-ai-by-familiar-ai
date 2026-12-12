@@ -31,6 +31,9 @@ class Listen {
         }
     }
 
+    /** 名前なしの言葉を、あと何ミリ秒送るか（0 なら「パジュ」と呼びかけが要る）。背景の色に使う（§8.6）。 */
+    fun openFor(now: Long): Long = if (speaking || now >= until) 0 else until - now
+
     /** 言葉を機体へ送れた。そこから会話が続く。 */
     fun sent(now: Long) {
         until = now + WINDOW_MS
