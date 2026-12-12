@@ -1,4 +1,4 @@
-package jp.paju.app
+package jp.paju.voice
 
 import android.os.Handler
 import android.os.Looper
@@ -9,14 +9,17 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import java.util.concurrent.TimeUnit
 
 /**
- * 機体の端末の口（課題9 §6.6）へのつながり。届いた字は読んで、画面の糸（main）で渡す。読めない字は捨てる。
+ * 機体の端末の口（課題9 §6.6）へのつながり。届いた字は読んで、画面の糸（main）で渡す。読めない字は捨てる。返事の声の音
+ * （バイナリ・端-c c5）も、字と同じ順で画面の糸へ渡す（順が入れ替わると、声の始めと音と終わりが食い違う）。
  * 切れたら（機体が閉じたときも）、閉じるまで 3 秒ごとにつなぎ直す。
  */
 class Link(
     private val onMessage: (FromMachine) -> Unit,
+    private val onBytes: (ByteArray) -> Unit,
     private val onDown: () -> Unit,
     private val onDenied: () -> Unit, // 機体が合言葉で断った（つなぎ直さない）
 ) {
@@ -56,6 +59,11 @@ class Link(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val msg = Wire.decode(text) ?: return
                 main.post { if (ws === webSocket) onMessage(msg) }
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                val b = bytes.toByteArray()
+                main.post { if (ws === webSocket) onBytes(b) }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

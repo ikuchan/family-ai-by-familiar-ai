@@ -12,7 +12,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
@@ -26,34 +25,45 @@ import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import jp.paju.core.Address
 import jp.paju.core.Beeps
 import jp.paju.core.FromMachine
-import jp.paju.core.Listen
+import jp.paju.core.ReplyVoice
 import jp.paju.core.Screen
-import jp.paju.core.Talk
 import jp.paju.core.Wire
+import jp.paju.voice.Ear
+import jp.paju.voice.PajuVoice
 
 /**
  * 話す画面（課題9 端-c 段 c2）：話者のボタン、返事の字、字の入力。窓が家かほかの端末のものならグレーにする（§7.4）。
  *
  * スマホは 1 列（話者のボタンを上に横へ並べる）、タブレットは話者のボタンを左にいつも見える所へ縦に並べる（§4 の 7 の続き）。
  * 機体の番地・この端末の名前・いまの話者は、この端末にだけ残す（端末の設定）。話者のボタンに並べる名前は、つないだときに
- * 機体から受ける（アプリに家族の名前を書かない）。返事の声は端-e の鍵ができるまで出さない（字だけ・§8.3）。
+ * 機体から受ける（アプリに家族の名前を書かない）。
  *
- * 声（c3）：画面を開いているあいだ、端末の中の音声認識で聞き、名前を呼ぶ合図のあとの言葉を送る（[Listen]）。「ずっと聞く」に
+ * 声（c3）：画面を開いているあいだ、端末の中の音声認識で聞き、名前を呼ぶ合図のあとの言葉を送る（[PajuVoice]）。「ずっと聞く」に
  * した端末（充電して置くタブレット）は、画面を消さずに開いたままにして聞き続ける。
+ *
+ * 返事の声（c5）：画面のトグル「声で返す」をオンにすると、機体が家と同じ声で作った返事を鳴らす。「縮めて送る」をオンにすると、
+ * 全部そろってから縮めて届く（通信量が少ない）。オフなら、届いたそばから生のまま鳴らす（本人の決定・2026-12-12）。
  *
  * 考え中の合図（c4）：機体から `cue` が届いたら、その種類の電子音を、返事か閉じるまで 1 秒ごとに鳴らす（[Talk.beep]）。
  */
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("paju", Context.MODE_PRIVATE) }
     private val main = Handler(Looper.getMainLooper())
-    private val talk by lazy { Talk(speaker = prefs.getString(KEY_SPEAKER, "") ?: "") }
-    private val link = Link(::onMessage, ::onDown) { line("合言葉が違うので、機体につなげません。設定の合言葉を直してください") }
-    private val listen = Listen()
-    private val ear by lazy { Ear(this, ::onHeard, ::onEarLost) }
+    private val voice by lazy {
+        PajuVoice(this, object : PajuVoice.Host {
+            override fun changed() = render()
+            override fun line(text: String) = this@MainActivity.line(text)
+            override fun hello(speakers: List<String>) = showSpeakers(speakers)
+            override fun order(order: FromMachine) = this@MainActivity.order(order)
+            override fun earLost(why: String) = onEarLost(why)
+        }).apply { talk.speaker = prefs.getString(KEY_SPEAKER, "") ?: "" }
+    }
+    private val talk get() = voice.talk
     private var started = false
     private val pool = SoundPool.Builder()
         .setMaxStreams(1)
@@ -73,7 +83,6 @@ class MainActivity : Activity() {
             main.postDelayed(this, Beeps.INTERVAL_MS)
         }
     }
-    private var names: List<String> = emptyList()
 
     private lateinit var status: TextView
     private lateinit var log: TextView
@@ -81,6 +90,8 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var send: Button
     private lateinit var speakerBox: LinearLayout
+    private lateinit var speak: Switch
+    private lateinit var small: Switch
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +104,21 @@ class MainActivity : Activity() {
             addView(status, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(settings)
         }
+        speak = Switch(this).apply {
+            text = "声で返す"
+            isChecked = prefs.getBoolean(KEY_SPEAK, false)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(KEY_SPEAK, on).apply(); replyVoice() }
+        }
+        small = Switch(this).apply {
+            text = "縮めて送る"
+            isChecked = prefs.getBoolean(KEY_SMALL, false)
+            setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean(KEY_SMALL, on).apply(); replyVoice() }
+        }
+        val toggles = LinearLayout(this).apply {
+            setPadding(dp(12), 0, dp(12), 0)
+            addView(speak, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(small, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
         log = TextView(this).apply { textSize = 18f; setPadding(dp(12), dp(8), dp(12), dp(8)) }
         logScroll = ScrollView(this).apply { addView(log) }
         input = EditText(this).apply { hint = "パジュに話す"; maxLines = 4 }
@@ -104,6 +130,7 @@ class MainActivity : Activity() {
         val talkColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(top)
+            addView(toggles)
             addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(bottom)
         }
@@ -122,6 +149,7 @@ class MainActivity : Activity() {
         root.fitsSystemWindows = true
         setContentView(root)
         keepScreen()
+        replyVoice()
         for (file in Beeps.FILES.values.toSet()) {
             runCatching { assets.openFd("beeps/$file").use { sounds[file] = pool.load(it, 1) } }
                 .onFailure { Log.w("paju", "合図の音を読めなかった（$file）", it) }
@@ -138,28 +166,23 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        main.removeCallbacksAndMessages(null) // 時間切れの仕事が古い画面を掴まないように
+        main.removeCallbacksAndMessages(null) // 合図の音の仕事が古い画面を掴まないように
+        voice.release()
         pool.release()
     }
 
     override fun onStop() {
         super.onStop()
         started = false
-        listen.cut()
-        link.close() // 画面を開いているあいだだけつなぐ・聞く（ずっと聞く端末は画面を消さない）
-        ear.stop()
-        talk.disconnected()
-        render()
+        voice.stopListening()
+        voice.close() // 画面を開いているあいだだけつなぐ・聞く・鳴らす（ずっと聞く端末は画面を消さない）
     }
 
     private fun url(): String? = Address.url(prefs.getString(KEY_ADDRESS, "") ?: "", deviceName())
 
     private fun connect() {
         val url = url()
-        if (url == null || !link.open(url, prefs.getString(KEY_SECRET, "") ?: "")) {
-            link.close()
-            talk.disconnected()
-        }
+        if (url == null || !voice.open(url, prefs.getString(KEY_SECRET, "") ?: "")) voice.close()
         render()
     }
 
@@ -176,8 +199,7 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (!ear.start()) onEarLost(Ear.CANNOT)
-        render()
+        if (!voice.listen()) onEarLost(Ear.CANNOT)
     }
 
     private fun onEarLost(why: String) {
@@ -193,9 +215,14 @@ class MainActivity : Activity() {
         else if (started) startEar() // 画面を閉じていれば、次に開いたときに聞き始める
     }
 
-    private fun onHeard(text: String, startedAt: Long) {
-        val words = listen.heard(text, names, talk.screen, startedAt) ?: return
-        if (say(words)) listen.sent(SystemClock.elapsedRealtime())
+    /** 画面のトグルを、送る言葉の頼み方にする。 */
+    private fun replyVoice() {
+        voice.replyVoice = when {
+            !speak.isChecked -> ReplyVoice.OFF
+            small.isChecked -> ReplyVoice.SMALL
+            else -> ReplyVoice.RAW
+        }
+        small.isEnabled = speak.isChecked
     }
 
     /** ずっと聞く端末は、アプリを開いているあいだ画面を消さない（消えると聞けない）。 */
@@ -207,56 +234,17 @@ class MainActivity : Activity() {
     private fun deviceName(): String =
         prefs.getString(KEY_DEVICE, null)?.takeIf { it.isNotBlank() } ?: Build.MODEL.take(Wire.NAME_MAX)
 
-    private fun onMessage(msg: FromMachine) {
-        val orders = talk.on(msg) // 求めが閉じたら、預かった頼みが返る
-        when (msg) {
-            is FromMachine.Hello -> { names = msg.names; showSpeakers(msg.speakers) }
-            is FromMachine.Say -> { line("パジュ：${msg.display}"); listen.replied(SystemClock.elapsedRealtime()) }
-            FromMachine.Closed -> listen.replied(SystemClock.elapsedRealtime())
-            is FromMachine.Window -> if (msg.busy) listen.cut()
-            FromMachine.Refused -> line("（いまは話せません）")
+    private fun order(o: FromMachine) {
+        when (o) {
+            is FromMachine.Timer -> line(Clock.set(this, o))
+            is FromMachine.Alarm -> line(Clock.set(this, o))
+            is FromMachine.Music -> line(Clock.open(this, o))
             else -> Unit
         }
-        render()
-        for (o in orders) {
-            when (o) {
-                is FromMachine.Timer -> line(Clock.set(this, o))
-                is FromMachine.Alarm -> line(Clock.set(this, o))
-                is FromMachine.Music -> line(Clock.open(this, o))
-                else -> Unit
-            }
-        }
-    }
-
-    private fun onDown() {
-        listen.cut()
-        talk.disconnected()
-        render()
     }
 
     private fun sendTyped() {
-        if (say(input.text.toString())) {
-            input.setText("")
-            listen.sent(SystemClock.elapsedRealtime()) // 打って送った言葉のあとも、声で続けられる
-        }
-    }
-
-    /** 打った字か、聞いた言葉を送る。送れたら true。 */
-    private fun say(text: String): Boolean {
-        val raw = Wire.encodeSay(text, talk.speaker)
-        if (raw == null) {
-            line("（送れない言葉です。空か、長すぎます）")
-            return false
-        }
-        if (!link.send(raw)) {
-            line("（機体につながっていません）")
-            return false
-        }
-        line("${talk.speaker.ifEmpty { "わたし" }}：${text.trim()}")
-        val serial = talk.sent()
-        main.postDelayed({ talk.timedOut(serial); render() }, WAIT_MS)
-        render()
-        return true
+        if (voice.say(input.text.toString())) input.setText("") // 打って送った言葉のあとも、声で続けられる
     }
 
     private fun showSpeakers(names: List<String>) {
@@ -284,7 +272,7 @@ class MainActivity : Activity() {
             Screen.FREE -> "話せます"
             Screen.BUSY -> "いまはほかの人と話しています"
             Screen.WAITING -> "考えています…"
-        } + (if (talk.speaker.isNotEmpty()) "（${talk.speaker}）" else "") + (if (ear.listening) "・聞いています" else "")
+        } + (if (talk.speaker.isNotEmpty()) "（${talk.speaker}）" else "") + (if (voice.listening) "・聞いています" else "")
         if (talk.beep != ringing) {
             ringing = talk.beep
             main.removeCallbacks(beepTick)
@@ -353,10 +341,11 @@ class MainActivity : Activity() {
         const val KEY_SPEAKER = "speaker"
         const val KEY_ALWAYS = "always"
         const val KEY_ASKED_MIC = "asked_mic"
+        const val KEY_SPEAK = "speak" // 声で返す（仮の既定はオフ・字だけ）
+        const val KEY_SMALL = "small" // 縮めて送る（仮の既定はオフ・生のまま）
         const val REQ_MIC = 1
 
         /** 聞けなくなった（許しが無い・書き起こせない）。アプリを動かしているあいだ覚える。 */
         var earLost = false
-        const val WAIT_MS = 180_000L // 返事を待つのは 3 分まで（仮・§8.5）
     }
 }

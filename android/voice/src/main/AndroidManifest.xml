@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <!-- 名前を呼ぶ合図と書き起こしを端末の中で聞く（端-c c3）。音は機体へ送らない -->
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <!-- 音声認識の働き手を見つけるのに要る（Android 11 から、書かないと見えない） -->
+  <queries><intent><action android:name="android.speech.RecognitionService"/></intent></queries>
+</manifest>

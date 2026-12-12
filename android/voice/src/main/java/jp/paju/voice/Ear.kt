@@ -1,4 +1,4 @@
-package jp.paju.app
+package jp.paju.voice
 
 import android.content.Context
 import android.content.Intent

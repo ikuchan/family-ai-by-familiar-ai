@@ -1,5 +1,7 @@
 // アプリの中の決まり（Android を読まない・JVM で試験が回る・課題9 §8.2 の c1）
 plugins { id("org.jetbrains.kotlin.jvm") }
+
+group = "jp.paju"
 kotlin { jvmToolchain(21) }
 dependencies { testImplementation(kotlin("test")) }
 tasks.test {

@@ -96,4 +96,45 @@ class ListenTest {
         val wire = Json.parse(File(System.getProperty("paju.wire")).readText()) as Map<String, Any?>
         assertEquals((wire["window_sec"] as Double * 1000).toLong(), Listen.WINDOW_MS)
     }
+
+    // 返事の声（端-c c5）。端末がパジュの声を鳴らすあいだは聞かない（自分の声を言葉として送らない）。会話が続くあいだは、
+    // 声の送り終わり（closed）ではなく、鳴り終わりから数える。
+
+    @Test
+    fun hearsNothingWhilePajuSpeaks() {
+        val ear = Listen()
+        ear.replied(0)
+        ear.speaking()
+        assertNull(ear.heard("明日はどう？", names, Screen.FREE, 1_000))
+        assertNull(ear.heard("パジュ、明日はどう？", names, Screen.FREE, 1_000))
+    }
+
+    @Test
+    fun theTalkGoesOnFromTheEndOfTheVoice() {
+        val ear = Listen()
+        ear.replied(0)
+        ear.speaking()
+        ear.replied(1_000) // 声を鳴らしているあいだに届いた closed
+        ear.spoke(30_000) // 長い声が鳴り終わった
+        assertEquals("明日は？", ear.heard("明日は？", names, Screen.FREE, 39_000))
+        assertNull(ear.heard("明日は？", names, Screen.FREE, 40_000))
+    }
+
+    @Test
+    fun aVoiceCutByTheLinkDoesNotReopenTheTalk() {
+        val ear = Listen()
+        ear.replied(0)
+        ear.speaking()
+        ear.cut() // 切れた
+        ear.spoke(1_000) // 切れて止めた声の、鳴り終わりの知らせ
+        assertNull(ear.heard("明日は？", names, Screen.FREE, 2_000))
+        assertEquals("パジュ、明日は？", ear.heard("パジュ、明日は？", names, Screen.FREE, 2_000))
+    }
+
+    @Test
+    fun anEndWithoutAVoiceChangesNothing() {
+        val ear = Listen()
+        ear.spoke(0)
+        assertNull(ear.heard("明日は？", names, Screen.FREE, 1_000))
+    }
 }

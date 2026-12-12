@@ -64,6 +64,7 @@ class Talk(var speaker: String = "") {
             is FromMachine.Cue -> if (waiting) beep = Beeps.FILES[msg.kind] // 待ちを解いたあとの遅れた合図では鳴らさない
             is FromMachine.Timer, is FromMachine.Alarm -> return listOf(msg)
             is FromMachine.Music -> held += msg
+            is FromMachine.Voice, is FromMachine.VoiceEnd -> Unit // 返事の声は VoiceIn が組み立てる（画面の状態は変えない）
         }
         return emptyList()
     }

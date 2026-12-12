@@ -7,8 +7,7 @@ android {
     defaultConfig { applicationId = "jp.paju.app"; minSdk = 26; targetSdk = 36; versionCode = 1; versionName = "0.1" }
 }
 dependencies {
-    implementation(project(":core"))
-    implementation("com.squareup.okhttp3:okhttp:4.12.0") // 機体の端末の口へ WebSocket でつなぐ（2026-11-25 本人の承認）。Origin は付けない
+    implementation(project(":voice")) // 機体と声で話す部品（g-bowl も使う・端-c c5）
 }
 
 /**

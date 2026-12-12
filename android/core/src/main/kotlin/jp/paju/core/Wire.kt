@@ -34,6 +34,26 @@ sealed interface FromMachine {
 
     /** 端末の Spotify を開いて示す（端-c c6b 段 1）。`uri` は Spotify の URI で、空なら Spotify を開くだけ。 */
     data class Music(val uri: String) : FromMachine
+
+    /**
+     * 返事の声が始まる（端-c c5・§8.12）。続く音（バイナリ）の形式。`pcm_s16le`（生のまま・`rate` Hz・16 bit・1 ch）か
+     * `webm_opus`（縮めた・`rate` は 0）。
+     */
+    data class Voice(val format: String, val rate: Int) : FromMachine
+
+    /** 返事の声が終わった。`seconds` は声の長さ。 */
+    data class VoiceEnd(val seconds: Double) : FromMachine
+}
+
+/** 返事の声の頼み方（端-c c5・本人の決定 2026-12-12・画面のトグル）。`wire` は機体へ送る `reply_voice`（無ければ字だけ）。 */
+enum class ReplyVoice(val wire: String?) {
+    OFF(null),
+
+    /** 生のまま、届いたそばから流す。 */
+    RAW("raw"),
+
+    /** 全部そろってから縮めて送る（通信量が少ない）。 */
+    SMALL("small"),
 }
 
 /** 端末の口の字の読み書き。上限は機体の `io/device_link.py` と同じ。 */
@@ -77,6 +97,12 @@ object Wire {
                 label = m["label"] as? String ?: return null,
             )
             "music" -> FromMachine.Music((m["uri"] as? String)?.takeIf(::isSpotify) ?: return null)
+            "voice" -> when (m["format"]) {
+                PCM -> FromMachine.Voice(PCM, whole(m["rate"], 8_000..48_000) ?: return null)
+                OPUS -> FromMachine.Voice(OPUS, 0)
+                else -> null // 鳴らせない形式
+            }
+            "voice_end" -> FromMachine.VoiceEnd((m["seconds"] as? Double)?.takeIf { it >= 0 } ?: return null)
             else -> null
         }
     }
@@ -87,13 +113,19 @@ object Wire {
         uri.isEmpty() || (uri.length > PREFIX.length && uri.startsWith(PREFIX) && uri.all { it in '!'..'~' })
 
     private const val PREFIX = "spotify:"
+    const val PCM = "pcm_s16le"
+    const val OPUS = "webm_opus"
 
-    /** 言葉と押した話者を、機体へ送る字にする。機体が捨てる言葉（空・長すぎる）は null。 */
-    fun encodeSay(text: String, speaker: String): String? {
+    /**
+     * 言葉と押した話者を、機体へ送る字にする。機体が捨てる言葉（空・長すぎる）は null。返事の声を頼むなら `reply_voice` を
+     * 添える（頼まなければ、いままでと同じ字）。
+     */
+    fun encodeSay(text: String, speaker: String, voice: ReplyVoice = ReplyVoice.OFF): String? {
         val t = text.trim(::isPySpace)
         val p = speaker.trim(::isPySpace)
         if (t.isEmpty() || letters(t) > TEXT_MAX || letters(p) > NAME_MAX) return null
-        return """{"type":"say","text":${Json.quote(t)},"speaker":${Json.quote(p)}}"""
+        val asked = voice.wire?.let { ""","reply_voice":${Json.quote(it)}""" } ?: ""
+        return """{"type":"say","text":${Json.quote(t)},"speaker":${Json.quote(p)}$asked}"""
     }
 
     /** 範囲の中の整数（Json の数は Double で届く）。時計アプリが受ける範囲（Android の AlarmClock）の外は null。 */
