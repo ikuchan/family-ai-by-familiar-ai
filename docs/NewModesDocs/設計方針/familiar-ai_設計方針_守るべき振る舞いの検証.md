@@ -577,6 +577,11 @@ f 文字列で組むログ、例外の文に DB が行の値を引いて名前�
 WARNING に「鳴らせなかった」と出す。黙っていて止めたときは、これまでどおり何も出さない（明けたら知らせ直す）。
 確かめは `tests/test_credit_log_says_only_what_played.py` である。
 
+さらに、担い手のエラーの番号の読み方を揃えた（2026-12-13）。一時的なエラーか（503 と 429）、送った形の誤りか（400）を
+見分ける 2 か所（`backends/shared`）は、例外の `code` が空のときだけ `status_code` を見ていた。OpenAI 互換の SDK は `code` に
+文を入れるので、番号を見落とし、文に印が無ければ、やり直すべきエラーをやり直さなかった。残高切れの判定
+（`core/credit.is_credit_exhausted`・第 12 段）と同じく、両方を見る。確かめは `tests/test_backend_error_codes_read_both_fields.py` である。
+
 ### 4.9 先回りの知らせ待ちの law（出-eo 第 6 段）
 
 `設計方針_先回りして調べておく` の段 2・段 3 と値の表の文から、知らせ待ち（`loop/prefetch` の `put`・`take_due`）の law を 7 つ

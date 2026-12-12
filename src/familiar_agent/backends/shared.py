@@ -49,6 +49,14 @@ _TOOL_CALL_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 _TRANSIENT_MARKERS = ("503", "unavailable", "429", "resource_exhausted", "high demand")
 
 
+def _codes(exc: BaseException) -> "tuple[object, object]":
+    """例外の `code` と `status_code` の両方。OpenAI 互換の SDK は `code` に文を、`status_code` に番号を入れるので、
+    片方だけ読むと番号を見落とす（出-es 第 10 段の 4・`core/credit.is_credit_exhausted` と同じ読み方）。
+    片方が dict など、ハッシュできない値でも落ちないよう、集合でなく組で返す。
+    """
+    return (getattr(exc, "code", None), getattr(exc, "status_code", None))
+
+
 def _is_transient_error(exc: BaseException) -> bool:
     """一時的（再試行で回復しうる）エラーか。恒久エラー（400/401 等）は False。
 
@@ -59,8 +67,7 @@ def _is_transient_error(exc: BaseException) -> bool:
 
     if is_credit_exhausted(exc):
         return False
-    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-    if code in (503, 429):
+    if any(c in (503, 429) for c in _codes(exc)):
         return True
     s = str(exc).lower()
     return any(m in s for m in _TRANSIENT_MARKERS)
@@ -88,8 +95,7 @@ def _is_invalid_argument(exc: BaseException) -> bool:
     同じものを送り直しても直らないので、再試行の合図ではなく、**別の送り方へ進む**
     合図に使う。`_is_transient_error` とは排他である（400 は一時的ではない）。
     """
-    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-    if code == 400:
+    if 400 in _codes(exc):
         return True
     s = str(exc).lower()
     return any(m in s for m in _INVALID_ARGUMENT_MARKERS)
