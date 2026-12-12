@@ -26,7 +26,8 @@ import java.util.concurrent.Executors
  * 終わりに無音を足して押し出す）。前の声が鳴り終わる前に次の声が始まったら（返事が何行かあるとき）、後ろに並べて待たせ、
  * あいだでは [onDone] を呼ばない。並べた声も含めてやめるのは [stop] だけ。
  *
- * 声の助け手の音（USAGE_ASSISTANT）で鳴らし、鳴らすあいだは音の主役を一時だけ借りる（ほかのアプリの音楽は小さくなる）。
+ * 音楽と同じ音（USAGE_MEDIA）で鳴らし、鳴らすあいだは音の主役を一時だけ借りる（ほかのアプリの音楽は小さくなる）。
+ * 声の助け手の音（USAGE_ASSISTANT）では、本人のスマホで出だしが小さく、こもった（2026-12-12）。
  */
 class Player(
     context: Context,
@@ -37,7 +38,7 @@ class Player(
     private val writer = Executors.newSingleThreadExecutor()
     private val audio = context.getSystemService(AudioManager::class.java)
     private val attrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()

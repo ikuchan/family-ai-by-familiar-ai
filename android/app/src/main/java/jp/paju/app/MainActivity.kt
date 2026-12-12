@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         .setMaxStreams(1)
         .setAudioAttributes(
             AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT) // 声の助け手の音（c5 の返事の声と同じ流れにする）
+                .setUsage(AudioAttributes.USAGE_MEDIA) // 音楽と同じ音（c5 の返事の声と同じ流れ・同じ音量のつまみ）
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build(),
         )
