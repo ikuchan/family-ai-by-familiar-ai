@@ -51,6 +51,9 @@ import jp.paju.voice.PajuVoice
  * 背景の色で、いま話しかけるのに要ることを見せる（本人の頼み・2026-12-12・[PajuVoice.Hearing]）。マイクが音を取っていなければ
  * グレー（聞き直しのすき間と、声を鳴らすあいだも）、「パジュ」と呼びかけが要るなら青、会話が続いていて名前なしで話せるなら緑。
  *
+ * 「話す（パジュを呼ぶ）」の大きなボタンを押すと、「パジュ」とだけ言ったのと同じに、10 秒は名前なしで話せる（本人の頼み・
+ * 2026-12-12「アプリに大きなボタンを用意して、パジュ、って言わなくていいようにできますか？」・[PajuVoice.call]）。
+ *
  * 考え中の合図（c4）：機体から `cue` が届いたら、その種類の電子音を、返事か閉じるまで 1 秒ごとに鳴らす（[Talk.beep]）。
  */
 class MainActivity : Activity() {
@@ -63,13 +66,15 @@ class MainActivity : Activity() {
             override fun hello(speakers: List<String>) = showSpeakers(speakers)
             override fun order(order: FromMachine) = this@MainActivity.order(order)
             override fun earLost(why: String) = onEarLost(why)
-            override fun hearing(now: PajuVoice.Hearing) = root.setBackgroundColor(
-                when (now) {
-                    PajuVoice.Hearing.OFF -> MIC_OFF
-                    PajuVoice.Hearing.NAME -> CALL_NAME
-                    PajuVoice.Hearing.OPEN -> TALK_ON
-                },
-            )
+            override fun hearing(now: PajuVoice.Hearing) {
+                root.setBackgroundColor(
+                    when (now) {
+                        PajuVoice.Hearing.OFF -> MIC_OFF
+                        PajuVoice.Hearing.NAME -> CALL_NAME
+                        PajuVoice.Hearing.OPEN -> TALK_ON
+                    },
+                )
+            }
         }).apply { talk.speaker = prefs.getString(KEY_SPEAKER, "") ?: "" }
     }
     private val talk get() = voice.talk
@@ -98,6 +103,7 @@ class MainActivity : Activity() {
     private lateinit var logScroll: ScrollView
     private lateinit var input: EditText
     private lateinit var send: Button
+    private lateinit var call: Button
     private lateinit var speakerBox: LinearLayout
     private lateinit var root: LinearLayout
     private lateinit var speak: Switch
@@ -133,6 +139,11 @@ class MainActivity : Activity() {
         logScroll = ScrollView(this).apply { addView(log) }
         input = EditText(this).apply { hint = "パジュに話す"; maxLines = 4 }
         send = Button(this).apply { text = "送る"; setOnClickListener { sendTyped() } }
+        call = Button(this).apply {
+            text = "話す（パジュを呼ぶ）"
+            textSize = 22f
+            setOnClickListener { voice.call() }
+        }
         val bottom = LinearLayout(this).apply {
             addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             addView(send)
@@ -142,6 +153,7 @@ class MainActivity : Activity() {
             addView(top)
             addView(toggles)
             addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(call, LinearLayout.LayoutParams(MATCH_PARENT, dp(88)))
             addView(bottom)
         }
         root = if (tablet) {
@@ -289,6 +301,11 @@ class MainActivity : Activity() {
         val alpha = if (open) 1f else 0.4f // 話せないときはグレー（§7.4）
         input.alpha = alpha
         send.alpha = alpha
+        // 耳を止めている・話せない画面では、呼んでも届かない。聞き直しのすき間（一瞬グレー）では押せる（次に聞いた言葉から送る）
+        // 考え中も押せない（呼んでも、届いた返事で会話の続きになる）
+        val canCall = screen == Screen.FREE && voice.listening
+        call.isEnabled = canCall
+        call.alpha = if (canCall) 1f else 0.4f
         for (i in 0 until speakerBox.childCount) {
             val b = speakerBox.getChildAt(i) as Button
             b.setTextColor(if (b.text == talk.speaker) Color.rgb(0, 102, 204) else Color.DKGRAY)

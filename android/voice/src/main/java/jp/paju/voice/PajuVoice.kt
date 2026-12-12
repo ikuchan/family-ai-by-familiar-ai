@@ -138,6 +138,12 @@ class PajuVoice(context: Context, private val host: Host) {
         main.removeCallbacksAndMessages(null)
     }
 
+    /** 「パジュ」とだけ言ったのと同じにする（画面の「話す」ボタン・§8.6）。そこから名前なしで話せる。 */
+    fun call() {
+        listen.called(SystemClock.elapsedRealtime())
+        changed()
+    }
+
     /** 打った字か、聞いた言葉を送る。送れたら真。 */
     fun say(text: String): Boolean {
         val voice = replyVoice

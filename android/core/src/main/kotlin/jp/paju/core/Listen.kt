@@ -15,6 +15,7 @@ package jp.paju.core
 class Listen {
     private var until = Long.MIN_VALUE
     private var speaking = false
+    private var fresh = false // 呼ばれてから、まだ言葉を送っていない（最初の言葉に名前を付ける）
 
     fun heard(text: String, names: List<String>, screen: Screen, now: Long): String? {
         if (screen == Screen.OFFLINE || screen == Screen.BUSY) {
@@ -26,21 +27,35 @@ class Listen {
         if (words.isEmpty()) return null
         return when (Wake.hear(words, names)) {
             Heard.NAMED -> words
-            Heard.NAME_ONLY -> null.also { until = now + WINDOW_MS }
-            Heard.NONE -> if (now < until && !Wake.repeats(words, names)) words else null
+            Heard.NAME_ONLY -> null.also { called(now) }
+            Heard.NONE -> when {
+                now >= until || Wake.repeats(words, names) -> null
+                // 呼ばれた（名前だけ・「話す」ボタン）あとの最初の言葉は、名前を付けて送る。機体は名前の無い端末の言葉を、
+                // 返すか黙るかを判定し、前の会話の続きにもするので、名前で呼んだ新しい話しかけと分かるようにする
+                fresh && names.isNotEmpty() -> "${names[0]}、$words".also { fresh = false }
+                else -> words
+            }
         }
     }
 
     /** 名前なしの言葉を、あと何ミリ秒送るか（0 なら「パジュ」と呼びかけが要る）。背景の色に使う（§8.6）。 */
     fun openFor(now: Long): Long = if (speaking || now >= until) 0 else until - now
 
+    /** 名前だけで呼ばれた・「話す」ボタンを押された（§8.6）。そこから名前なしの言葉を送る。 */
+    fun called(now: Long) {
+        until = now + WINDOW_MS
+        fresh = true
+    }
+
     /** 言葉を機体へ送れた。そこから会話が続く。 */
     fun sent(now: Long) {
         until = now + WINDOW_MS
+        fresh = false // 打った字を含め、呼んだあとの言葉はもう届いた
     }
 
     /** 返事が届いた・求めが閉じた。そこから会話が続く（声を鳴らしているあいだは、鳴り終わりから）。 */
     fun replied(now: Long) {
+        fresh = false // 返事のあとは会話の続き（呼んだ最初の言葉ではない）
         if (!speaking) until = now + WINDOW_MS
     }
 
@@ -53,12 +68,14 @@ class Listen {
     fun spoke(now: Long) {
         if (!speaking) return
         speaking = false
+        fresh = false
         until = now + WINDOW_MS
     }
 
     /** 話せなくなった（切れた・窓がほかの口のものになった・画面を閉じた）。会話を切る。 */
     fun cut() {
         until = Long.MIN_VALUE
+        fresh = false
         speaking = false
     }
 

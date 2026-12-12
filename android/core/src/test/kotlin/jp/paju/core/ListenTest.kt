@@ -26,7 +26,8 @@ class ListenTest {
     fun theNameAloneWaitsForTheWordsThatFollow() {
         val ear = Listen()
         assertNull(ear.heard("パジュ", names, Screen.FREE, 0))
-        assertEquals("明日の天気は？", ear.heard("明日の天気は？", names, Screen.FREE, 9_000))
+        // 呼んだあとの最初の言葉は、名前を付けて送る（機体が、名前で呼ばれた言葉として受ける・2026-12-12）
+        assertEquals("パジュ、明日の天気は？", ear.heard("明日の天気は？", names, Screen.FREE, 9_000))
     }
 
     @Test
@@ -153,5 +154,24 @@ class ListenTest {
         assertEquals(Listen.WINDOW_MS, ear.openFor(22_000))
         ear.cut()
         assertEquals(0L, ear.openFor(22_000))
+    }
+
+    @Test
+    fun theCallButtonIsLikeSayingTheNameAlone() {
+        val ear = Listen()
+        assertNull(ear.heard("明日は？", names, Screen.FREE, 0)) // 呼ぶ前は、名前の無い言葉を送らない
+        ear.called(1_000) // 「話す」ボタン
+        assertEquals("パジュ、明日は？", ear.heard("明日は？", names, Screen.FREE, 2_000)) // 最初の言葉は名前を付ける
+        assertEquals("それと明後日は？", ear.heard("それと明後日は？", names, Screen.FREE, 3_000)) // 続きは付けない
+        assertEquals(Listen.WINDOW_MS - 1_000, ear.openFor(2_000))
+        assertNull(ear.heard("明日は？", names, Screen.FREE, 1_000 + Listen.WINDOW_MS)) // 10 秒たてば、また呼ぶ
+    }
+
+    @Test
+    fun aCallThatWasNotUsedDoesNotNameLaterWords() {
+        val ear = Listen()
+        ear.called(0) // 押したが何も言わなかった
+        ear.replied(20_000) // 前に送った言葉の返事で、会話が開き直った
+        assertEquals("それでさ", ear.heard("それでさ", names, Screen.FREE, 21_000)) // 呼んだ最初の言葉ではない
     }
 }
