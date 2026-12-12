@@ -16,16 +16,21 @@ import android.speech.SpeechRecognizer
  * （話し終えた・何も聞こえなかった）に聞き直す。音は端末の外へ出さない：端末の中で書き起こせる認識（Android 12 から）だけを使い、
  * 無い端末では声で話せない（字は打てる）。認識は画面の糸でだけ動かす。認識の働き手が落ちたら作り直し、続けて
  * [FAILS_MAX] 回うまくいかなければ聞くのをやめる。
+ *
+ * マイクがいま音を取っているか（認識が聞く用意ができてから、聞き終える・誤る・止めるまで）を [onMic] で知らせる。聞き直しの
+ * すき間は取っていない（そのあいだの声は届かない）。
  */
 class Ear(
     private val context: Context,
     private val onWords: (text: String, startedAt: Long) -> Unit,
     private val onLost: (String) -> Unit,
+    private val onMic: (Boolean) -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var startedAt = 0L
     private var fails = 0
+    private var mic = false
 
     val listening: Boolean get() = recognizer != null
 
@@ -42,6 +47,13 @@ class Ear(
         main.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
+        micOn(false)
+    }
+
+    private fun micOn(on: Boolean) {
+        if (mic == on) return
+        mic = on
+        onMic(on)
     }
 
     private fun listen() {
@@ -67,12 +79,14 @@ class Ear(
 
     private val listener = object : RecognitionListener {
         override fun onResults(results: Bundle?) {
+            micOn(false)
             fails = 0
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { onWords(it, startedAt) }
             again(RESTART_MS)
         }
 
         override fun onError(error: Int) {
+            micOn(false)
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> lose("（マイクを使えないので、字で話してください）")
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
@@ -91,10 +105,10 @@ class Ear(
             startedAt = SystemClock.elapsedRealtime() // 会話が続くあいだは、言い終えた時刻でなく話し始めた時刻で見る
         }
 
-        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onReadyForSpeech(params: Bundle?) = micOn(true)
         override fun onRmsChanged(rmsdB: Float) = Unit
         override fun onBufferReceived(buffer: ByteArray?) = Unit
-        override fun onEndOfSpeech() = Unit
+        override fun onEndOfSpeech() = micOn(false) // 話し終えた。書き起こしているあいだは音を取らない
         override fun onPartialResults(partialResults: Bundle?) = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
     }

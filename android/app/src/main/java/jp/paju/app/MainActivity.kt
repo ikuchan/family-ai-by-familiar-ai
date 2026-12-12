@@ -49,6 +49,9 @@ import jp.paju.voice.PajuVoice
  * 返事の声（c5）：画面のトグル「声で返す」をオンにすると、機体が家と同じ声で作った返事を鳴らす。「縮めて送る」をオンにすると、
  * 全部そろってから縮めて届く（通信量が少ない）。オフなら、届いたそばから生のまま鳴らす（本人の決定・2026-12-12）。
  *
+ * マイクが音を取っているあいだだけ、背景を薄い緑にする（本人の頼み・2026-12-12。聞き直しのすき間と、声を鳴らすあいだは
+ * 元の色）。
+ *
  * 考え中の合図（c4）：機体から `cue` が届いたら、その種類の電子音を、返事か閉じるまで 1 秒ごとに鳴らす（[Talk.beep]）。
  */
 class MainActivity : Activity() {
@@ -61,6 +64,7 @@ class MainActivity : Activity() {
             override fun hello(speakers: List<String>) = showSpeakers(speakers)
             override fun order(order: FromMachine) = this@MainActivity.order(order)
             override fun earLost(why: String) = onEarLost(why)
+            override fun mic(on: Boolean) = root.setBackgroundColor(if (on) MIC_ON else Color.TRANSPARENT)
         }).apply { talk.speaker = prefs.getString(KEY_SPEAKER, "") ?: "" }
     }
     private val talk get() = voice.talk
@@ -90,6 +94,7 @@ class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var send: Button
     private lateinit var speakerBox: LinearLayout
+    private lateinit var root: LinearLayout
     private lateinit var speak: Switch
     private lateinit var small: Switch
 
@@ -134,7 +139,7 @@ class MainActivity : Activity() {
             addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(bottom)
         }
-        val root = if (tablet) {
+        root = if (tablet) {
             LinearLayout(this).apply {
                 addView(ScrollView(context).apply { addView(speakerBox) }, LinearLayout.LayoutParams(dp(180), MATCH_PARENT))
                 addView(talkColumn, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
@@ -347,5 +352,6 @@ class MainActivity : Activity() {
 
         /** 聞けなくなった（許しが無い・書き起こせない）。アプリを動かしているあいだ覚える。 */
         var earLost = false
+        val MIC_ON = Color.rgb(0xDF, 0xF5, 0xE1) // マイクが音を取っているあいだの背景（薄い緑・仮）
     }
 }

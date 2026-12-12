@@ -40,6 +40,9 @@ class PajuVoice(context: Context, private val host: Host) {
 
         /** 聞けなくなった（マイクの許しが無い・書き起こせない）。訳の一行。 */
         fun earLost(why: String) = Unit
+
+        /** マイクがいま音を取っているかが変わった（聞き直しのすき間と、声を鳴らすあいだは取っていない）。 */
+        fun mic(on: Boolean) = Unit
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -51,7 +54,12 @@ class PajuVoice(context: Context, private val host: Host) {
     private val link = Link(::onMessage, ::onBytes, ::onDown) {
         host.line("合言葉が違うので、機体につなげません。設定の合言葉を直してください")
     }
-    private val ear = Ear(context, ::onHeard) { why -> wantEar = false; host.earLost(why); host.changed() }
+    private val ear = Ear(
+        context,
+        ::onHeard,
+        onLost = { why -> wantEar = false; host.earLost(why); host.changed() },
+        onMic = { host.mic(it) },
+    )
     private val player = Player(context, onStart = ::onSpeaking, onDone = ::onSpoke)
     private var names: List<String> = emptyList()
     private var wantEar = false // 使い手が聞いてほしいか（声を鳴らすあいだ耳を止めても、鳴り終われば戻す）
