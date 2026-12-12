@@ -404,7 +404,7 @@ def _run_keyed(body, keys=KEYS):
 
 
 def test_keys_are_read_per_device_and_bad_ones_are_dropped():
-    """組は `端末の名前:合言葉` を `,` で区切る。合言葉が 16 字に満たないか ASCII でない（端末は頭書きに日本語を書けない）組は使わない。"""
+    """組は `端末の名前:合言葉` を `,` で区切る。合言葉が 15 字に満たないか ASCII でない（端末は頭書きに日本語を書けない）組は使わない。"""
     got = parse_keys(
         f" tab : {KEY} , 短い:short, 日本語:{'あいことば' * 4}, :{KEY}, 名前だけ ,"
         f"{'n' * 33}:{KEY},twice:{KEY},twice:{OTHER},colon:a:{OTHER},phone:{OTHER}"
@@ -529,3 +529,9 @@ def test_a_home_wifi_peer_is_refused_even_with_its_key(peer, auth, status, warne
     assert len(got) == warned
     assert "tab" not in caplog.text  # 端末の名前は印で出す
     assert KEY not in caplog.text and OTHER not in caplog.text
+
+
+def test_a_key_of_fifteen_chars_is_enough():
+    """合言葉の下限は 15 字（本人の決定・2026-12-12「文字数制限は今書いたものにしなさい」）。14 字の組は使わない。"""
+    got = parse_keys(f"phone:{'a' * 15},tab:{'b' * 14}")
+    assert sorted(got) == ["phone"]
