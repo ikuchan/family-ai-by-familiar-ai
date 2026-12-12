@@ -151,8 +151,9 @@ class Iteration:
         w_base = _mcfg.recall_weights(trigger)
         self.weights = _mcfg.jitter_weights(w_base)
         self.ws = await workspace.recall(
-            agent._oif, self.cue, viewpoint=self.viewpoint, weights=self.weights, req=ip._req
-        )
+            agent._oif, self.cue, viewpoint=self.viewpoint, weights=self.weights, req=ip._req,
+            **ip._recall_kind(trigger, self.chain),  # 人の言葉への最初の想起は、想起の型を聞く（記-ak）
+        )  # fmt: skip
         _log_recall_weights(trigger, w_base, self.weights, self.ws.memories)
         ip._returned_now = self.ws.returned_actions  # 声の選び方が読む（環-u）
         ip._req.just_returned.clear()  # 「いま道具から返った」はこの反復の W にだけ載せる

@@ -124,6 +124,7 @@ class View:
     present: tuple[str, ...] = ()                  # 顔ぶれ（p 軸）
     time_ref: float | None = None
     time_span_days: float | None = None
+    pick: Callable[[], tuple[RecallWeights, float | None]] | None = None  # 採点の段で重みと半減期を決める（記-ak）
 
 @dataclass(frozen=True)
 class Recalled:

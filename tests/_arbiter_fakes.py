@@ -110,7 +110,10 @@ def jev_in_order(*jevs: MagicMock) -> MagicMock:
     """反復ごとに違う答えを返す偽の Jev（`jev_says(...)` を順に並べる）。使い切ったら最後の答えを繰り返す。"""
     answers = [j.ask.return_value for j in jevs]
 
-    async def ask(*_a, **_k):
+    async def ask(_state=None, questions=None, *_a, **_k):
+        # 想起の型の問い（記-ak・`kind` だけ）は、並べた答えを使わずに答えない（ふだんで思い出す）。調停の答えの順がずれない。
+        if isinstance(questions, dict) and set(questions) == {"kind"}:
+            return JevAnswer(ok=False, answers={}, error="型の問いは答えない")
         return answers.pop(0) if len(answers) > 1 else answers[0]
 
     jev = MagicMock()

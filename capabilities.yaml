@@ -193,7 +193,12 @@ capabilities:
     detail: >
       Observations are embedded and stored in PostgreSQL with pgvector. Each turn
       recalls from the current person's view by relevance, recency, emotion,
-      groundedness and viewpoint; `recall` searches the memories of everyone present on
+      groundedness and viewpoint. For the first recall after a person speaks, Jev sorts the
+      words into one of three recall kinds and the scoring weights follow it: "in the
+      conversation" (right after a window reopens, the words point at what was just said, so
+      recent records weigh more), "looking something up" (weather, results, news, plans; the
+      facts come from tools, so memories of related experiences are drawn by feeling rather
+      than by similar wording), or "usual". `recall` searches the memories of everyone present on
       purpose, and `recall_as`, `recall_deeper`, `recall_when` and
       `recall_recent` let the agent draw again in another way when it cannot remember.
       Every night REST folds the day into a day summary and a note per person, and on

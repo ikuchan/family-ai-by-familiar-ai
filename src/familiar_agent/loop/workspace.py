@@ -20,12 +20,12 @@ import contextlib
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from dataclasses import replace as _replace
 from datetime import datetime
 
-from ..core import dates_from_now, fact_replace, final_version, measure, schedule_now
+from ..core import dates_from_now, fact_replace, final_version, measure, recall_kind, schedule_now
 from . import schedule_watch
 from ..core.completion_kind import is_spent
 from ..io.oif import Cue, Recalled, View
@@ -894,6 +894,8 @@ async def recall(
     req: Request,
     time_ref: "float | None" = None,
     time_span_days: "float | None" = None,
+    kind_of: "Callable[..., Awaitable[str | None]] | None" = None,
+    window_fresh: bool = False,
 ) -> "Workspace":
     """想起して W を組み、**`Workspace`（W に載った記録・窓ごとの文・対応表）を返す**（に-5-ろ）。
 
@@ -910,6 +912,10 @@ async def recall(
 
     床（`min_score`）を渡す。渡さないと既定 0.0 で床が効かず、無関係な記録まで W の枠を
     埋める。床は正本 [D-想起合成] が「無関係排除の主たる足切り」と定めるものである。
+
+    `kind_of` を渡すと、想起の型を聞く（記-ak）。直前のやりとり（軽量LLM と同じ 3 往復・5 分）を添えて、候補を集めるのと
+    同時に聞き、採点の段で答えの型の重みと半減期を使う（`recall_kind.Picker`）。`window_fresh` は、窓が開いたばかりで
+    窓の会話にまだパジュの行が無いか（会話中の型はそのときだけ）。`weights` はふだんの重みのまま呼び手に残る。
     """
     from ..config import MemoryConfig
 
@@ -920,6 +926,19 @@ async def recall(
     returned = returned_actions(req)
     memories: "list[Recalled]" = []
     if not returned & RETURN_WITHOUT_RECALL:
+        pick = None
+        if kind_of is not None:
+            n = cfg.recent_exchanges_arbiter
+            recent = render_recent(
+                oif, recent_chains(oif, n), n, max_age_sec=cfg.recent_exchanges_max_sec
+            )[1]
+            pick = recall_kind.Picker.of(
+                asyncio.ensure_future(kind_of(recent=recent)),
+                base=weights,
+                kinds=cfg.recall_kinds,
+                window_fresh=window_fresh,
+                wait_sec=cfg.recall_kind_wait_sec,
+            )
         memories = await oif.recall(
             Cue(text=cue, open_ids=tuple(open_ids(req))),
             View(
@@ -929,6 +948,7 @@ async def recall(
                 weights=weights,
                 time_ref=time_ref,
                 time_span_days=time_span_days,
+                pick=pick,
             ),
         )
     # W は「思い出している記憶」ではなく、いまの作業状態。ループ自身の行動も MI として

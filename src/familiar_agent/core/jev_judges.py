@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..backends.jev import choice, noul, score
-from . import final_version
+from . import final_version, recall_kind
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +59,7 @@ def _fallback_me() -> str:
     return me_name(None)
 
 
-async def _ask(client, state: str, questions: dict):
+async def _ask(client, state: "str | dict", questions: dict):
     """Jev に聞く。使えない・例外は None。"""
     if client is None or not getattr(client, "available", False):
         return None
@@ -919,3 +919,28 @@ async def judge_about(
         return None
     logger.debug("Jev 判定 誰についての話か：はい %.2f（境目 %.2f）", p, min_p)
     return p >= min_p
+
+
+#: 想起の型の問い（記-ak・2026-12-13。言い回しは本人が試しで確かめた案・jev-1.14.0 で作った言葉 19 件中 15 件が見立てどおり）。
+#: 思い出し方は聞かない（答えを見てコードが決める）。言葉の種類だけを見分けてもらう。
+_RECALL_KIND_QUESTION = {
+    "kind": choice(
+        "家族の言葉 `いまの言葉` が、どんな言葉かを選ぶ。`直前のやりとり` は、この言葉の前の数分の会話（無ければ空）。",
+        {
+            "会話中": "いまの会話の続きで、直前のやりとりの中身を指している（もう一度言って、さっきの、それで？、それはなぜ？、など）",
+            "情報収集": "天気・試合の結果・ニュース・予定など、新しい情報を調べて答える問い",
+            "ふだん": "それ以外（前に話したことや思い出を聞く、あいさつ、気持ちを話す、頼みごと、など）",
+        },
+    )
+}
+
+
+async def judge_recall_kind(client, *, text: str, recent: str) -> "str | None":
+    """人の言葉が、想起のどの型の言葉か（記-ak・`core/recall_kind`）。答えが無い・知らない答えなら None（ふだん）。"""
+    answer = await _ask(
+        client, {"直前のやりとり": recent, "いまの言葉": text}, _RECALL_KIND_QUESTION
+    )
+    if answer is None or not answer.ok:
+        return None
+    got = (answer.answers.get("kind") or {}).get("choice")
+    return got if got in recall_kind.KINDS else None

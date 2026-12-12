@@ -64,6 +64,14 @@ class WindowTalk:
             if obs_id:
                 self.ids.add(obs_id)
 
+    def said_by(self, me: str) -> bool:
+        """パジュ（`me`。宛先つきの「パジュ（パパへ）」も）の行が、もうあるか（記-ak：会話中の型は、まだ無いときだけ）。"""
+        for line in self.lines:
+            who = line[len("- 00:00:00 ") :].split("：", 1)[0]
+            if who == me or who.startswith(me + "（"):
+                return True
+        return False
+
     def header(self) -> str:
         return f"[窓の会話（{self.opened_at:%H:%M:%S} から・古い順・全部）]"
 

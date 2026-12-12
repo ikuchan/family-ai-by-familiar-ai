@@ -13,10 +13,10 @@ OIF はその 22 種を **8 つの口**へまとめ、`ObservationMemory`（と�
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import Enum
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 from ..mood_register import MoodPAD
@@ -139,6 +139,11 @@ class View:
     present: tuple[str, ...] = ()  # 顔ぶれ（p 軸）
     time_ref: float | None = None
     time_span_days: float | None = None
+    # 採点の段で重みと半減期を決める口（記-ak・`core/recall_kind.Picker`）。候補を集めたあとで呼ばれ、
+    # `(重み, 半減期の日か None)` を返す。None なら `weights` のまま。
+    pick: "Callable[[], tuple[RecallWeights, float | None]] | None" = field(
+        default=None, compare=False
+    )
 
 
 @dataclass(frozen=True)
@@ -325,6 +330,8 @@ class OIF:
             time_span_days=view.time_span_days,
             weights=view.weights,
             open_ids=list(cue.open_ids) or None,
+            # 型を選ぶ想起のときだけ渡す（偽の記憶は知らなくてよい）。
+            **({"pick": view.pick} if view.pick is not None else {}),
         )
 
     # ── 関係（MI 間のつながり）──────────────────────────────────────────

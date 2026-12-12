@@ -16,7 +16,7 @@ import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -994,8 +994,14 @@ class ObservationMemory:
         time_span_days: float | None = None,
         weights: "RecallWeights | None" = None,
         open_ids: list[str] | None = None,
+        pick: "Callable[[], tuple[RecallWeights, float | None]] | None" = None,
     ) -> list[dict]:
         """Recall using situated vectors (pgvector cosine search).
+
+        pick:        採点の段で重みと半減期を決める口（記-ak・`core/recall_kind.Picker`）。候補を集めたあとで 1 回
+                     呼び、`(重み, 半減期の日か None)` で `weights` と半減期を置き換える。呼び手が時期の幅
+                     （`time_span_days`）を渡したら、幅のほうを使う。候補の集め方は重みに依らないので、型を
+                     決める問いを候補を集めるあいだに答えさせられる。
 
         min_score:   合成 final score の soft 床（生コサインではない）。無関係の
                      最終排除を担う（根拠台帳 §3–4）。候補をいくつ集めるかは床とは別で、
@@ -1211,6 +1217,10 @@ class ObservationMemory:
 
             rows = list(row_by_id.values())
             if rows:
+                if pick is not None:
+                    _w, _half = pick()
+                    if time_span_days is None:
+                        time_span_days = _half
                 results = []
                 breakdowns: dict[Any, _ScoreParts] = {}
                 lift_by_id: dict[str, float] = {}

@@ -16,6 +16,7 @@ import asyncio
 import base64
 from pathlib import Path
 import contextlib
+import functools
 from dataclasses import dataclass, replace
 import logging
 import re
@@ -42,6 +43,7 @@ from ..core import (
     final_version,
     jev_judges,
     parsing,
+    recall_kind,
     unsaid,
 )
 from ..core.aio import spawn_outside, wait_within
@@ -6124,6 +6126,28 @@ class InformationProcessing:
             self._paju().window_owner_at(time.monotonic()) == self._req_device()
             or self._req.window_session == wake.session
         )
+
+    def _recall_kind(self, trigger: str, chain: int) -> dict:
+        """想起の型を聞くなら、`workspace.recall` へ渡す問いと窓の状態（記-ak）。聞かない想起なら空。
+
+        重みはふだんのまま反復が持ち（時期を指した引き直しもそれを使う）、型の重みは採点の段でだけ使う。
+        """
+        jev = getattr(self._agent, "_jev", None)
+        said = self._req.utterance
+        if not recall_kind.asks(
+            trigger=trigger, chain=chain, round_=self._thinking_round, jev=jev, utterance=said
+        ):
+            return {}
+        return {
+            "kind_of": functools.partial(jev_judges.judge_recall_kind, jev, text=said),
+            "window_fresh": self._window_fresh(),
+        }
+
+    def _window_fresh(self) -> bool:
+        """窓が開いたばかりで、窓の会話にまだパジュの行が無いか（記-ak：会話中の型はこのときだけ）。窓の外なら偽
+        （窓の外は、直前のやりとりが W に載っている）。"""
+        talk = self._talk_of(self._req.window_session)
+        return talk is not None and not talk.said_by(self._me())
 
     def _window_lines(self) -> str:
         """いまの求めの窓の会話の行（記憶の答えの前の文脈の判定に見せる・出-ef）。窓の外なら空。
