@@ -544,9 +544,11 @@ class Workspace:
     #: 記憶の申告（Jev が答える・記-r）の母数と照合に使う対応表＝**過去の記憶の列だけ**（出-n 4）。
     #: 直近の枠は無条件に載せたもので、大事／不要を申告させて根づきを動かす意味がない。
     verdict_map: "dict[str, str]" = field(default_factory=dict)
-    #: 今日の予定の枠（`schedule_now.today_block`・出-eg・12/05 本人の決定ア）。どの読み手の W にも頭に載せる。
+    #: 先読みした家族の予定の本文と日数。W を組むたびに、今日から 7 日の枠にして頭に載せる（`schedule_now.schedule_block`・
+    #: 出-eg・12/05 本人の決定ア・12/12 本人の決定）。
     #: 予定の道具が無い家では空。
-    today_schedule: str = ""
+    schedule_body: "str | None" = None
+    schedule_days: int = 7
     #: 日付をいまから見た言い方にする、いまからの日の数の上限（`MemoryConfig.relative_date_max_days`・出-ek）。0 なら書き換えない。
     date_max_days: int = 0
 
@@ -663,7 +665,12 @@ class Workspace:
         )
         head, today, past = (
             _as_of_now(p, self.date_max_days, now)
-            for p in (self.just_returned_text, self.today_schedule, past)
+            for p in (
+                self.just_returned_text,
+                # 枠は W を組むいまで作る（想起のあとで日をまたいでも、「明日」の行が今日のまま残らない）。
+                schedule_now.schedule_block(self.schedule_body, now, self.schedule_days),
+                past,
+            )
         )
         return "\n\n".join(p for p in (head, today, recent, past) if p and p.strip())
 
@@ -940,9 +947,10 @@ async def recall(
     )
     ws.returned_actions = returned
     ws.returned_lookups = returned_lookups(req)
-    # 今日の予定は思い出すかどうかに任せず毎回載せる（出-eg・12/05 本人の決定ア）。先読みの本文を DB から 1 回読む
-    # （同期の読みなので、ループを止めないよう外で回す）。
-    ws.today_schedule = schedule_now.today_block(await asyncio.to_thread(schedule_watch.fresh))
+    # 家族の予定は思い出すかどうかに任せず、今日から先読みの日数ぶんを毎回載せる（出-eg・12/05 本人の決定ア・12/12 本人
+    # 「予定はいつも渡したい」）。先読みの本文を DB から 1 回読む（同期の読みなので、ループを止めないよう外で回す）。
+    ws.schedule_body = await asyncio.to_thread(schedule_watch.fresh)
+    ws.schedule_days = schedule_watch.DAYS
     ws.date_max_days = cfg.relative_date_max_days
     req.recalled = list(memories)  # 調べる前に記憶の答えを探す候補（出-dv・引き直さない）
     return ws

@@ -28,7 +28,7 @@ TOOL = "get_family_schedule"
 DAYS = 7  # 本人の決定（2026-10-10）
 INTERVAL_SEC = 3600.0  # 1 時間に 1 回（本人の決定・メモと同じ）
 _STATE_KEY = "family_schedule"
-#: これより前に読んだ本文は、今日の予定として W に載せない（出-eg・見直しの指摘）。先読み 3 回ぶん〔仮〕。
+#: これより前に読んだ本文は、予定として W に載せない（出-eg・見直しの指摘）。先読み 3 回ぶん〔仮〕。
 FRESH_SEC = 3 * INTERVAL_SEC
 #: 予定表のいちばん新しい変更の時刻の行（`calendar_mcp` が返す・知-l）。比べる本文には入れない。
 _UPDATED = "【更新】"
@@ -89,7 +89,7 @@ def stored() -> "str | None":
 
 
 def fresh() -> "str | None":
-    """`FRESH_SEC` 以内に読めた本文。古い・まだ読んでいない・読めなければ None（今日の予定の枠・`schedule_now.today_block`）。
+    """`FRESH_SEC` 以内に読めた本文。古い・まだ読んでいない・読めなければ None（予定の枠・`schedule_now.schedule_block`）。
 
     予定表が読めない日が続くと本文は前の範囲のまま残り、今日の行が 0 件になって「入っていない」と言い切ってしまう。
     """
