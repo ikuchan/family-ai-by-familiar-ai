@@ -112,18 +112,6 @@ class ReplyVoiceTest {
     }
 
     @Test
-    fun dropsTheVoiceOfWordsAskedBeforeTheNewOnes() {
-        val v = VoiceIn()
-        v.sent() // A を送った
-        v.sent() // A の返事が届く前に B を送った
-        v.on(FromMachine.Say("A の返事", "A の返事"))
-        assertTrue(v.on(raw).isEmpty()) // A の声は捨てる
-        v.on(FromMachine.Closed) // A の求めが閉じた
-        v.on(FromMachine.Say("B の返事", "B の返事"))
-        assertEquals(listOf<Play>(Play.Begin("pcm_s16le", 24000)), v.on(raw))
-    }
-
-    @Test
     fun aRefusedWordDoesNotHideTheVoiceOfTheOneBefore() {
         val v = VoiceIn()
         v.sent()

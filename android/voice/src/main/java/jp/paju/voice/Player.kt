@@ -192,7 +192,7 @@ class Player(
         val gen = generation
         val m = MediaPlayer()
         media = m
-        // 鳴り終わりの知らせが来ない端末でも止まる。長さは 24 kbps から見積もり、2 倍に 2 秒を足す
+        // 鳴り終わりの知らせが来ない端末でも止まる。長さは 24 kbps から見積もり、2 倍に 5 秒を足す
         main.postDelayed({ if (gen == generation) finished() }, TAIL_MAX_MS + bytes.size * 8L * 1000 / OPUS_BPS * 2)
         try {
             m.setAudioAttributes(attrs)
@@ -234,6 +234,7 @@ class Player(
         const val TAG = "paju"
         const val WAIT_MS = 20L
         const val OPUS_BPS = 24_000L // 機体が縮める速さ（§8.12）
-        const val TAIL_MAX_MS = 2_000L // 鳴り終わりを待つ上限は、声の長さにこれを足したもの（頭の位置が進まない端末でも止まる）
+        // 鳴り終わりを待つ上限は、声の長さにこれを足したもの（頭の位置が進まない端末でも止まる）。家の TTS_PLAY_MARGIN_SEC と同じ
+        const val TAIL_MAX_MS = 5_000L
     }
 }
