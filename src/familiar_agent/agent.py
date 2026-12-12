@@ -19,7 +19,7 @@ from .core.helpers import (  # noqa: F401,E402  切り出した純関数。内�
     _noop_str,
     format_present_ctx,
 )
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, AsyncGenerator
 
 from .backends import create_backend, create_scene_backend, create_utility_backend
 from .core.context_parts import Stance as _Stance
@@ -1322,6 +1322,15 @@ class EmbodiedAgent:
             if watcher is not None:
                 await watcher.start()
 
+    async def _voice_for_device(self, text: str) -> AsyncGenerator[bytes, None]:
+        """端末へ送る返事の声（端-c c5・案 A）。家の声の部品（`_tts`）と同じ合成で作る。声の部品が無ければ作らない。"""
+        tts = getattr(self, "_tts", None)
+        if tts is None:
+            return
+        async with contextlib.aclosing(tts.voice_for_device(text)) as voices:
+            async for chunk in voices:
+                yield chunk
+
     async def _open_device_link(self) -> None:
         """端末の口を立て、返事の受け手に登録する（端-b 段 1-ろ-4）。何度呼んでも二重には立たない。開けなくても起動は続ける。"""
         cfg = getattr(self, "_device_link_config", None)
@@ -1341,6 +1350,7 @@ class EmbodiedAgent:
             max_chars=cfg.max_chars,
             names=lambda: list(self.config.agent_names),
             speakers=lambda: list(family_call_names_of(self)),  # 話者のボタン（端-c c2）
+            synth=self._voice_for_device,  # 頼んだ端末への返事の声（端-c c5）
         )
         try:
             opened = await link.start()

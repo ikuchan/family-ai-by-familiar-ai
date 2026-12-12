@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
 import logging
 import os
@@ -30,8 +31,9 @@ import tempfile
 import threading
 import time
 import urllib.request
+import wave
 from pathlib import Path
-from typing import cast
+from typing import AsyncGenerator, cast
 from urllib.parse import quote
 
 from ..voice_guard import VoiceLoopGuard, get_shared_voice_guard
@@ -485,6 +487,71 @@ class TTSTool:
                     with contextlib.suppress(OSError):
                         os.unlink(tmp_path)
 
+    async def voice_for_device(self, text: str) -> AsyncGenerator[bytes, None]:
+        """端末へ送る返事の声（端-c c5・案 A・本人の決定 2026-12-12）。家と同じ字の整え方と同じ合成で、鳴らさずに生の音
+        （`GEMINI_RATE`・16 bit・1 ch）を届いたそばから返す。
+
+        声が家と同じことがいちばん大事なので、家の声が Gemini でなければ作らない。Gemini が答えなければ何も返さない（家も
+        黙る・控えは置いていない）。合成の失敗は呼び手（端末の口）へ投げる。家の声の錠は取らない（家では鳴らさない）。
+        WAV で届いたら、家と同じく全部そろえてから 1 つの WAV として読み、24 kHz でなければ送らない（違う高さに聞こえる）。
+        声にした字は家の声の見張りに覚えさせない（見張りは家が話しているあいだいちばん新しい声とだけ比べるので、端末の声で
+        上書きすると、家自身の声のかけらを人の言葉と取り違える）。
+        """
+        if self.engine != "gemini":
+            logger.info("TTS: 端末への声は作らない（家の声が Gemini でない・%s）", self.engine)
+            return
+        text = self._clean_for_speech(text)
+        if not text:
+            return
+        stop = threading.Event()  # 呼び手がやめたら、受け取る側にもやめさせる
+        items = self._gemini_items(text, stop=stop)
+        try:
+            while True:
+                try:
+                    item = await asyncio.to_thread(items.get, True, _STREAM_IDLE_SEC)
+                except queue.Empty:
+                    logger.warning(
+                        "TTS: Gemini の音が届かないので端末への声を止めた（%.1f 秒）",
+                        _STREAM_IDLE_SEC,
+                    )
+                    return
+                if item is None:
+                    return
+                if isinstance(item, Exception):
+                    raise item
+                data, mime = cast("tuple[bytes, str]", item)
+                if "wav" in mime:
+                    pcm = await self._whole_wav(data, items)
+                    if pcm:
+                        yield pcm
+                    return
+                yield data
+        finally:
+            stop.set()
+
+    @staticmethod
+    async def _whole_wav(first: bytes, items: "queue.Queue[object]") -> bytes:
+        """WAV で届いた音を、残りも受けて 1 つの WAV として読み、中の音を返す。24 kHz・16 bit・1 ch でなければ空。"""
+        parts = [first]
+        while True:
+            try:
+                rest = await asyncio.to_thread(items.get, True, _STREAM_IDLE_SEC)
+            except queue.Empty:
+                break
+            if rest is None:
+                break
+            if isinstance(rest, Exception):
+                raise rest
+            parts.append(cast("tuple[bytes, str]", rest)[0])
+        with wave.open(io.BytesIO(b"".join(parts))) as w:
+            shape = (w.getframerate(), w.getsampwidth(), w.getnchannels())
+            if shape != (GEMINI_RATE, 2, 1):
+                logger.warning(
+                    "TTS: 端末への声が 24 kHz・16 bit・1 ch でないので送らない（%s）", shape
+                )
+                return b""
+            return w.readframes(w.getnframes())
+
     def _gemini_config(self):
         """Gemini TTS の呼び出しの設定（声の名前）。溜める道と逐次に鳴らす道で同じものを使う。"""
         from google.genai import types
@@ -498,7 +565,9 @@ class TTSTool:
             ),
         )
 
-    def _gemini_items(self, text: str) -> "queue.Queue[object]":
+    def _gemini_items(
+        self, text: str, stop: "threading.Event | None" = None
+    ) -> "queue.Queue[object]":
         """Gemini の逐次の返りを、別のスレッドで受けて列へ入れる。
 
         列に入るのは（音, mime）・終わりの `None`・失敗の例外。受け手は `_STREAM_IDLE_SEC` を上限に待つ（Gemini が
@@ -515,6 +584,8 @@ class TTSTool:
                     contents=self._text_for_synth(text, engine="gemini"),
                     config=config,
                 ):
+                    if stop is not None and stop.is_set():
+                        break  # 呼び手がやめた（端末への声・聞かれない音を作り続けない）
                     parts = (chunk.candidates[0].content.parts or []) if chunk.candidates else []
                     for part in parts:
                         blob = getattr(part, "inline_data", None)

@@ -3418,7 +3418,8 @@ class InformationProcessing:
     def set_device_listener(self, listener) -> None:
         """端末の求めの返事の送り先を登録する（端-b 段 1-ろ-2）。
 
-        受け手は `listener(端末の名前, 種類, 中身)` を受ける。種類は `say`（返事・`{"text": 声にする字, "display": 画面の字}`）、`cue`（考え中の合図の
+        受け手は `listener(端末の名前, 種類, 中身)` を受ける。種類は `say`（返事・`{"text": 声にする字, "display": 画面の字}`）、`hush`（打ち切ったので
+        作っている返事の声をやめる・端末へは送らない・端-c c5）、`cue`（考え中の合図の
         種類・`{"kind": …}`・b1）、`closed`（求めが閉じた・`{}`。返事の無いまま閉じても端末が待ち続けない）、`refused`（届いた言葉を
         断った・`{}`。窓が別の口のものなど・1-ろ-4）。
         """
@@ -3499,6 +3500,11 @@ class InformationProcessing:
             return
         logger.info("event-loop %s により求めを打ち切る", reason)
         # 打ち切りは画面の仕事から呼ばれ、待つあいだに次の求めが始まることがある。端末は待つ前に控える。
+        hushed = self._req_device()
+        if hushed:
+            # 作っている返事の声もやめる（端-c c5・端末へは送らない）。閉じたと知らせたあと（閉じる途中）でもやめるので、
+            # 宛先はいまの求めの端末から取る。待つ前に渡す（待つあいだに同じ端末の次の求めが始まると、その声までやめる）。
+            self._to_device("hush", {}, device=hushed)
         device = self._closing_device()
         try:
             await self._abort_lookups()

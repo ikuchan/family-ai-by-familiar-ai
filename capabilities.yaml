@@ -67,9 +67,11 @@ capabilities:
       device is told only whether it may talk now (when that changes), never who is talking.
       On connecting, a device is told the agent's names (for hearing its name) and the
       family call names to show as speaker buttons, read from ME.md and FAMILY.md each time.
-      The reply goes only to that device as text (with the voice settings for the device
-      to synthesise), never to the home speaker or screen, and the waiting cue is sent as
-      its kind for the device to play. The speaker chosen on the device is who the agent
+      The reply goes only to that device as text, never to the home speaker or screen, and
+      the waiting cue is sent as its kind for the device to play. When the device asks for
+      it (a switch on the device), the reply also goes as the agent's own voice, made on the
+      machine by the same synthesis as at home and sent as sound (raw as it arrives, or
+      compressed when it is complete); if that synthesis gives nothing, only the text goes. The speaker chosen on the device is who the agent
       is talking with for that request (their memories, name and manner), but they are
       not counted as being near the agent at home. A timer or an alarm asked from a device
       (`set_timer`, `set_alarm`) is handed to that device's clock app, with no question

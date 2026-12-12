@@ -239,7 +239,22 @@ def test_an_abort_tells_the_device_it_had_before_waiting():
 
     ip._abort_lookups = next_request_begins
     asyncio.run(ip.abort_current())
-    assert got == [(TAB, "closed", {})]
+    # 作っている返事の声をやめる知らせ（端末へは送らない・端-c c5）のあとに、閉じたと知らせる
+    assert got == [(TAB, "hush", {}), (TAB, "closed", {})]
+
+
+def test_an_abort_of_a_home_request_tells_no_device():
+    """**反証の側**：家の求めの打ち切りでは、端末の口へ何も渡さない。"""
+    ip, got, _ = _ip()
+    ip._req.request_id = "obs-1"
+    ip._req.device = ""
+
+    async def nothing():
+        return None
+
+    ip._abort_lookups = nothing
+    asyncio.run(ip.abort_current())
+    assert got == []
 
 
 def test_a_device_saying_you_may_talk_is_told_home_stays_quiet():
@@ -397,3 +412,31 @@ def test_a_failure_whose_state_send_fails_still_tells_the_device():
     with pytest.raises(RuntimeError):
         asyncio.run(ip._hear_again())
     assert _closed(got) == [TAB]
+
+
+def test_an_abort_hushes_the_device_voice_before_waiting():
+    """作っている声をやめる知らせ（hush）は、打ち切りを待つ前に渡す。待つあいだに同じ端末の次の求めが始まっても、その声をやめない。"""
+    ip, got, _ = _ip()
+    ip._req.request_id = "obs-1"
+    seen: list = []
+
+    async def lookups():
+        seen.extend(got)
+
+    ip._abort_lookups = lookups
+    asyncio.run(ip.abort_current())
+    assert seen == [(TAB, "hush", {})]
+
+
+def test_an_abort_while_the_request_is_closing_still_hushes_the_voice():
+    """閉じる途中（閉じたと知らせる印はもう立った）で止めても、その端末の声はやめる（閉じたの知らせは 2 度送らない）。"""
+    ip, got, _ = _ip()
+    ip._req.request_id = "obs-1"
+    ip._req.closed_told = True
+
+    async def nothing():
+        return None
+
+    ip._abort_lookups = nothing
+    asyncio.run(ip.abort_current())
+    assert got == [(TAB, "hush", {})]

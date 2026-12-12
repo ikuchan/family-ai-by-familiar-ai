@@ -152,3 +152,48 @@ def test_the_app_beeps_the_machine_sounds_at_the_machine_pace(monkeypatch):
         f for f in dataclasses.fields(AgentConfig) if f.name == "wait_beep_interval_seconds"
     )
     assert WIRE["beep_interval_sec"] == field.default_factory()  # type: ignore[misc]
+
+
+def test_the_reply_voice_is_the_shared_sample_letter_for_letter():
+    """端-c c5：端末が言葉に添える声の頼み方（`reply_voice`）と、機体が送る声の知らせの字が、見本と同じ。"""
+    rv = WIRE["reply_voice"]
+    pcm = b"\x01\x00" * int(rv["pcm"]["rate"] * 1.5)  # 1.5 秒（見本の voice_end）
+    assert rv["pcm"] == {"rate": 24000, "bits": 16, "channels": 1}
+
+    async def synth(text):
+        yield pcm
+
+    async def encode(raw):
+        return b"\x1aE\xdf\xa3"
+
+    async def push(device, text, speaker):
+        return None
+
+    async def go():
+        link = DeviceLink(
+            push, {"model": "m", "voice": "v"}, host="127.0.0.1", port=0, synth=synth, encode=encode
+        )
+        assert await link.start()
+        seen: list = []
+        try:
+            async with aiohttp.ClientSession() as session:
+                tab = await session.ws_connect(f"http://127.0.0.1:{link.port}/device?name={TAB}")
+                await _raw(tab)
+                for sample, kind in zip(rv["to_machine"], rv["kinds"]):
+                    assert (
+                        json.loads(sample["wire"])["reply_voice"] == kind == sample["reply_voice"]
+                    )
+                    await tab.send_str(sample["wire"])
+                    await asyncio.sleep(0.05)
+                    link.send(TAB, "say", {"text": "晴れ", "display": "晴れ"})
+                    await _raw(tab)  # say
+                    seen.append(await _raw(tab))  # voice
+                    await asyncio.wait_for(tab.receive(), 2.0)  # 音
+                    seen.append(await _raw(tab))  # voice_end
+        finally:
+            await link.close()
+        return seen
+
+    seen = asyncio.run(go())
+    fm = rv["from_machine"]
+    assert seen == [fm["raw"], fm["end"], fm["small"], fm["end"]]

@@ -87,5 +87,36 @@
    "text": "パジュパジュ",
    "heard": "none"
   }
- ]
+ ],
+ "reply_voice": {
+  "_": "返事の声（端-c c5・案 A・課題9 §8.12）。端末は言葉に reply_voice（raw 生のまま・small 縮めて送る）を添える。無ければ字だけ。機体は say のあとに voice（形式）→ 音（バイナリ）→ voice_end（秒）を送る。声を送り終えるまで、その端末へのほかの知らせは後ろで待つ。",
+  "kinds": [
+   "raw",
+   "small"
+  ],
+  "to_machine": [
+   {
+    "text": "天気は？",
+    "speaker": "ママ",
+    "reply_voice": "raw",
+    "wire": "{\"type\":\"say\",\"text\":\"天気は？\",\"speaker\":\"ママ\",\"reply_voice\":\"raw\"}"
+   },
+   {
+    "text": "天気は？",
+    "speaker": "",
+    "reply_voice": "small",
+    "wire": "{\"type\":\"say\",\"text\":\"天気は？\",\"speaker\":\"\",\"reply_voice\":\"small\"}"
+   }
+  ],
+  "from_machine": {
+   "raw": "{\"type\": \"voice\", \"format\": \"pcm_s16le\", \"rate\": 24000}",
+   "small": "{\"type\": \"voice\", \"format\": \"webm_opus\"}",
+   "end": "{\"type\": \"voice_end\", \"seconds\": 1.5}"
+  },
+  "pcm": {
+   "rate": 24000,
+   "bits": 16,
+   "channels": 1
+  }
+ }
 }

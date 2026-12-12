@@ -13,6 +13,9 @@
   終わるまで返らないので、読む輪では待たずにタスクで流す。
 - 返事は受け手（`send`・`InformationProcessing.set_device_listener` に登録する）が受け、その端末へ渡った順に送る。種類は
   say（`text` は声にする字、`display` は画面の字）・cue・closed・refused（`event_loop.set_device_listener`）。
+- 端末が言葉に `reply_voice`（`raw`・`small`）を添えていれば、返事（say）のあとに、家と同じ合成で作った声を送る（端-c c5・
+  案 A・本人の決定 2026-12-12・課題9 §8.12）：`voice`（形式）→ 音（バイナリ）→ `voice_end`（秒）。声を送り終えるまで、その端末への
+  ほかの知らせは後ろで待つ。`raw` は届いたそばから流し、`small` は全部そろってから WebM の Opus に縮める（縮められなければ生のまま）。
 - 読めない字・知らない種類はログに残して捨て、つながりは切らない。空か長すぎる言葉は断ったと返す（端末が待ち続けない）。同じ名前の 2 本目がつながれば、古いほうを
   閉じる（仮）。入口を待つ言葉は 1 台につき 3 つまでで、それより多ければ断ったと返す（仮）。
 - Origin を付けたつなぎ（ブラウザのページ）は断る（仮）。
@@ -34,7 +37,7 @@ import hmac
 import ipaddress
 import json
 import logging
-from typing import Any, Callable, Coroutine
+from typing import Any, AsyncGenerator, Awaitable, Callable, Coroutine
 
 from aiohttp import WSMsgType, web
 
@@ -44,6 +47,58 @@ logger = logging.getLogger(__name__)
 
 #: 入口：`push(端末の名前, 言葉, 押した話者)`。
 Push = Callable[[str, str, str], Coroutine[Any, Any, Any]]
+#: 返事の声の合成：声にする字から、生の音（`PCM_RATE`・16 bit・1 ch）を届いたそばから返す（家と同じ合成・端-c c5）。
+Synth = Callable[[str], AsyncGenerator[bytes, None]]
+#: 生の音を縮める（WebM に入れた Opus）。
+Encode = Callable[[bytes], Awaitable[bytes]]
+
+PCM_RATE = 24000  # 合成から届く生の音の速さ（Gemini の声）
+_PCM_BYTES_PER_SEC = PCM_RATE * 2
+#: 端末が頼める声の形：`raw` 生のまま届いたそばから流す・`small` 全部そろってから縮めて送る（本人の決定・2026-12-12）。
+_REPLY_VOICES = ("raw", "small")
+
+
+def _voice_end(sent: int) -> dict:
+    """声の終わりの知らせ。秒は送った生の音のぶん。"""
+    return {"type": "voice_end", "seconds": round(sent / _PCM_BYTES_PER_SEC, 2)}
+
+
+async def ffmpeg_opus(pcm: bytes) -> bytes:
+    """生の音を、WebM に入れた Opus（24 kbps）に縮める。Android 8 から読める入れ物（Ogg は Android 10 から）。"""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        str(PCM_RATE),
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+        "-c:a",
+        "libopus",
+        "-b:a",
+        "24k",
+        "-f",
+        "webm",
+        "pipe:1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(pcm), 30.0)
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        raise
+    if proc.returncode != 0 or not out:
+        raise RuntimeError(f"ffmpeg が縮められなかった（終了 {proc.returncode}）")
+    return out
+
 
 _NAME_MAX = 32  # 端末の名前と話者の名前の長さの上限（仮）
 _PENDING_MAX = 3  # 1 台が入口を待たせておける言葉の数（仮）。多すぎる言葉で家の列を埋めない
@@ -111,26 +166,40 @@ class _Link:
         self.tasks: set[asyncio.Task] = set()  # 送りの鎖（閉じるときに止める）
         self._last: "asyncio.Task | None" = None
         self.busy = False  # 最後に知らせた「話せない」（変わったときだけ送る）
+        self.voicing: set[asyncio.Task] = set()  # 作って送っている返事の声（やめるときに止める）
 
     def send(self, data: dict) -> None:
-        task = asyncio.get_running_loop().create_task(self._send_after(self._last, data))
+        self.then(str(data.get("type")), lambda: self.ws.send_json(data))
+
+    def then(self, label: str, job: "Callable[[], Awaitable[Any]]") -> asyncio.Task:
+        """前の送りが終わってから `job` を回す（返事の声も同じ鎖に並べ、あとの知らせを声の後ろで待たせる）。"""
+        task = asyncio.get_running_loop().create_task(self._after(self._last, label, job))
         self._last = task
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
+        return task
+
+    def hush(self) -> None:
+        """作って送っている返事の声をやめる。鎖のあとの知らせ（`closed` など）は、そのまま続けて送る。"""
+        for task in list(self.voicing):
+            task.cancel()
+        self.voicing.clear()  # 終わりの知らせを送っている声を、もう一度やめない
 
     def stop(self) -> None:
         for task in list(self.tasks):
             task.cancel()
 
-    async def _send_after(self, before: "asyncio.Task | None", data: dict) -> None:
+    async def _after(
+        self, before: "asyncio.Task | None", label: str, job: "Callable[[], Awaitable[Any]]"
+    ) -> None:
         if before is not None:
             await asyncio.wait({before})  # 前の送りの成否は見ない。自分が止められたら止まる
         if self.ws.closed:
             return
         try:
-            await self.ws.send_json(data)
+            await job()
         except Exception:  # noqa: BLE001
-            logger.warning("device-link 端末へ送れなかった（%s）", data.get("type"), exc_info=True)
+            logger.warning("device-link 端末へ送れなかった（%s）", label, exc_info=True)
 
 
 class DeviceLink:
@@ -147,6 +216,8 @@ class DeviceLink:
         max_chars: int = 2000,
         names: "Callable[[], list[str]]" = list,
         speakers: "Callable[[], list[str]]" = list,
+        synth: "Synth | None" = None,
+        encode: Encode = ffmpeg_opus,
     ) -> None:
         self._push = push
         self._voice = {"model": voice.get("model", ""), "voice": voice.get("voice", "")}
@@ -154,6 +225,10 @@ class DeviceLink:
         self._names = names  # パジュの呼び名（端末が名前を呼ぶ合図に使う）
         self._speakers = speakers  # 話者のボタンに並べる家族の呼び名（ログには出さない）
         self._keys = parse_keys(keys)  # 端末の名前 → 合言葉
+        self._synth = synth  # 返事の声の合成（家と同じ・無ければ声は送らない）
+        #: 端末の名前ごとに、最後に受けた言葉が頼んだ返事の声の形（つなぎ直しても覚えている・無ければ字だけ）
+        self._reply_voices: dict[str, str] = {}
+        self._encode = encode
         #: 待ち受ける番地。使える合言葉が無ければ機体の中だけ（機体の外の誰もが家族の名前で話しかけられないように）。
         self.host = host if self._keys else _INSIDE
         self._port = port
@@ -197,6 +272,8 @@ class DeviceLink:
     async def close(self) -> None:
         runner, self._runner = self._runner, None
         self._closing = True  # 閉じているあいだに来たつなぎと言葉は受けない
+        for link in self._links.values():
+            link.hush()  # 作っている途中の声はやめ、待っている知らせ（closed など）を送り終える
         queued = [t for link in self._links.values() for t in link.tasks]
         if queued:
             await asyncio.wait(
@@ -222,7 +299,88 @@ class DeviceLink:
         if link is None:
             logger.info("device-link つながっていない端末（%s）への%sを捨てた", tag(device), kind)
             return
+        if kind == "hush":
+            # 求めを打ち切った（家の停止など）。作っている返事の声をやめる。端末へは送らない（閉じたことは closed で届く）。
+            link.hush()
+            return
         link.send({"type": kind, **payload})
+        text = str(payload.get("text") or "").strip() if kind == "say" else ""
+        voice = self._reply_voices.get(device)
+        if text and voice and self._synth is not None:
+            task = link.then(
+                "voice", lambda: self._send_voice(link, device, text, voice == "small")
+            )
+            link.voicing.add(task)
+            task.add_done_callback(link.voicing.discard)
+
+    async def _send_voice(self, link: _Link, device: str, text: str, small: bool) -> None:
+        """返事の声を作って送る：`voice`（形式）→ 音 → `voice_end`（秒）。音が 1 つも無ければ何も送らない。
+
+        生のままは届いたそばから流す。縮めるのは全部そろってから 1 つにまとめ、縮められなければ生のまま送る。`voice` を
+        送り始めたら、途中で止まっても、やめられても、必ず `voice_end` を送る（端末が待ち続けない）。秒は送った（縮めるなら、
+        縮める前の）生の音のぶん。
+        """
+        assert self._synth is not None
+        ws = link.ws
+        raw: "dict[str, object]" = {"type": "voice", "format": "pcm_s16le", "rate": PCM_RATE}
+        started = False  # voice を送り始めた
+        sent = 0
+        kept: list[bytes] = []
+        try:
+            try:
+                # どこで抜けても（やめた・送れなかった）合成を閉じる。閉じなければ Gemini は聞かれない音を作り続ける
+                async with contextlib.aclosing(self._synth(text)) as voices:
+                    async for chunk in voices:
+                        if not chunk:
+                            continue
+                        if small:
+                            kept.append(chunk)
+                            continue
+                        if not started:
+                            started = True
+                            await ws.send_json(raw)
+                        sent += len(chunk)
+                        await ws.send_bytes(chunk)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "device-link 端末（%s）への返事の声を作り切れなかった",
+                    tag(device),
+                    exc_info=True,
+                )
+            if kept:
+                pcm = b"".join(kept)
+                head: "dict[str, object]" = {"type": "voice", "format": "webm_opus"}
+                try:
+                    data = await self._encode(pcm)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001
+                    logger.warning(
+                        "device-link 返事の声を縮められなかったので生のまま送る", exc_info=True
+                    )
+                    data, head = pcm, raw
+                started, sent = True, len(pcm)
+                await ws.send_json(head)
+                await ws.send_bytes(data)
+        except asyncio.CancelledError:
+            # やめた（新しい言葉・打ち切り・止める）。縮める途中の音は送らない。
+            logger.info("device-link 端末（%s）への返事の声をやめた", tag(device))
+            if started and not ws.closed:
+                # 2 度目にやめられても、終わりの知らせは送り切る
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    await asyncio.shield(ws.send_json(_voice_end(sent)))
+            raise
+        if not started:
+            return
+        await ws.send_json(_voice_end(sent))
+        logger.info(
+            "device-link 端末（%s）へ返事の声を送った（%s・%.1f 秒）",
+            tag(device),
+            "縮めて" if small else "生のまま",
+            sent / _PCM_BYTES_PER_SEC,
+        )
 
     def window(self, owner: "str | None") -> None:
         """受け手（同期）：窓の持ち主が `owner` になった（閉じていれば None）。変わったときだけ、各端末へ話せるかを送る。"""
@@ -317,6 +475,7 @@ class DeviceLink:
         if not isinstance(data, dict) or data.get("type") != "say":
             logger.info("device-link 知らない種類を捨てた")
             return
+        voice = data.get("reply_voice")
         text = data.get("text")
         speaker = data.get("speaker")
         text = text.strip() if isinstance(text, str) else ""
@@ -331,6 +490,12 @@ class DeviceLink:
             link.send({"type": "refused"})
             return
         logger.info("device-link 端末（%s）の言葉を受けた（%s）", tag(device), chars(text))
+        # 受けた言葉だけが、返事の声の頼み方を決める（トグルは言葉ごとに届く）。新しい言葉が来たら、古い声はやめる。
+        if voice in _REPLY_VOICES:
+            self._reply_voices[device] = str(voice)
+        else:
+            self._reply_voices.pop(device, None)
+        link.hush()
         self._pending[device] = self._pending.get(device, 0) + 1
         task: asyncio.Task = asyncio.get_running_loop().create_task(
             self._push(device, text, speaker)
