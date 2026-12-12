@@ -53,3 +53,11 @@ def test_a_failed_read_of_the_new_keys_rolls_back() -> None:
             ctx, datetime(2026, 12, 1, tzinfo=timezone.utc), per_key=3, min_cos=0.9
         )
     assert ctx.c.rollbacks == 1
+
+
+def test_a_failed_read_of_the_pending_sources_rolls_back() -> None:
+    """抜き待ちの本文の読み（pending）も、落ちたら取引を戻す（出-es 第 10 段の 2・2026-12-13）。"""
+    ctx = _Ctx()
+    with pytest.raises(RuntimeError):
+        fact_keys.pending(ctx, 5)
+    assert ctx.c.rollbacks == 1

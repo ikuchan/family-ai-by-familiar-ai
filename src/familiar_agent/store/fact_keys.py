@@ -38,24 +38,26 @@ def pending(ctx, limit: int) -> "list[FactSource]":
     live = not_hidden("o")
     with ctx.lock:
         conn = ctx.conn()
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""
-                SELECT o.content, array_agg(o.id ORDER BY o.id) AS ids, max(o.timestamp) AS ts
-                FROM observations o
-                WHERE {live}
-                  AND COALESCE(o.content, '') <> ''
-                  AND o.direction NOT IN ('内省', '聞こえた')  -- 聞こえた話（core/heard）はパジュに言ったことではない
-                  AND EXISTS (SELECT 1 FROM situated_memories s WHERE s.obs_id = o.id)
-                  AND NOT EXISTS (SELECT 1 FROM obs_fact_runs f WHERE f.obs_id = o.id)
-                GROUP BY o.content
-                ORDER BY ts DESC
-                LIMIT %(n)s
-                """,
-                {"n": limit},
-            )
-            rows = cur.fetchall()
-        conn.rollback()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT o.content, array_agg(o.id ORDER BY o.id) AS ids, max(o.timestamp) AS ts
+                    FROM observations o
+                    WHERE {live}
+                      AND COALESCE(o.content, '') <> ''
+                      AND o.direction NOT IN ('内省', '聞こえた')  -- 聞こえた話（core/heard）はパジュに言ったことではない
+                      AND EXISTS (SELECT 1 FROM situated_memories s WHERE s.obs_id = o.id)
+                      AND NOT EXISTS (SELECT 1 FROM obs_fact_runs f WHERE f.obs_id = o.id)
+                    GROUP BY o.content
+                    ORDER BY ts DESC
+                    LIMIT %(n)s
+                    """,
+                    {"n": limit},
+                )
+                rows = cur.fetchall()
+        finally:
+            conn.rollback()  # 失敗しても、共有の接続に取引を残さない
     return [FactSource(r["content"], tuple(r["ids"])) for r in rows]
 
 
