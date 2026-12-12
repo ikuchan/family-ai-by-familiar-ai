@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core import alarm_rules
 from ..core.label_rules import clean_label
+from ..core.redact import tag
 from ..io.oif import MI
 from ..person_memory_manager import AGENT_SELF_ID
 
@@ -143,7 +144,11 @@ class AlarmTool:
             label=label, at=at, asked_by=who, obs_id=obs_id, passes_quiet=bool(reason), now=now
         )
         logger.info(
-            "アラームを掛けた id=%d %s at=%s 通り抜け=%s", aid, label, at.isoformat(), bool(reason)
+            "アラームを掛けた id=%d %s at=%s 通り抜け=%s",
+            aid,
+            tag(label),
+            at.isoformat(),
+            bool(reason),
         )
         return f"掛けた：id={aid} 「{label}」 {at:%H:%M}", True
 
@@ -171,7 +176,7 @@ class AlarmTool:
         await self._write(
             f"やめた：「{row['label']}」のアラーム（{row['at'].astimezone():%H:%M} の予定だった）"
         )
-        logger.info("アラームを止めた id=%d %s", aid, row["label"])
+        logger.info("アラームを止めた id=%d %s", aid, tag(row["label"]))
         return f"止めた：id={aid} 「{row['label']}」", True
 
     async def _write(self, content: str) -> "str | None":

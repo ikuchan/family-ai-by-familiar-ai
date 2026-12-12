@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from ..core.redact import tag
+
 logger = logging.getLogger(__name__)
 
 
@@ -22,7 +24,7 @@ async def expire(store, oif, *, now: "datetime | None" = None, max_sec: float) -
     for r in rows:
         hours = max(1, int(max_sec // 3600))
         logger.info(
-            "ストップウォッチを寿命で止めた id=%s %s（%d 時間）", r["id"], r["label"], hours
+            "ストップウォッチを寿命で止めた id=%s %s（%d 時間）", r["id"], tag(r["label"]), hours
         )
         try:
             await oif.write(

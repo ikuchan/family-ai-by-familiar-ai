@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from ..core.redact import tag
+
 logger = logging.getLogger(__name__)
 
 LATE_AFTER_SEC = 60.0  # これ以上遅れて鳴るなら「遅れて」を添える
@@ -48,7 +50,11 @@ def fire_due(
             dif.ring(seconds=ring_sec, gain=gain)
         dif.device("タイマー", content, passes_gate=passes)
         logger.info(
-            "タイマーが鳴った id=%s %s 遅れ=%.0f秒 通り抜け=%s", r["id"], r["label"], late, passes
+            "タイマーが鳴った id=%s %s 遅れ=%.0f秒 通り抜け=%s",
+            r["id"],
+            tag(r["label"]),
+            late,
+            passes,
         )
         fired += 1
     return fired

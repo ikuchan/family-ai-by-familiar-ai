@@ -84,6 +84,9 @@ _SENSITIVE = {
     "speaker",
     "body",
     "text",
+    "call",  # 呼び名（`/voice` の登録・出-es 第 10 段の見直しで見つけた）
+    "claim",  # 名乗りの名前（出-es 第 10 段・2026-12-13：家族に無い名乗りをそのまま INFO に出していた）
+    "label",  # タイマー・アラーム・ストップウォッチの名前（「…のコーヒー」のように人の名前が入りうる）
 }
 _WRAPS = {"chars", "tag", "len", "_names"}
 #: 包まずに出てくるが、ログに中身は出ないか、家族の言葉ではないもの（書式の始め）。
@@ -93,6 +96,11 @@ _SENSITIVE_ALLOWED = {
         "話していいと言われたので黙るのを解く",
     ),  # 空かどうかを見るだけ。出すのは印
     "loop/rest_season.py": ("rest 季節の層",),  # 外のサイトの返り
+    # 下の 4 つの `label` は、コードが決めた段や口の名前（家族が付けた名前ではない）
+    "loop/iteration.py": ("event-loop %s %.2f 秒",),
+    "backends/gemini.py": ("%s: %s は %s に拒まれた",),
+    "backends/shared.py": ("%s transient error",),
+    "io/device_link.py": ("device-link 端末へ送れなかった",),  # 送る文の種類
     "tools/stt.py": ("STT: ElevenLabs error",),  # サービスの誤りの文
 }
 
@@ -115,6 +123,13 @@ def _bare(node: ast.AST) -> list[str]:
             return
         if isinstance(n, ast.Name) and n.id in _SENSITIVE and not wrapped:
             hits.append(n.id)
+        if (  # 行の列を読む形（`row["label"]`）も見る（出-es 第 10 段）
+            isinstance(n, ast.Subscript)
+            and isinstance(n.slice, ast.Constant)
+            and n.slice.value in _SENSITIVE
+            and not wrapped
+        ):
+            hits.append(str(n.slice.value))
         if isinstance(n, ast.Attribute):
             if n.attr in _SENSITIVE and not wrapped:
                 hits.append(n.attr)

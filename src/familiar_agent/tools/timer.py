@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from ..core import timer_rules
 from ..core.label_rules import clean_label
+from ..core.redact import tag
 from ..io.oif import MI
 from ..person_memory_manager import AGENT_SELF_ID
 
@@ -285,7 +286,7 @@ class TimerTool:
         logger.info(
             "タイマーを掛けた id=%d %s due=%s 通り抜け=%s",
             tid,
-            label,
+            tag(label),
             due.isoformat(),
             bool(reason),
         )
@@ -340,7 +341,7 @@ class TimerTool:
             await self._unhush(tid)
         measured = timer_rules.measure_at(row, now)  # 止めた瞬間の残り
         await self._write(f"やめた：「{row['label']}」{measured}")
-        logger.info("タイマーを止めた id=%d %s %s", tid, row["label"], measured)
+        logger.info("タイマーを止めた id=%d %s %s", tid, tag(row["label"]), measured)
         return f"止めた：id={tid} 「{row['label']}」{measured}", True
 
     async def _pause_or_resume(self, name: str, inp: dict) -> tuple[str, bool]:
@@ -375,7 +376,7 @@ class TimerTool:
             fresh = next((x for x in store.active(now=now) if int(x["id"]) == int(r["id"])), r)
             done.append(f"id={r['id']} 「{r['label']}」{timer_rules.measure_at(fresh, now)}")
             logger.info(
-                "タイマーを%s id=%s %s", "一時停止" if pausing else "再開", r["id"], r["label"]
+                "タイマーを%s id=%s %s", "一時停止" if pausing else "再開", r["id"], tag(r["label"])
             )
         await self._write(("止めておく：" if pausing else "再開した：") + "・".join(done))
         return ("止めておく：" if pausing else "再開した：") + "・".join(done), True

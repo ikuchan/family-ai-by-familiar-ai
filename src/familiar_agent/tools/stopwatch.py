@@ -15,6 +15,7 @@ from typing import Any
 
 from ..core import stopwatch_rules
 from ..core.label_rules import clean_label
+from ..core.redact import tag
 from ..io.oif import MI
 from ..person_memory_manager import AGENT_SELF_ID
 
@@ -120,7 +121,7 @@ class StopwatchTool:
             f"{who or '誰か'}に頼まれて、{now:%H:%M} から「{label}」を測り始めた"
         )
         wid = store.add(label=label, asked_by=who, obs_id=obs_id, now=now)
-        logger.info("ストップウォッチを始めた id=%d %s", wid, label)
+        logger.info("ストップウォッチを始めた id=%d %s", wid, tag(label))
         return f"測り始めた：id={wid} 「{label}」 {now:%H:%M} から", True
 
     async def _stop(self, inp: dict, *, now: "datetime | None") -> tuple[str, bool]:
@@ -142,7 +143,7 @@ class StopwatchTool:
         row = next((r for r in rows if int(r["id"]) == wid), None)
         if row is None or not store.stop(wid, now=now):
             return f"id={wid} のストップウォッチは動いていない", False
-        logger.info("ストップウォッチを止めた id=%d %s", wid, row["label"])
+        logger.info("ストップウォッチを止めた id=%d %s", wid, tag(row["label"]))
         return self._stopped_text(row, now), True
 
     def _stopped_text(self, row: dict, now: datetime) -> str:

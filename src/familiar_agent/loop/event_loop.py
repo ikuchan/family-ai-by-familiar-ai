@@ -7107,7 +7107,7 @@ class InformationProcessing:
         agent = self._agent
         name = resolve_claim(claim, str(getattr(agent, "_family_md", "") or ""))
         if name is None:
-            logger.info("名乗り「%s」は家族に無いので話者にしない", claim)
+            logger.info("名乗り「%s」は家族に無いので話者にしない", tag(claim))
             return
         voice = getattr(self._req, "voice", None)
         pid = agent._pmm.find_person_id_by_name(name)

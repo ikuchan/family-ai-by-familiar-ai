@@ -1649,7 +1649,7 @@ class EmbodiedAgent:
 
         opened = arrived_at(user_input)
         self._voice_enroll = (call, pid, opened, opened + sec)
-        logger.info("声の登録を受け付ける：%s（%.0f 秒）", call, sec)
+        logger.info("声の登録を受け付ける：%s（%.0f 秒）", tag(call), sec)
         return f"[声を登録します：{call}。{sec:.0f} 秒以内に話してください]"
 
     async def _enroll_voice(self, voice, at: "float | None" = None) -> str | None:
@@ -1665,11 +1665,11 @@ class EmbodiedAgent:
         call, pid, opened, until = kept
         started = time.monotonic() if at is None else float(at)
         if started < opened:
-            logger.info("声の登録：受付を開く前から話していた声なので使わない：%s", call)
+            logger.info("声の登録：受付を開く前から話していた声なので使わない：%s", tag(call))
             return None
         if started > until:
             self._voice_enroll = None
-            logger.info("声の登録の受付が過ぎた：%s", call)
+            logger.info("声の登録の受付が過ぎた：%s", tag(call))
             return None
         self._voice_enroll = None
 
@@ -1680,12 +1680,12 @@ class EmbodiedAgent:
             store.add(pid, "voice", "registered", voice, cap=cfg.registered_max)
             store.add(pid, "voice", "today", voice, cap=cfg.today_max, day=today)
         except Exception:  # noqa: BLE001
-            logger.warning("声を登録できなかった：%s", call, exc_info=True)
+            logger.warning("声を登録できなかった：%s", tag(call), exc_info=True)
             return f"[{call}の声を登録できませんでした]"
         self._persons.set_active(call)
         self._speaker_set_at = time.time()
         await self._sync_pmm_speaker(call)  # 話者にし、顔ぶれにも入れる
-        logger.info("声を登録した：%s", call)
+        logger.info("声を登録した：%s", tag(call))
         return f"[声を登録しました：{call}]"
 
     def _handle_speaker_command(self, user_input: str) -> str | None:
