@@ -20,7 +20,7 @@ from unittest.mock import MagicMock
 import aiohttp
 import pytest
 
-from familiar_agent.io.device_link import DeviceLink, parse_keys
+from familiar_agent.io.device_link import DeviceLink, parse_keys, peer_allowed
 
 VOICE = {"model": "m-1", "voice": "v-1"}
 
@@ -422,7 +422,7 @@ def test_without_a_usable_key_the_link_stays_inside_the_machine(keys):
 
 
 def test_with_a_key_the_link_listens_where_it_is_told():
-    """**反証の側**：使える組があれば、渡された番地（家の Wi-Fi から入れる 0.0.0.0）で待ち受ける。"""
+    """**反証の側**：使える組があれば、渡された番地（Tailscale からも届く 0.0.0.0）で待ち受ける。受ける相手は番地で絞る（端-d）。"""
     assert DeviceLink(_Pushes(), VOICE, host="0.0.0.0", port=0, keys=KEYS).host == "0.0.0.0"
 
 
@@ -457,10 +457,75 @@ def test_a_device_with_its_own_key_connects(name, key):
     _run_keyed(body)
 
 
-def test_the_keys_come_from_the_env_and_the_link_opens_to_the_home_network(monkeypatch):
+def test_the_keys_come_from_the_env_and_the_link_opens_beyond_the_machine(monkeypatch):
     from familiar_agent.config import DeviceLinkConfig
 
     monkeypatch.setenv("DEVICE_LINK_KEYS", KEYS)
     cfg = DeviceLinkConfig()
     got = cfg.keys  # 落ちたときに鍵を丸ごと出さない
     assert got == KEYS and cfg.host == "0.0.0.0"
+
+
+# 端-d：受ける相手は機体の中と Tailscale の番地だけ（本人の決定・2026-12-12「受ける相手をスマホとサーバだけに限定してよい」）。
+# 家の Wi-Fi の番地は暗号の無い道なので、合言葉があっても断る。
+
+
+@pytest.mark.parametrize(
+    "peer",
+    [
+        "127.0.0.1",
+        "127.0.0.53",
+        "100.64.0.1",  # Tailscale の IPv4 の範囲（100.64.0.0/10）の両端
+        "100.127.255.254",
+    ],
+)
+def test_the_machine_and_tailscale_peers_are_accepted(peer):
+    assert peer_allowed(peer)
+
+
+@pytest.mark.parametrize(
+    "peer",
+    [
+        None,
+        "",
+        "not-an-address",
+        "192.168.1.10",  # 家の Wi-Fi
+        "10.0.0.5",
+        "100.63.255.255",  # Tailscale の範囲のすぐ外
+        "100.128.0.0",
+        "8.8.8.8",
+        "::1",  # 待ち受けは IPv4 だけなので、IPv6 の番地は届かない
+        "fd7a:115c:a1e0::1",
+    ],
+)
+def test_other_peers_are_refused(peer):
+    """**反証の側**：家の Wi-Fi、範囲のすぐ外、IPv6、読めない番地は受けない。"""
+    assert not peer_allowed(peer)
+
+
+@pytest.mark.parametrize(
+    "peer,auth,status,warned",
+    [
+        ("192.168.1.10", KEY, 403, 1),  # tab の本物の合言葉が流れた：作り直す合図
+        ("192.168.1.10", OTHER, 403, 0),  # ほかの端末の合言葉（tab の組とは合わない）：合図しない
+        ("192.168.1.10", "x" * 16, 403, 0),  # 誰かの当てずっぽう：合図しない
+        ("192.168.1.10", None, 403, 0),
+        ("100.64.0.1", None, 401, 0),  # Tailscale の番地は通り、合言葉の確かめへ進む
+    ],
+)
+def test_a_home_wifi_peer_is_refused_even_with_its_key(peer, auth, status, warned, caplog):
+    """家の Wi-Fi からは、正しい合言葉でも断る（403）。本物の合言葉が流れたときだけ、作り直す合図を WARNING で残す。"""
+    from aiohttp.test_utils import make_mocked_request
+
+    transport = MagicMock()
+    transport.get_extra_info.side_effect = lambda k, d=None: (peer, 5555) if k == "peername" else d
+    link = DeviceLink(_Pushes(), VOICE, host="0.0.0.0", port=0, keys=KEYS)
+    headers = {"Authorization": f"Bearer {auth}"} if auth else {}
+    req = make_mocked_request("GET", "/device?name=tab", headers=headers, transport=transport)
+    with caplog.at_level("INFO", logger="familiar_agent.io.device_link"):
+        resp = asyncio.run(link._handle(req))
+    assert resp.status == status
+    got = [r for r in caplog.records if r.levelname == "WARNING" and "作り直し" in r.getMessage()]
+    assert len(got) == warned
+    assert "tab" not in caplog.text  # 端末の名前は印で出す
+    assert KEY not in caplog.text and OTHER not in caplog.text

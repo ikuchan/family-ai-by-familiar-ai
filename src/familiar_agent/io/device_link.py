@@ -20,6 +20,8 @@
   （課題9 §8.10）。名前と合言葉の組が合わなければ断る。落とした端末は組を消して起動し直す。端末は `Authorization: Bearer 合言葉` を
   付けてつなぎ、無いか違えば 401 で断る。使える組が 1 つも無ければ、渡された番地によらず機体の中（127.0.0.1）
   だけで待ち受け、合言葉を確かめない（仮・2026-11-26）。合言葉はログに出さない。
+- 受ける相手は、機体の中（127.0.0.0/8）と Tailscale の番地（100.64.0.0/10）だけ（端-d・本人の決定・2026-12-12）。家の Wi-Fi の
+  番地からは、合言葉があっても 403 で断る。断る前に頭書きは届いているので、端末には Tailscale の番地を入れる（課題9 §8.11）。
 
 ログには端末の名前を印（`redact.tag`）で、言葉を字数で出す（家族の言葉と名前を出さない）。
 """
@@ -29,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import ipaddress
 import json
 import logging
 from typing import Any, Callable, Coroutine
@@ -44,10 +47,11 @@ Push = Callable[[str, str, str], Coroutine[Any, Any, Any]]
 
 _NAME_MAX = 32  # 端末の名前と話者の名前の長さの上限（仮）
 _PENDING_MAX = 3  # 1 台が入口を待たせておける言葉の数（仮）。多すぎる言葉で家の列を埋めない
-KEY_MIN = (
-    16  # 外で待ち受けるのに要る合言葉の長さ（仮）。短い合言葉は、家の Wi-Fi の誰かに当てられうる
-)
+KEY_MIN = 16  # 外で待ち受けるのに要る合言葉の長さ（仮）。短い合言葉は、Tailscale につながる誰かに当てられうる
 _INSIDE = "127.0.0.1"
+# 受ける相手の番地：機体の中と、Tailscale が端末に配る番地だけ（端-d・本人の決定・2026-12-12）。家の Wi-Fi は暗号の無い道
+# なので、合言葉があっても受けない。待ち受けは IPv4 だけなので、IPv4 の範囲だけを持つ。
+_ALLOWED = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("100.64.0.0/10"))
 _NO_KEY = b"\0" * KEY_MIN  # 組の無い名前と比べる字（名前の有る無しで、比べる長さを変えない）
 
 
@@ -88,6 +92,15 @@ def parse_keys(raw: str) -> "dict[str, bytes]":
     if raw.strip() and not keys:
         logger.warning("device-link 使える合言葉の組が無いので、機体の中だけで待ち受ける")
     return keys
+
+
+def peer_allowed(peer: "str | None") -> bool:
+    """つないできた番地が、機体の中か Tailscale の番地なら真。読めない番地は受けない。"""
+    try:
+        ip = ipaddress.IPv4Address(peer or "")
+    except ValueError:
+        return False
+    return any(ip in net for net in _ALLOWED)
 
 
 class _Link:
@@ -141,7 +154,7 @@ class DeviceLink:
         self._names = names  # パジュの呼び名（端末が名前を呼ぶ合図に使う）
         self._speakers = speakers  # 話者のボタンに並べる家族の呼び名（ログには出さない）
         self._keys = parse_keys(keys)  # 端末の名前 → 合言葉
-        #: 待ち受ける番地。使える合言葉が無ければ機体の中だけ（家の Wi-Fi の誰もが家族の名前で話しかけられないように）。
+        #: 待ち受ける番地。使える合言葉が無ければ機体の中だけ（機体の外の誰もが家族の名前で話しかけられないように）。
         self.host = host if self._keys else _INSIDE
         self._port = port
         self._max_chars = max_chars
@@ -222,26 +235,42 @@ class DeviceLink:
                 link.busy = busy
                 link.send({"type": "window", "busy": busy})
 
+    def _key_matches(self, request: web.Request, name: str) -> bool:
+        """頭書きの合言葉が、その端末の名前の組と合えば真。組の無い（消した）端末は、どの合言葉でも合わない。"""
+        return hmac.compare_digest(
+            # 読めない字の頭書きでも落ちずに断る
+            request.headers.get("Authorization", "").encode("utf-8", "surrogateescape"),
+            b"Bearer " + self._keys.get(name, _NO_KEY),
+        )
+
     def _busy_for(self, device: str) -> bool:
         return self._owner is not None and self._owner != device
 
     async def _handle(self, request: web.Request) -> web.StreamResponse:
         if self._closing:
             return web.Response(status=503, text="closing")
+        name = (request.query.get("name") or "").strip()
+        if not peer_allowed(request.remote):
+            # 番地はログに出さない（Tailscale の番地をリポジトリやログの写しに残さない）。
+            if self._keys and self._key_matches(request, name):
+                # 本物の合言葉が暗号の無い道を流れたあとなので、その端末の合言葉を作り直してもらう（課題9 §8.11）。
+                logger.warning(
+                    "device-link 端末（%s）の合言葉つきのつなぎを Tailscale のほかの番地から断った。"
+                    "その端末の合言葉を作り直し、端末には Tailscale の番地を入れる",
+                    tag(name),
+                )
+            else:
+                logger.info("device-link 機体の中と Tailscale のほかの番地からのつなぎを断った")
+            return web.Response(status=403, text="forbidden")
         if request.headers.get("Origin"):
             # ブラウザのページは Origin を付けてつなぐ。家族の端末のアプリは付けないので、機体で開いたページから話しかけられない
             # ように断る（仮・2026-11-25）。
             logger.info("device-link Origin のあるつなぎを断った")
             return web.Response(status=403, text="forbidden")
-        name = (request.query.get("name") or "").strip()
         if not name or len(name) > _NAME_MAX:
             # 空は家の印なので、名前の無い端末はつながせない。
             return web.Response(status=400, text="name required")
-        if self._keys and not hmac.compare_digest(
-            # 読めない字の頭書きでも落ちずに断る。組の無い（消した）端末は、どの合言葉でも合わない
-            request.headers.get("Authorization", "").encode("utf-8", "surrogateescape"),
-            b"Bearer " + self._keys.get(name, _NO_KEY),
-        ):
+        if self._keys and not self._key_matches(request, name):
             logger.info("device-link 端末（%s）の合言葉が合わないので断った", tag(name))
             return web.Response(status=401, text="unauthorized")
         ws = web.WebSocketResponse(heartbeat=30.0)
