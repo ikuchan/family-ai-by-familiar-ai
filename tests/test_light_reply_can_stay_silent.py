@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
+import pytest
 
 from familiar_agent.backends.jev import JevAnswer
 from tests._arbiter_fakes import decide
@@ -139,3 +140,22 @@ def test_a_reason_with_asking_back_still_reads_the_verdict():
     assert d.text == ""
     d2 = _run(_LIGHT, _writer(judge="よく分からない"))
     assert d2.text == "うん、いいよ。"  # **反証の側**：読めない答えは返す
+
+
+@pytest.mark.parametrize(
+    ("source", "device", "typed"),
+    [
+        ("keyboard", "", True),  # 家のキーボードで打った言葉は、判定せずに返す
+        ("voice", "", False),
+        # 端末の言葉も、家の声と同じく判定する（2026-12-12・本人の決定。締めの「了解」に「はい、了解です。」と返した）
+        ("voice", "tab", False),
+    ],
+)
+def test_only_the_home_keyboard_skips_the_silence_judge(source, device, typed):
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from tests.test_event_loop import _agent
+
+    ip = InformationProcessing(_agent(stream_returns=[]))
+    ip._req.source = source
+    ip._req.device = device
+    assert ip._arbiter_input(utterance="了解", workspace_ctx="", present_ctx="").typed is typed

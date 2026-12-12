@@ -70,6 +70,8 @@ def test_told_only_for_the_first_reply_to_a_voice():
     assert not _may(round_=2)  # 言い直し・考え直し
     assert not _may(returned=True)  # 調べものの結果が返った
     assert not _may(source="keyboard")
+    # 端末の言葉も、家の声と同じく黙ってよいと伝える（2026-12-12 本人の決定・締めの「了解」に返していた）
+    assert _may(source="device")
 
 
 def test_the_mark_inside_say_is_not_spoken():

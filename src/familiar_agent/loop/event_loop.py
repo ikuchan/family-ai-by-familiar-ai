@@ -4544,8 +4544,9 @@ class InformationProcessing:
             recent_ctx=self._recent_for_judges()
             if self._req.trigger_kind == "発話" and not returned_lookups
             else "",
-            # 端末の言葉も、端末が名前の合図を聞いた話しかけなので、黙るかを判定しない（端-b 段 1-ろ・仮）。
-            typed=self._req.source == "keyboard" or bool(self._req.device),
+            # 端末の言葉は、家の声と同じく黙るかを判定する（2026-12-12・本人の決定。端末は返事のあと名前の無い言葉も送るので、
+            # 締めの「了解」に「はい、了解です。」と返した）。
+            typed=self._req.source == "keyboard",
             self_understanding=load_summary() or getattr(agent, "_me_md", ""),
             family_md=getattr(agent, "_family_md", ""),
             people_md=str(getattr(agent, "_people_md", "") or ""),
@@ -5533,7 +5534,8 @@ class InformationProcessing:
         排他の仕組みは窓だけである。窓が開いていて持ち主が別の口なら、その口の言葉は名前があっても断る（窓は開け直さず、
         延ばさず、持ち主も変えない）。家の言葉はこの先の門（耳・知らない声・黙っている・窓）に任せる。
 
-        端末の言葉は、端末の中で名前の合図を聞いてあるので、名前で呼ばれた言葉として受け、窓をその端末のものとして開ける。
+        端末の言葉は、端末の中で名前の合図を聞いてあるので受け、窓をその端末のものとして開ける。名前で呼ばれた言葉とするのは、
+        文頭に名前があるときだけ（会話が続くあいだの名前の無い言葉は、家の声と同じく扱う）。
         耳の入口と家の黙っている依頼は家の音と声の決まりなので見ない（b4：黙っているあいだも端末には返事をし、黙るのは
         解かない）。家で控えた言葉は、家の求めへ渡すものなので取らない。
         """
@@ -5551,7 +5553,11 @@ class InformationProcessing:
             return self._refuse_other_mouth(trigger, owner, addressed=addressed)
         if not trigger.device:
             return None
-        trigger.named = True
+        # 名前で呼ばれたかは、家の声と同じく文頭の名前で見る。端末は返事のあと 10 秒、名前の無い言葉も送るので、いつも呼ばれた
+        # とすると、締めの言葉を読み直して返し、崩れた言葉に聞き返す（2026-12-12 本人の決定・端末の言葉も黙るかを判定する）。
+        from ..core.wake_window import heard_name
+
+        trigger.named = heard_name(trigger.query, names)
         await self._paju().open_window(at, owner=trigger.device)
         trigger.window_session = self._wake_window().session  # 窓で受けた（環-ar 段 B）
         return False
@@ -6832,7 +6838,9 @@ class InformationProcessing:
                 await self._to_state("speech_ended")
             if not held and (
                 self._confirming()
-                or (self._req.trigger_kind == "発話" and self._req.named)
+                or (
+                    self._req.trigger_kind == "発話" and (self._req.named or bool(self._req.device))
+                )
                 or (self._talking() and voiced)
             ):
                 # 確認待ちのあいだの声（問い・聞き返し）は、窓が閉じていても話し終わりから開ける（出-cw・本人の決定イ）。
@@ -6840,6 +6848,8 @@ class InformationProcessing:
                 # 名前で受けた話しかけの返事も同じ（出-cx・2026-10-21 本人の決定）。名前つきで 10 秒を超えて話すと窓は
                 # 話し始めから 10 秒で切れていて、返事のあとの名前なしの声を捨てていた。考えている最中には開けない。
                 # 開け直しても、同じ窓の会話の続き（環-ar 段 A）。
+                # 端末の言葉は、名前の無い続きでも開け直す（窓はその端末のもの・2026-12-12）。名前の印は文頭の名前で決めるので、
+                # 印だけで決めると、返事のあいだに家が窓を取り、端末の次の言葉を断る。
                 # 話しかける発火（bond、esteem）の一言も同じ（環-ba・2026-11-15 本人の決定）。「しりとりしない？」や
                 # 「いま話していい？」への名前の無い「いいよ」を、門で捨てずに受ける。パジュから始めた求めなので、声が出なかった
                 # ときは開けない（何も言っていないのに、家族どうしの会話を受けてしまう）。

@@ -91,3 +91,15 @@ def test_the_utterance_start_hands_over_the_name():
 
     src = inspect.getsource(InformationProcessing._begin_utterance)
     assert "self._pending_named = trigger.named" in src
+
+
+def test_a_device_request_without_the_name_reopens_the_device_window(monkeypatch):
+    """端末の言葉は、名前の無い続きでも、返事の話し終わりから窓をその端末のものとして開け直す。名前の印は文頭の名前で
+    決める（2026-12-12 本人の決定）ので、印で決めると、返事のあいだに家が窓を取り、端末の次の言葉を断ってしまう。"""
+    ip = _closed_ip(monkeypatch, named=False)
+    ip._req.device = "tab"
+    asyncio.run(
+        ip._speak("晴れだよ")
+    )  # 端末への返事は家では鳴らさないので、時計は進まない（話し終わり＝1000）
+    assert ip._wake_window().is_open(1000.0 + 9.0)
+    assert ip._paju().wake.owner_at(1000.0 + 9.0) == "tab"

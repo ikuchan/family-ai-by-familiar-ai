@@ -76,7 +76,7 @@ def _push(ip, text, *, source="voice", device=""):
 
 def test_a_device_word_opens_a_window_owned_by_that_device():
     ip = _ip()
-    heard, t = _push(ip, "明日の天気は？", source="device", device=TAB)  # 名前は端末が聞いた
+    heard, t = _push(ip, "パジュ、明日の天気は？", source="device", device=TAB)
     assert heard and t.named
     assert ip._paju().wake.owner_at(time.monotonic()) == TAB
     assert t.window_session == ip._paju().wake.session
@@ -232,3 +232,12 @@ def test_a_waited_device_word_refused_at_take_time_tells_that_device():
     tab.future = None
     assert ip._owned_by_another(tab)
     assert got == [(TAB, "refused", {})]
+
+
+def test_a_device_word_without_the_name_is_heard_but_not_named():
+    """端末は返事のあと 10 秒、名前の無い言葉も送る。受けるが、名前で呼ばれた言葉とはしない（家の声と同じく、黙るかを判定し、
+    崩れても聞き返さない・2026-12-12 本人の決定）。"""
+    ip = _ip()
+    heard, t = _push(ip, "了解", source="device", device=TAB)
+    assert heard and not t.named
+    assert ip._paju().wake.owner_at(time.monotonic()) == TAB

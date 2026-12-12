@@ -70,10 +70,11 @@ def closes_silently(decision, *, trigger_kind: str, returned: "frozenset[str]") 
 def may_stay_silent(*, kind: str, round_: int, returned: bool, source: str) -> bool:
     """主LLM に、返しようがなければ黙ってよいと伝えるか（出-db 段 F・本人の決定ウ・ア）。
 
-    人の声への最初の返事だけ。調べものの結果が返ったあと（頼まれたことの答え）・考え直しや言い直し・内からの求め・
-    機器の知らせ・キーボードで打った言葉（テレビも崩れた書き起こしも来ない）には伝えない。
+    人の声と端末の言葉への最初の返事だけ（端末の言葉は 2026-12-12 本人の決定・締めの「了解」に返していた）。調べものの
+    結果が返ったあと（頼まれたことの答え）・考え直しや言い直し・内からの求め・機器の知らせ・家のキーボードで打った言葉
+    （テレビも崩れた書き起こしも来ない）には伝えない。
     """
-    return kind == "発話" and round_ == 1 and not returned and source == "voice"
+    return kind == "発話" and round_ == 1 and not returned and source in ("voice", "device")
 
 
 class Iteration:
