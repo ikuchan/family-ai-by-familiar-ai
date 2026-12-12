@@ -43,7 +43,9 @@ class Player(
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
 
     @Volatile private var generation = 0 // 止めるたびに進める。古い声の書き手と鳴り終わりの知らせを捨てる
-    private var playing = false
+    /** 声を鳴らしている（並べた声も含め、[onStart] から [onDone] まで）。 */
+    var playing = false
+        private set
     private var track: AudioTrack? = null
     private var odd: Byte? = null
     private var frames = 0L

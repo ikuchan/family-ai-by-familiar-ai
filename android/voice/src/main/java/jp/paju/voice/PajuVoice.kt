@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import jp.paju.core.FromMachine
 import jp.paju.core.Listen
+import jp.paju.core.Play
 import jp.paju.core.ReplyVoice
 import jp.paju.core.Talk
 import jp.paju.core.VoiceIn
@@ -18,8 +19,11 @@ import jp.paju.core.Wire
  * （[Talk]：話せるか・考え中の合図・頼み、[Listen]：送る言葉と会話が続くあいだ、[VoiceIn]：返事の声の組み立て）、ここは
  * Android の口（[Link]・[Ear]・[Player]）とつなぐだけ。呼ぶのは画面の糸から。
  *
- * 返事の声（c5）：[replyVoice] が OFF でなければ、送る言葉に頼み方を添え、届いた声を鳴らす。鳴らすあいだは耳を止め
- * （自分の声を言葉として送らない）、会話が続くあいだは鳴り終わりから数える。新しい言葉を送るときは、鳴らしている声をやめる。
+ * 返事の声（c5）：[replyVoice] が OFF でなければ、送る言葉に頼み方を添え、届いた声を鳴らす。返事の字が届いたら、声より
+ * 先に耳を止め（音声認識を止めた直後に鳴らし始めると、出だしが途切れる疑いがある・§8.12）、鳴り終わるまで止めておく（自分の
+ * 声を言葉として送らない）。声が来ないまま求めが閉じたか、字から [NO_VOICE_MS]（縮めて送るなら [NO_VOICE_SMALL_MS]）たっても声が始まらなければ、
+ * 耳を戻す。返事が何行かあるときは、行と行のあいだで耳を戻さない。
+ * 会話が続くあいだは鳴り終わりから数える。新しい言葉を送るときは、鳴らしている声をやめる。
  *
  * 知らせは [Host] へ渡す。画面の無い使い手（g-bowl）は、要るものだけ受ければよい。
  */
@@ -60,13 +64,19 @@ class PajuVoice(context: Context, private val host: Host) {
         onLost = { why -> wantEar = false; host.earLost(why); host.changed() },
         onMic = { host.mic(it) },
     )
-    private val player = Player(context, onStart = ::onSpeaking, onDone = ::onSpoke)
+    private val player: Player = Player(
+        context,
+        onStart = { voiceDue(false); onSpeaking() },
+        onDone = { if (!due) onSpoke() }, // 次の行の声がまだ来るなら、耳は止めたまま
+    )
+    private var due = false // 返事の字が届き、その声がまだ始まっていない
     private var names: List<String> = emptyList()
     private var wantEar = false // 使い手が聞いてほしいか（声を鳴らすあいだ耳を止めても、鳴り終われば戻す）
     private var speaking = false
 
     /** 返事の声の頼み方（画面のトグル）。次に送る言葉から効く。 */
     var replyVoice = ReplyVoice.OFF
+    private var asked = ReplyVoice.OFF // 最後に送った言葉に添えた頼み方（いま届く返事の声は、これで決まる）
 
     /** 耳が聞いているか（声を鳴らすあいだは止めている）。 */
     val listening: Boolean get() = ear.listening
@@ -112,7 +122,8 @@ class PajuVoice(context: Context, private val host: Host) {
 
     /** 打った字か、聞いた言葉を送る。送れたら真。 */
     fun say(text: String): Boolean {
-        val raw = Wire.encodeSay(text, talk.speaker, replyVoice)
+        val voice = replyVoice
+        val raw = Wire.encodeSay(text, talk.speaker, voice)
         if (raw == null) {
             host.line("（送れない言葉です。空か、長すぎます）")
             return false
@@ -122,7 +133,10 @@ class PajuVoice(context: Context, private val host: Host) {
             return false
         }
         voiceIn.sent().forEach(player::on) // 前の返事の声はやめ、まだ届く前の声の始めも捨てる（機体もやめる）
+        voiceDue(false) // 前の返事の声は、もう待たない
+        asked = voice
         player.stop()
+        onSpoke()
         host.line("${talk.speaker.ifEmpty { "わたし" }}：${text.trim()}")
         val serial = talk.sent()
         listen.sent(SystemClock.elapsedRealtime())
@@ -138,11 +152,24 @@ class PajuVoice(context: Context, private val host: Host) {
 
     private fun onMessage(msg: FromMachine) {
         val orders = talk.on(msg) // 求めが閉じたら、預かった頼みが返る
-        voiceIn.on(msg).forEach(player::on)
+        val plays = voiceIn.on(msg)
+        if (plays.any { it is Play.Begin }) voiceDue(false) // 声が始まった（前の声の後ろに並んでも）
+        plays.forEach(player::on)
         when (msg) {
             is FromMachine.Hello -> { names = msg.names; host.hello(msg.speakers) }
-            is FromMachine.Say -> { host.line("パジュ：${msg.display}"); listen.replied(SystemClock.elapsedRealtime()) }
-            FromMachine.Closed -> listen.replied(SystemClock.elapsedRealtime())
+            is FromMachine.Say -> {
+                host.line("パジュ：${msg.display}")
+                if (asked != ReplyVoice.OFF && msg.text.isNotBlank()) { // 機体は字が空なら声を作らない
+                    onSpeaking() // 声が続く。先に耳を止める
+                    voiceDue(true)
+                }
+                listen.replied(SystemClock.elapsedRealtime())
+            }
+            FromMachine.Closed -> {
+                listen.replied(SystemClock.elapsedRealtime())
+                voiceDue(false)
+                if (!player.playing) onSpoke() // 声が来ないまま閉じた
+            }
             is FromMachine.Window -> if (msg.busy) listen.cut()
             FromMachine.Refused -> host.line("（いまは話せません）")
             else -> Unit
@@ -159,23 +186,40 @@ class PajuVoice(context: Context, private val host: Host) {
         voiceIn.cut()
         listen.cut()
         player.stop()
+        voiceDue(false)
+        onSpoke() // 声を待っていたなら、耳を戻す（会話は切ったまま）
         talk.disconnected()
         host.changed()
     }
 
     private fun onSpeaking() {
         main.removeCallbacks(earBack)
+        listen.speaking() // 会話を切られていても、声を鳴らすあいだは送らず、鳴り終わりから数える
+        if (speaking) return
         speaking = true
-        listen.speaking()
         ear.stop() // 自分の声を聞かない
         host.changed()
     }
 
     private fun onSpoke() {
+        if (!speaking) return
         speaking = false
         listen.spoke(SystemClock.elapsedRealtime())
         main.postDelayed(earBack, EAR_BACK_MS) // 声の尻尾（ブルートゥースの遅れなど）を聞かないように、少し待ってから聞き直す
         host.changed()
+    }
+
+    /** 返事の字が届いて声を待つ（真）・声が始まったか、待つのをやめた（偽）。待つのは [NO_VOICE_MS] まで。 */
+    private fun voiceDue(on: Boolean) {
+        due = on
+        main.removeCallbacks(noVoice)
+        if (on) main.postDelayed(noVoice, if (asked == ReplyVoice.SMALL) NO_VOICE_SMALL_MS else NO_VOICE_MS)
+    }
+
+    /** 字から待っても声が始まらない（合成できなかったなど）。鳴り終わったときと同じく、耳を戻して会話を続ける。 */
+    private val noVoice: Runnable = Runnable {
+        due = false
+        if (!player.playing) onSpoke()
     }
 
     private val earBack = Runnable {
@@ -186,5 +230,7 @@ class PajuVoice(context: Context, private val host: Host) {
     private companion object {
         const val WAIT_MS = 180_000L // 返事を待つのは 3 分まで（仮・§8.5）
         const val EAR_BACK_MS = 500L // 鳴り終わりから聞き直すまで（仮・§8.12）
+        const val NO_VOICE_MS = 10_000L // 返事の字から声が始まるのを待つ上限（生のまま・仮・§8.12）
+        const val NO_VOICE_SMALL_MS = 30_000L // 縮めて送るときは、全部作って縮めてから届く（仮・§8.12）
     }
 }
