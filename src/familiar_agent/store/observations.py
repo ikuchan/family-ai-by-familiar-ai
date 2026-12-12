@@ -293,6 +293,34 @@ class ObservationStore:
 
         return sorted(rows.values(), key=_distance)[:n]
 
+    def by_ids(self, ids: list[str]) -> list[dict]:
+        """記録を id で読む（隠した記録は読まない）。返り行は `by_time` と同じ列（出-es）。
+
+        想起は、いまの求めの開いた記録を、どの軸にも拾われなくても候補に入れるのに使う。
+        """
+        if not ids:
+            return []
+        sql = f"""
+            SELECT o.id, o.timestamp,
+                   o.direction, o.emotion, o.image_path, o.parent_id,
+                   s.id AS facet_id, s.person_id, s.relation_key,
+                   COALESCE(s.content, o.content) AS content,
+                   COALESCE(o.groundedness_g0, 1.0) AS groundedness_g0,
+                   COALESCE(s.groundedness_n, 0) AS groundedness_n,
+                   s.last_recalled_at,
+                   o.emotion_p, o.emotion_pn, o.emotion_a, o.emotion_dom
+            FROM situated_memories s
+            JOIN observations o ON o.id = s.obs_id
+            WHERE s.person_id = %s
+              AND {not_hidden("o")}
+              AND o.id = ANY(%s)
+        """
+        with self._ctx.lock:
+            conn = self._ctx.conn()
+            with conn.cursor() as cur:
+                cur.execute(sql, [self._ctx.viewpoint, list(ids)])
+                return [dict(r) for r in cur.fetchall()]
+
     def by_emotion(
         self,
         mood_vector_sql: str,

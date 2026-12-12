@@ -1091,6 +1091,16 @@ class ObservationMemory:
                 for r in time_rows:
                     row_by_id.setdefault(r["id"], r)
 
+            # いまの求めの生きている版は、どの軸にも拾われなくても候補に入れる（出-es）。席の予約（`_seat_open_records`）は
+            # 候補に無いものを載せられない。調停が基準時刻を過去へ移すと、時間の軸はその頃を集め、書いたばかりの版は
+            # 言葉が似ていない限り候補から外れ、調べた結果ごと W から落ちていた。足すのは版（向き「求め」・親はいまの求め）
+            # だけで、求めの言葉と見た印は足さない（言葉は直近と窓の会話に載り、見た印まで足すと、頼まれた頃の記録の席を
+            # 開いた記録が埋める）。軸ではないので順位の加点はしない。
+            _missing = [i for i in _open if i not in row_by_id and i not in set(exclude_ids or ())]
+            for r in self._observations.by_ids(_missing):
+                if r.get("direction") == "求め" and r.get("parent_id"):
+                    row_by_id.setdefault(r["id"], r)
+
             # 顔ぶれ相関 p（第5軸・役割2）の候補集合拡張（slice-2）。顔ぶれの他者 q 視点でも
             # 候補を取って union し、話者の問いと無関係でも顔ぶれの他者に結びつく記憶を W に上げる。
             # トグルで slice-1（話者候補の再採点のみ）へ退避できる。
