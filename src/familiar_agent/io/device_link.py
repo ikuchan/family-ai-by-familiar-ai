@@ -54,6 +54,8 @@ Encode = Callable[[bytes], Awaitable[bytes]]
 
 PCM_RATE = 24000  # 合成から届く生の音の速さ（Gemini の声）
 _PCM_BYTES_PER_SEC = PCM_RATE * 2
+# 端末へ送る声の頭に足す無音（0.2 秒・仮・課題9 §8.12）。端末は鳴らし始めに音の出口を温め、耳を止めるので、出だしが切れる
+_LEAD = bytes(_PCM_BYTES_PER_SEC // 5)
 #: 端末が頼める声の形：`raw` 生のまま届いたそばから流す・`small` 全部そろってから縮めて送る（本人の決定・2026-12-12）。
 _REPLY_VOICES = ("raw", "small")
 
@@ -316,6 +318,7 @@ class DeviceLink:
     async def _send_voice(self, link: _Link, device: str, text: str, small: bool) -> None:
         """返事の声を作って送る：`voice`（形式）→ 音 → `voice_end`（秒）。音が 1 つも無ければ何も送らない。
 
+        頭に 0.2 秒の無音を足す（端末で出だしが切れない）。
         生のままは届いたそばから流す。縮めるのは全部そろってから 1 つにまとめ、縮められなければ生のまま送る。`voice` を
         送り始めたら、途中で止まっても、やめられても、必ず `voice_end` を送る（端末が待ち続けない）。秒は送った（縮めるなら、
         縮める前の）生の音のぶん。
@@ -339,6 +342,7 @@ class DeviceLink:
                         if not started:
                             started = True
                             await ws.send_json(raw)
+                            chunk = _LEAD + chunk
                         sent += len(chunk)
                         await ws.send_bytes(chunk)
             except asyncio.CancelledError:
@@ -350,7 +354,7 @@ class DeviceLink:
                     exc_info=True,
                 )
             if kept:
-                pcm = b"".join(kept)
+                pcm = _LEAD + b"".join(kept)
                 head: "dict[str, object]" = {"type": "voice", "format": "webm_opus"}
                 try:
                     data = await self._encode(pcm)
