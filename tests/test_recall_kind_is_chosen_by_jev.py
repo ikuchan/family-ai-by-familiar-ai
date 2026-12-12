@@ -170,7 +170,16 @@ def _ws_recall(kind_of, *, window_fresh=True):
     from familiar_agent.loop.request import Request
     from tests.test_recent_window_is_a_workspace_frame import _oif, _said
 
-    oif = _oif(["q1"], {"q1": [_said("q1", "明日の天気は？", "起点", 0)]})
+    # 本番の形：いまの言葉のやりとりは求めを閉じるときに書かれるので、想起の時点の直近には閉じたやりとりだけがある。
+    oif = _oif(
+        ["q0"],
+        {
+            "q0": [
+                _said("q0", "ただいま", "起点", 0),
+                _said("a0", "おかえりなさい", "答え", 0, depth=1),
+            ]
+        },
+    )
     oif.roles = MagicMock(return_value={})
     oif.actors = MagicMock(return_value={})
     views: list = []
@@ -219,7 +228,9 @@ def test_the_workspace_asks_alongside_the_recall_with_the_recent_talk():
         cfg.recent_exchanges_arbiter,
         cfg.recent_exchanges_max_sec,
     )  # 軽量LLM と同じ直近
-    assert asked and "明日の天気は？" in asked[0]  # 直前のやりとりを添える
+    # 直前のやりとり（閉じたやりとり）を添える。いまの言葉は「いまの言葉」の欄にだけ入る。
+    assert asked and "ただいま" in asked[0] and "おかえりなさい" in asked[0]
+    assert "明日の天気は？" not in asked[0]
 
 
 def test_without_a_question_the_recall_is_as_before():
