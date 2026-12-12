@@ -20,7 +20,6 @@ import android.view.WindowManager
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
@@ -43,8 +42,8 @@ import jp.paju.voice.PajuVoice
  * 機体の番地・この端末の名前・いまの話者は、この端末にだけ残す（端末の設定）。話者のボタンに並べる名前は、つないだときに
  * 機体から受ける（アプリに家族の名前を書かない）。
  *
- * 声（c3）：画面を開いているあいだ、端末の中の音声認識で聞き、名前を呼ぶ合図のあとの言葉を送る（[PajuVoice]）。「ずっと聞く」に
- * した端末（充電して置くタブレット）は、画面を消さずに開いたままにして聞き続ける。
+ * 声（c3）：画面を開いているあいだ、端末の中の音声認識で聞き、名前を呼ぶ合図のあとの言葉を送る（[PajuVoice]）。アプリを
+ * 開いているあいだは画面を消さない（画面が消えると、つなぎ・耳・声が止まり、話が途中で切れる・本人の決定 2026-12-12）。
  *
  * 返事の声（c5）：画面のトグル「声で返す」をオンにすると、機体が家と同じ声で作った返事を鳴らす。「縮めて送る」をオンにすると、
  * 全部そろってから縮めて届く（通信量が少ない）。オフなら、届いたそばから生のまま鳴らす（本人の決定・2026-12-12）。
@@ -154,7 +153,7 @@ class MainActivity : Activity() {
         root.fitsSystemWindows = true
         root.setBackgroundColor(MIC_OFF)
         setContentView(root)
-        keepScreen()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // 開いているあいだは画面を消さない
         replyVoice()
         for (file in Beeps.FILES.values.toSet()) {
             runCatching { assets.openFd("beeps/$file").use { sounds[file] = pool.load(it, 1) } }
@@ -181,7 +180,7 @@ class MainActivity : Activity() {
         super.onStop()
         started = false
         voice.stopListening()
-        voice.close() // 画面を開いているあいだだけつなぐ・聞く・鳴らす（ずっと聞く端末は画面を消さない）
+        voice.close() // 画面を開いているあいだだけつなぐ・聞く・鳴らす（開いているあいだは画面を消さない）
     }
 
     private fun url(): String? = Address.url(prefs.getString(KEY_ADDRESS, "") ?: "", deviceName())
@@ -229,12 +228,6 @@ class MainActivity : Activity() {
             else -> ReplyVoice.RAW
         }
         small.isEnabled = speak.isChecked
-    }
-
-    /** ずっと聞く端末は、アプリを開いているあいだ画面を消さない（消えると聞けない）。 */
-    private fun keepScreen() {
-        if (prefs.getBoolean(KEY_ALWAYS, false)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     private fun deviceName(): String =
@@ -309,17 +302,12 @@ class MainActivity : Activity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setText(prefs.getString(KEY_SECRET, ""))
         }
-        val always = CheckBox(this).apply {
-            text = "ずっと聞く（画面を消さない・充電して置く端末に）"
-            isChecked = prefs.getBoolean(KEY_ALWAYS, false)
-        }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), 0)
             addView(address)
             addView(device)
             addView(secret)
-            addView(always)
         }
         AlertDialog.Builder(this)
             .setTitle("設定")
@@ -329,9 +317,7 @@ class MainActivity : Activity() {
                     .putString(KEY_ADDRESS, address.text.toString().trim())
                     .putString(KEY_DEVICE, device.text.toString().trim())
                     .putString(KEY_SECRET, secret.text.toString().trim())
-                    .putBoolean(KEY_ALWAYS, always.isChecked)
                     .apply()
-                keepScreen()
                 connect()
             }
             .setNegativeButton("やめる", null)
@@ -345,7 +331,6 @@ class MainActivity : Activity() {
         const val KEY_DEVICE = "device"
         const val KEY_SECRET = "secret"
         const val KEY_SPEAKER = "speaker"
-        const val KEY_ALWAYS = "always"
         const val KEY_ASKED_MIC = "asked_mic"
         const val KEY_SPEAK = "speak" // 声で返す（仮の既定はオフ・字だけ）
         const val KEY_SMALL = "small" // 縮めて送る（仮の既定はオフ・生のまま）
