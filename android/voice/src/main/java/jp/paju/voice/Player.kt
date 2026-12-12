@@ -19,8 +19,7 @@ import java.util.concurrent.Executors
 /**
  * 機体から届いた返事の声を鳴らす（課題9 端-c c5・§8.12）。[Play] を画面の糸で受ける。
  *
- * 生のまま（`pcm_s16le`）は、届いたそばから AudioTrack に流す。0.3 秒ぶん書いてから鳴らし始める（最初のかたまりと次の
- * あいだで音が切れない）。書き込みは別の糸 1 本で順に行い（画面の糸を止めない）、
+ * 生のまま（`pcm_s16le`）は、届いたそばから AudioTrack に流す。書き込みは別の糸 1 本で順に行い（画面の糸を止めない）、
  * 奇数の字（16 bit の片割れ）は次の音へ持ち越す。縮めた（`webm_opus`）は、終わりまで貯めてから MediaPlayer で鳴らす。
  * 鳴らし始めに [onStart]、鳴り終わり（止めたときも）に [onDone] を、画面の糸で 1 度ずつ呼ぶ。`End` は音が届き終わった
  * だけで、鳴り終わりではない（生のままは、書いた量を鳴らし終えるまで待つ。短い声は口の溜めが満ちるまで鳴り始めないので、
@@ -48,7 +47,6 @@ class Player(
     private var track: AudioTrack? = null
     private var odd: Byte? = null
     private var frames = 0L
-    private var rolling = false // 生のままの声を鳴らし始めた
     private var kept: ByteArrayOutputStream? = null
     private var media: MediaPlayer? = null
     private var queue: ArrayDeque<Play>? = null // 前の声が鳴り終わるのを待つ、次の声
@@ -131,16 +129,8 @@ class Player(
             return
         }
         frames = 0
-        rolling = false
         track = t
-    }
-
-    /** 書き手の糸で、ここまでの書き込みのあとに鳴らし始める。 */
-    private fun roll(t: AudioTrack) {
-        if (rolling) return
-        rolling = true
-        val gen = generation
-        writer.execute { if (gen == generation) runCatching { t.play() } }
+        t.play()
     }
 
     private fun sound(bytes: ByteArray) {
@@ -154,7 +144,6 @@ class Player(
         frames += even / 2
         val gen = generation
         writer.execute { write(t, all, even, gen) }
-        if (frames >= t.sampleRate * LEAD_MS / 1000) roll(t)
     }
 
     /**
@@ -168,8 +157,6 @@ class Player(
             val n = t.write(data, at, size - at, AudioTrack.WRITE_NON_BLOCKING)
             if (n < 0) return
             if (n == 0) {
-                // 溜めが満ちた。まだ鳴らしていなければ鳴らし始める（鳴らす頼みは、この書き込みの後ろで待っている）
-                if (gen == generation && t.playState != AudioTrack.PLAYSTATE_PLAYING) runCatching { t.play() }
                 Thread.sleep(WAIT_MS)
                 stuck += WAIT_MS
             } else {
@@ -184,7 +171,6 @@ class Player(
         val t = track ?: return
         val total = frames
         val gen = generation
-        roll(t) // 0.3 秒より短い声
         writer.execute {
             // 書き終えた。溜めのぶんの無音を足して押し出し、書いた量を鳴らし終えるまで待つ（止められたらやめる）。stop は頭の
             // 位置を 0 に戻すので呼ばない
@@ -247,7 +233,6 @@ class Player(
     private companion object {
         const val TAG = "paju"
         const val WAIT_MS = 20L
-        const val LEAD_MS = 300 // 生のままの声は、これだけ書いてから鳴らし始める（仮・§8.12）
         const val OPUS_BPS = 24_000L // 機体が縮める速さ（§8.12）
         // 鳴り終わりを待つ上限は、声の長さにこれを足したもの（頭の位置が進まない端末でも止まる）。家の TTS_PLAY_MARGIN_SEC と同じ
         const val TAIL_MAX_MS = 5_000L

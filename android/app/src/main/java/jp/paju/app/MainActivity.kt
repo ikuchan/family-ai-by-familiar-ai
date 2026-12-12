@@ -49,8 +49,8 @@ import jp.paju.voice.PajuVoice
  * 返事の声（c5）：画面のトグル「声で返す」をオンにすると、機体が家と同じ声で作った返事を鳴らす。「縮めて送る」をオンにすると、
  * 全部そろってから縮めて届く（通信量が少ない）。オフなら、届いたそばから生のまま鳴らす（本人の決定・2026-12-12）。
  *
- * マイクが音を取っているあいだだけ、背景を薄い緑にする（本人の頼み・2026-12-12。聞き直しのすき間と、声を鳴らすあいだは
- * 元の色）。
+ * マイクが音を取っているあいだだけ、背景をはっきりした緑にし、取っていないあいだはグレーにする（本人の頼み・2026-12-12。
+ * 聞き直しのすき間と、声を鳴らすあいだもグレー）。
  *
  * 考え中の合図（c4）：機体から `cue` が届いたら、その種類の電子音を、返事か閉じるまで 1 秒ごとに鳴らす（[Talk.beep]）。
  */
@@ -64,7 +64,7 @@ class MainActivity : Activity() {
             override fun hello(speakers: List<String>) = showSpeakers(speakers)
             override fun order(order: FromMachine) = this@MainActivity.order(order)
             override fun earLost(why: String) = onEarLost(why)
-            override fun mic(on: Boolean) = root.setBackgroundColor(if (on) MIC_ON else Color.TRANSPARENT)
+            override fun mic(on: Boolean) = root.setBackgroundColor(if (on) MIC_ON else MIC_OFF)
         }).apply { talk.speaker = prefs.getString(KEY_SPEAKER, "") ?: "" }
     }
     private val talk get() = voice.talk
@@ -152,6 +152,7 @@ class MainActivity : Activity() {
             }
         }
         root.fitsSystemWindows = true
+        root.setBackgroundColor(MIC_OFF)
         setContentView(root)
         keepScreen()
         replyVoice()
@@ -352,6 +353,7 @@ class MainActivity : Activity() {
 
         /** 聞けなくなった（許しが無い・書き起こせない）。アプリを動かしているあいだ覚える。 */
         var earLost = false
-        val MIC_ON = Color.rgb(0xDF, 0xF5, 0xE1) // マイクが音を取っているあいだの背景（薄い緑・仮）
+        val MIC_ON = Color.rgb(0x8B, 0xD6, 0x8F) // マイクが音を取っているあいだの背景（はっきりした緑・仮）
+        val MIC_OFF = Color.rgb(0xD0, 0xD0, 0xD0) // 取っていないあいだの背景（グレー・仮）
     }
 }

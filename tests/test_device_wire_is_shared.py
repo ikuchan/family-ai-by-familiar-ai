@@ -157,8 +157,7 @@ def test_the_app_beeps_the_machine_sounds_at_the_machine_pace(monkeypatch):
 def test_the_reply_voice_is_the_shared_sample_letter_for_letter():
     """端-c c5：端末が言葉に添える声の頼み方（`reply_voice`）と、機体が送る声の知らせの字が、見本と同じ。"""
     rv = WIRE["reply_voice"]
-    # 1.3 秒。機体が頭に 0.2 秒の無音を足して、見本の voice_end の 1.5 秒になる
-    pcm = b"\x01\x00" * int(rv["pcm"]["rate"] * 1.3)
+    pcm = b"\x01\x00" * int(rv["pcm"]["rate"] * 1.5)  # 1.5 秒（見本の voice_end）
     assert rv["pcm"] == {"rate": 24000, "bits": 16, "channels": 1}
 
     async def synth(text):

@@ -38,9 +38,6 @@ class _Synth:
             yield c
 
 
-LEAD = bytes(9600)  # 声の頭に足す 0.2 秒の無音（24 kHz・16 bit・1 ch）
-
-
 async def _encode(pcm: bytes) -> bytes:
     return b"\x1aE\xdf\xa3" + bytes([len(pcm) % 251])  # WebM の頭
 
@@ -108,10 +105,8 @@ def test_a_raw_voice_follows_the_reply_and_comes_before_closed():
     got = _run(body, synth)
     assert _kinds(got) == ["say", "voice", "bytes", "bytes", "voice_end", "closed"]
     assert got[1] == {"type": "voice", "format": "pcm_s16le", "rate": 24000}
-    # 届いたそばから、そのまま流す。頭に 0.2 秒の無音を足す（端末の音の出口が温まるあいだに、出だしが切れない）
-    assert got[2] + got[3] == LEAD + b"".join(CHUNKS)
-    assert got[2].startswith(LEAD)
-    assert got[4] == {"type": "voice_end", "seconds": 1.7}
+    assert got[2] + got[3] == b"".join(CHUNKS)  # 届いたそばから、そのまま流す
+    assert got[4] == {"type": "voice_end", "seconds": 1.5}
     assert synth.texts == ["[cheerful] 晴れです"]  # 声にする字（家と同じ字を合成へ渡す）
 
 
@@ -128,25 +123,7 @@ def test_a_small_voice_is_sent_as_one_piece():
     assert _kinds(got) == ["say", "voice", "bytes", "voice_end", "closed"]
     assert got[1] == {"type": "voice", "format": "webm_opus"}
     assert got[2].startswith(b"\x1aE\xdf\xa3")
-    assert got[3] == {"type": "voice_end", "seconds": 1.7}
-
-
-def test_a_small_voice_also_begins_with_silence():
-    """縮める前の音の頭にも、0.2 秒の無音を足す。"""
-    given: list[bytes] = []
-
-    async def encode(pcm: bytes) -> bytes:
-        given.append(pcm)
-        return await _encode(pcm)
-
-    async def body(link, session, url):
-        ws = await _connect(session, url, "small")
-        link.send("tab", "say", {"text": "晴れです", "display": "晴れです"})
-        link.send("tab", "closed", {})
-        return await _frames(ws)
-
-    _run(body, _Synth(), encode=encode)
-    assert given == [LEAD + b"".join(CHUNKS)]
+    assert got[3] == {"type": "voice_end", "seconds": 1.5}
 
 
 def test_when_it_cannot_be_made_small_it_goes_raw():
@@ -161,7 +138,7 @@ def test_when_it_cannot_be_made_small_it_goes_raw():
     got = _run(body, _Synth(), encode=_fail_encode)
     assert _kinds(got) == ["say", "voice", "bytes", "voice_end", "closed"]
     assert got[1]["format"] == "pcm_s16le"
-    assert got[2] == LEAD + b"".join(CHUNKS)
+    assert got[2] == b"".join(CHUNKS)
 
 
 @pytest.mark.parametrize("voice", [None, "", "loud", 3])
@@ -253,7 +230,7 @@ def test_a_synth_that_stops_halfway_still_ends_the_voice():
 
     got = _run(body, halfway)
     assert _kinds(got) == ["say", "voice", "bytes", "voice_end", "closed"]
-    assert got[3] == {"type": "voice_end", "seconds": 1.2}
+    assert got[3] == {"type": "voice_end", "seconds": 1.0}
 
 
 def test_the_agent_hands_the_home_voice_to_the_link():
@@ -479,7 +456,7 @@ def test_a_voice_stopped_while_sending_its_first_sound_still_ends(cancels):
 
     sent = asyncio.run(go())
     assert sent[-1]["type"] == "voice_end"
-    assert sent[-1]["seconds"] == 1.2  # 送りかけた最初の 1 秒ぶん（と頭の無音）
+    assert sent[-1]["seconds"] == 1.0  # 送りかけた最初の 1 秒ぶん
 
 
 def test_stopping_while_a_sound_is_being_sent_closes_the_synth():
