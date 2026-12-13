@@ -27,6 +27,9 @@ import jp.paju.core.Wire
  * 耳を戻す。返事が何行かあるときは、行と行のあいだで耳を戻さない。
  * 会話が続くあいだは鳴り終わりから数える。新しい言葉を送るときは、鳴らしている声をやめる。
  *
+ * 考え中の合図（c4）は部品が鳴らす（[Beeper]・家と同じく名前だけでは鳴らさない）。使い手は鳴らし方を変えられない
+ * （2026-12-13 本人「パジュとアプリと同じに揃えて。変えられない形にして」）。
+ *
  * 知らせは [Host] へ渡す。画面の無い使い手（g-bowl）は、要るものだけ受ければよい。
  */
 class PajuVoice(context: Context, private val host: Host) {
@@ -67,6 +70,7 @@ class PajuVoice(context: Context, private val host: Host) {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    private val beeper = Beeper(context, main) // 考え中の合図は部品が鳴らす（使い手は変えられない・2026-12-13 本人）
 
     /** 話す画面の状態（[Talk.screen]・[Talk.beep]・[Talk.speaker]）。 */
     val talk = Talk()
@@ -142,6 +146,7 @@ class PajuVoice(context: Context, private val host: Host) {
         stopListening()
         close()
         player.release()
+        beeper.release()
         main.removeCallbacksAndMessages(null)
     }
 
@@ -251,6 +256,7 @@ class PajuVoice(context: Context, private val host: Host) {
             hearing = now
             host.hearing(now)
         }
+        beeper.sync(talk.beep)
         host.changed()
     }
 

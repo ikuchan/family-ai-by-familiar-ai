@@ -9,8 +9,6 @@ import android.graphics.Color
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.media.AudioAttributes
-import android.media.SoundPool
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,7 +29,6 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import jp.paju.core.Address
-import jp.paju.core.Beeps
 import jp.paju.core.Place
 import jp.paju.core.FromMachine
 import jp.paju.core.ReplyVoice
@@ -59,7 +56,7 @@ import jp.paju.voice.PajuVoice
  * 「話す（パジュを呼ぶ）」の大きなボタンを押すと、「パジュ」とだけ言ったのと同じに、10 秒は名前なしで話せる（本人の頼み・
  * 2026-12-12「アプリに大きなボタンを用意して、パジュ、って言わなくていいようにできますか？」・[PajuVoice.call]）。
  *
- * 考え中の合図（c4）：機体から `cue` が届いたら、その種類の電子音を、返事か閉じるまで 1 秒ごとに鳴らす（[Talk.beep]）。
+ * 考え中の合図（c4）は部品が鳴らす（`PajuVoice` の `Beeper`・アプリでは変えない・2026-12-13 本人）。
  */
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("paju", Context.MODE_PRIVATE) }
@@ -84,25 +81,6 @@ class MainActivity : Activity() {
     }
     private val talk get() = voice.talk
     private var started = false
-    private val pool = SoundPool.Builder()
-        .setMaxStreams(1)
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA) // 音楽と同じ音（c5 の返事の声と同じ流れ・同じ音量のつまみ）
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build(),
-        )
-        .build()
-    private val sounds = mutableMapOf<String, Int>()
-    private var ringing: String? = null // いま鳴らしている合図（Talk.beep を写す。変わったら鳴らし直す）
-    private val beepTick = object : Runnable {
-        override fun run() {
-            val file = talk.beep ?: return
-            sounds[file]?.let { pool.play(it, 1f, 1f, 1, 0, 1f) }
-            main.postDelayed(this, Beeps.INTERVAL_MS)
-        }
-    }
-
     private val locations by lazy { getSystemService(LocationManager::class.java) }
     /** 届いた位置を、送る言葉の居場所にする（古ければ添えない・[Place.of]）。 */
     // 4 つとも書く（Android 10 までは残りの 3 つに中身が無く、位置を切り入れしたときに落ちる）
@@ -190,10 +168,6 @@ class MainActivity : Activity() {
         setContentView(root)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // 開いているあいだは画面を消さない
         replyVoice()
-        for (file in Beeps.FILES.values.toSet()) {
-            runCatching { assets.openFd("beeps/$file").use { sounds[file] = pool.load(it, 1) } }
-                .onFailure { Log.w("paju", "合図の音を読めなかった（$file）", it) }
-        }
         render()
     }
 
@@ -210,7 +184,6 @@ class MainActivity : Activity() {
         super.onDestroy()
         main.removeCallbacksAndMessages(null) // 合図の音の仕事が古い画面を掴まないように
         voice.release()
-        pool.release()
     }
 
     override fun onStop() {
@@ -354,11 +327,6 @@ class MainActivity : Activity() {
             Screen.BUSY -> "いまはほかの人と話しています"
             Screen.WAITING -> "考えています…"
         } + (if (talk.speaker.isNotEmpty()) "（${talk.speaker}）" else "") + (if (voice.listening) "・聞いています" else "")
-        if (talk.beep != ringing) {
-            ringing = talk.beep
-            main.removeCallbacks(beepTick)
-            beepTick.run() // 新しい合図はすぐ鳴らす
-        }
         val open = screen == Screen.FREE || screen == Screen.WAITING
         input.isEnabled = open
         send.isEnabled = open
