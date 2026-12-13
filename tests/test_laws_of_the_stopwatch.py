@@ -329,7 +329,7 @@ _TRIM = " 　\t\n\r" + "「」『』\"'" + "。．、,."
             lambda a, core, b: a + core + b,
             st.sampled_from(["", "\n", " ", "、", "『"]),
             st.sampled_from(["お風呂", "特になしの件", "砂糖なし", "なしの皮", "分からない"]),
-            st.sampled_from(["", "\n", "\t", "。", "』"]),
+            st.sampled_from(["", "\n", "\t", "。", "』", "\x0b", "\u2028"]),
         ),
         # 上限の 20 字の前後（包む記号は数えない）
         st.builds(
@@ -339,9 +339,10 @@ _TRIM = " 　\t\n\r" + "「」『』\"'" + "。．、,."
     st.sampled_from(["測る", "タイマー"]),
 )
 def test_a_name_is_a_short_noun_or_the_default(raw, fallback):
-    """前後の空白・引用符・句読点を落とす。20 字を超える・「不明」の類・行為や道具の語を含む・「なし」で終わるなら既定名。"""
+    """途中の空白の並びを 1 つの空白にし、前後の空白・引用符・句読点を落とす。20 字を超える・「不明」の類・行為や道具の語を
+    含む・「なし」で終わるなら既定名。"""
     got = clean_label(raw, fallback)
-    trimmed = raw.strip(_TRIM)
+    trimmed = re.sub(r"\s+", " ", raw).strip(_TRIM)
     bad = (
         not trimmed
         or len(trimmed) > LONGEST

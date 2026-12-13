@@ -41,3 +41,16 @@ def test_the_tools_apply_it():
     t2, store2, _ = _timer()
     asyncio.run(t2.call("set_timer", {"after_minutes": 3, "label": "  「不明」 "}, confirmed=True))
     assert store2.active()[0]["label"] == "タイマー"
+
+
+def test_inner_newlines_become_one_space() -> None:
+    """名前の途中の改行やタブは 1 つの空白にする（枠の 1 行が割れる・出-es 第 10 段の 5・2026-12-13）。"""
+    assert clean_label("お風呂\nの湯", "測る") == "お風呂 の湯"
+    assert clean_label("お風呂\r\n\tの湯", "測る") == "お風呂 の湯"
+    assert "\n" not in clean_label("お風呂\n", "測る")
+
+
+def test_other_spaces_at_the_end_do_not_stay() -> None:
+    """前後を落とす記号に無い空白（\\v など）が端にあっても残さない（見直しの指摘・2026-12-13）。"""
+    assert clean_label("砂糖なし\x0b", "測る") == "測る"
+    assert clean_label("お風呂\x0b", "測る") == "お風呂"
