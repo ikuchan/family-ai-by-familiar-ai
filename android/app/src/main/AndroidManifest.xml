@@ -2,6 +2,8 @@
   <uses-permission android:name="android.permission.INTERNET"/>
   <!-- 名前を呼ぶ合図と書き起こしを端末の中で聞く（端-c c3）。音は機体へ送らない -->
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <!-- 話しかけた言葉に、いまの大まかな位置を添える（機体が市区町村にして答えと天気の参考にする・2026-12-13）。細かい位置は求めない -->
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
   <!-- 機体から届いたタイマーとアラームを、端末の時計アプリへ渡す（端-c c6a）。ふつうの許しで、本人に聞く画面は出ない -->
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
   <!-- 音声認識の働き手を見つけるのに要る（Android 11 から、書かないと見えない） -->

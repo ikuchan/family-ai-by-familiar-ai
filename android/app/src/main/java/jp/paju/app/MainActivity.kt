@@ -6,12 +6,16 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.SoundPool
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
@@ -28,6 +32,7 @@ import android.widget.Switch
 import android.widget.TextView
 import jp.paju.core.Address
 import jp.paju.core.Beeps
+import jp.paju.core.Place
 import jp.paju.core.FromMachine
 import jp.paju.core.ReplyVoice
 import jp.paju.core.Screen
@@ -97,6 +102,18 @@ class MainActivity : Activity() {
             main.postDelayed(this, Beeps.INTERVAL_MS)
         }
     }
+
+    private val locations by lazy { getSystemService(LocationManager::class.java) }
+    /** 届いた位置を、送る言葉の居場所にする（古ければ添えない・[Place.of]）。 */
+    // 4 つとも書く（Android 10 までは残りの 3 つに中身が無く、位置を切り入れしたときに落ちる）
+    private val located = object : LocationListener {
+        override fun onLocationChanged(fix: Location) = place(fix)
+        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) = Unit
+        @Deprecated("Android 10 まで呼ばれる")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+    }
+    private val placeStale = Runnable { voice.place = null } // 位置が届かないまま古くなったら、前の場所を言わない
 
     private lateinit var status: TextView
     private lateinit var log: TextView
@@ -184,7 +201,9 @@ class MainActivity : Activity() {
         super.onStart()
         started = true
         connect()
+        askOnce()
         startEar()
+        startPlace()
     }
 
     override fun onDestroy() {
@@ -198,6 +217,7 @@ class MainActivity : Activity() {
         super.onStop()
         started = false
         voice.stopListening()
+        stopPlace()
         voice.close() // 画面を開いているあいだだけつなぐ・聞く・鳴らす（開いているあいだは画面を消さない）
     }
 
@@ -215,14 +235,51 @@ class MainActivity : Activity() {
      */
     private fun startEar() {
         if (earLost) return
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            if (!prefs.getBoolean(KEY_ASKED_MIC, false)) {
-                prefs.edit().putBoolean(KEY_ASKED_MIC, true).apply()
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
-            }
-            return
-        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         if (!voice.listen()) onEarLost(Ear.CANNOT)
+    }
+
+    /** マイクと大まかな位置の許しを、それぞれ 1 度だけまとめて求める（端末に残す・断られても字は打てる、位置は添えない）。 */
+    private fun askOnce() {
+        val ask = listOf(
+            Manifest.permission.RECORD_AUDIO to KEY_ASKED_MIC,
+            Manifest.permission.ACCESS_COARSE_LOCATION to KEY_ASKED_PLACE,
+        ).filter { (perm, key) -> checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED && !prefs.getBoolean(key, false) }
+        if (ask.isEmpty()) return
+        prefs.edit().apply { ask.forEach { (_, key) -> putBoolean(key, true) } }.apply()
+        requestPermissions(ask.map { it.first }.toTypedArray(), REQ_PERMS)
+    }
+
+    /**
+     * 大まかな位置を受け始める（許しがあれば・画面を開いているあいだだけ・[PLACE_EVERY_MS] ごと）。届いた位置は、送る言葉に
+     * 居場所として添える。家のタブレットは車の中ではない。位置は画面にもログにも出さない。
+     */
+    private fun startPlace() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
+        val lm = locations ?: return
+        // 位置が切れていても登録しておく（あとで入れれば届き始める）。他のアプリ頼みの passive は使わない（ほとんど届かない）
+        val provider = listOf("fused", LocationManager.NETWORK_PROVIDER).firstOrNull { it in lm.allProviders } ?: return
+        try {
+            lm.getLastKnownLocation(provider)?.let { place(it) }
+            lm.requestLocationUpdates(provider, PLACE_EVERY_MS, 0f, located, Looper.getMainLooper())
+        } catch (e: SecurityException) {
+            Log.w("paju", "位置を受けられない（${e.javaClass.simpleName}）")
+        } catch (e: IllegalArgumentException) {
+            Log.w("paju", "位置を受けられない（${e.javaClass.simpleName}）")
+        }
+    }
+
+    private fun stopPlace() {
+        locations?.removeUpdates(located)
+        main.removeCallbacks(placeStale)
+        voice.place = null
+    }
+
+    private fun place(fix: Location) {
+        val age = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000
+        voice.place = Place.of(fix.latitude, fix.longitude, age)
+        main.removeCallbacks(placeStale)
+        if (voice.place != null) main.postDelayed(placeStale, Place.FRESH_MS - age)
     }
 
     private fun onEarLost(why: String) {
@@ -233,9 +290,16 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQ_MIC) return
-        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) line("（マイクを使えないので、字で話してください）")
-        else if (started) startEar() // 画面を閉じていれば、次に開いたときに聞き始める
+        if (requestCode != REQ_PERMS) return
+        permissions.forEachIndexed { i, perm ->
+            val ok = grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
+            when (perm) {
+                Manifest.permission.RECORD_AUDIO ->
+                    if (!ok) line("（マイクを使えないので、字で話してください）")
+                    else if (started) startEar() // 画面を閉じていれば、次に開いたときに聞き始める
+                Manifest.permission.ACCESS_COARSE_LOCATION -> if (ok && started) startPlace()
+            }
+        }
     }
 
     /** 画面のトグルを、送る言葉の頼み方にする。 */
@@ -355,9 +419,11 @@ class MainActivity : Activity() {
         const val KEY_SECRET = "secret"
         const val KEY_SPEAKER = "speaker"
         const val KEY_ASKED_MIC = "asked_mic"
+        const val KEY_ASKED_PLACE = "asked_place"
         const val KEY_SPEAK = "speak" // 声で返す（仮の既定はオフ・字だけ）
         const val KEY_SMALL = "small" // 縮めて送る（仮の既定はオフ・生のまま）
-        const val REQ_MIC = 1
+        const val REQ_PERMS = 1
+        const val PLACE_EVERY_MS = 60_000L // 位置を受け直す間隔（1 分・仮）
 
         /** 聞けなくなった（許しが無い・書き起こせない）。アプリを動かしているあいだ覚える。 */
         var earLost = false

@@ -62,7 +62,15 @@ enum class ReplyVoice(val wire: String?) {
  * 機体（市区町村の名前を引き、「聞いている人はいま「…」にいる」として、その言葉の求めのあいだだけ答えの参考にし、天気もその
  * 市区町村で引く）。
  */
-data class Place(val lat: Double? = null, val lon: Double? = null, val inCar: Boolean = false)
+data class Place(val lat: Double? = null, val lon: Double? = null, val inCar: Boolean = false) {
+    companion object {
+        /** 端末の位置をいまの居場所として使う古さの上限（10 分・仮）。パジュのアプリ（車の中ではない）が使う。 */
+        const val FRESH_MS = 10 * 60_000L
+
+        /** 端末の位置（`ageMs` はその古さ）から居場所を作る。古すぎるか、古さを測れなければ null（前の場所を言わない）。 */
+        fun of(lat: Double, lon: Double, ageMs: Long): Place? = if (ageMs in 0..FRESH_MS) Place(lat, lon) else null
+    }
+}
 
 /** 端末の口の字の読み書き。上限は機体の `io/device_link.py` と同じ。 */
 object Wire {
