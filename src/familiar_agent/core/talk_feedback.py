@@ -50,7 +50,7 @@ def update(change: "Callable[[dict], dict]") -> bool:
         return new is state or store(new)
 
 
-def note(state: dict, outcomes: "list[rx.Outcome]", turns: list) -> dict:
+def note(state: dict, outcomes: "list[rx.Outcome]", turns: list, *, today: str = "") -> dict:
     """話しかけた声の反応を、新しい順の先頭に足した新しい状態を返す。話しかけた声が無ければ、受けた状態をそのまま返す。
 
     残すのは反応（`reaction.outcomes`）が付いた声だけ。パジュの声が続いた声（途中の声、返事が無いまま次の話しかけ）は
@@ -63,8 +63,13 @@ def note(state: dict, outcomes: "list[rx.Outcome]", turns: list) -> dict:
     if not new:
         return state
     old = [r for r in (state.get("recent") or []) if isinstance(r, dict)]
+    if not today:
+        from . import music_suggestion as ms
+
+        today = ms.today()
     return {
         **state,
+        "talked_on": today,
         "recent": (new[::-1] + old)[:KEEP],
         "asked": _count(state, "asked") + len(new),
         "answered": _count(state, "answered") + sum(r["kind"] == rx.REPLY for r in new),
@@ -76,6 +81,17 @@ def _count(state: dict, key: str) -> int:
         return max(0, int(state.get(key) or 0))
     except (TypeError, ValueError):
         return 0
+
+
+def quiet_days(state: dict, today: str) -> int:
+    """最後に話しかけた日（`talked_on`）から今日までの暦の日数（決定 7「話しかけない日が続けば」）。話しかけたことが
+    無ければ、大きな数（いつでも戻してよい）。"""
+    from datetime import date
+
+    try:
+        return (date.fromisoformat(today) - date.fromisoformat(str(state.get("talked_on")))).days
+    except (TypeError, ValueError):
+        return 10**6
 
 
 def counts(state: dict) -> "tuple[int, int]":

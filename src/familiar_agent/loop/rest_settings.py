@@ -38,6 +38,9 @@ MIN_SAMPLES = {"内部状態": 50, "時間切れ": 20, "関連": 20, "主LLM": 2
 
 #: 話しかけたくなる欲求の学習倍率を上げる返事の率の境目〔仮・記-al 段 3・2026-12-13〕。
 TALK_REPLY_RATE = 0.5
+#: 最後に話しかけた日からこれだけ暦の日が過ぎたら、学習倍率を 1.0 へ 1 刻み戻す〔仮〕（決定 7「話しかけない日が続けば少しずつ
+#: 1.0 へ」）。パジュが止まっていた日も数える。
+TALK_QUIET_DAYS = 3
 TALK_LEARN_FIELDS = ("DriveConfig.learn_bond", "DriveConfig.learn_esteem")
 
 #: 主LLM のキャッシュの規則が見る長さ（出-bs 段 2・本人の決定）。ほかの規則は前の晩からの分だけを見る。
@@ -208,7 +211,10 @@ def adjust_talk_learn(state: dict, *, current=None, today: str = "") -> list[Cha
         return []
     asked, answered = tf.counts(state)
     if asked == 0:
-        target = 1.0  # 話しかけなかった夜は、少しずつ 1.0 へ戻す
+        # 話しかけない日が続いたら、少しずつ 1.0 へ戻す（1 日で戻すと、まれな話しかけの学びが積み上がらない）。
+        if not today or tf.quiet_days(state, today) < TALK_QUIET_DAYS:
+            return []
+        target = 1.0
     else:
         target = (
             2.0 if answered / asked >= TALK_REPLY_RATE else 0.0
