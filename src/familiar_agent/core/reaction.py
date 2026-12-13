@@ -76,7 +76,7 @@ TALK_TAIL = 8
 TEXT_MAX = 120
 
 
-def _short(text: str) -> str:
+def short(text: str) -> str:
     body = " ".join(str(text or "").split())
     if len(body) <= TEXT_MAX:
         return body
@@ -88,14 +88,14 @@ def _short(text: str) -> str:
 
 def talk_text(turns: "Sequence[Turn]", me: str) -> str:
     """Jev に見せる会話の終わり（パジュの声と家族の言葉の終わりから `TALK_TAIL` 個・古い順・1 行ずつ）。"""
-    return "\n".join(f"{me if t.paju else '家族'}：{_short(t.text)}" for t in turns[-TALK_TAIL:])
+    return "\n".join(f"{me if t.paju else '家族'}：{short(t.text)}" for t in turns[-TALK_TAIL:])
 
 
 def outcome_text(o: Outcome) -> str:
     """Jev に見せる、どの声にどんな反応だったか（記-al 段 2）。"""
-    said = _short(o.said_text)
+    said = short(o.said_text)
     if o.kind == REPLY:
-        return f"「{said}」に、家族が「{_short(o.reply_text)}」と返事をした"
+        return f"「{said}」に、家族が「{short(o.reply_text)}」と返事をした"
     if o.kind == NO_REPLY:
         return f"「{said}」と話しかけたが、誰も返事をしなかった"
     return f"「{said}」と言ったあと、誰も答えないまま会話が終わった"

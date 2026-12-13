@@ -3550,6 +3550,7 @@ class InformationProcessing:
                 done += 1
             except Exception:  # noqa: BLE001
                 logger.warning("event-loop 反応を結べなかった（%s）", o.kind, exc_info=True)
+        await self._note_feedback(turns, got)
         kinds = [o.kind for o in got]
         logger.info(
             "event-loop 窓が閉じたので反応を結んだ：返事 %d・返事なし %d・途切れ %d（結べたのは %d）",
@@ -3766,13 +3767,50 @@ class InformationProcessing:
             **perspective,
         )
 
+    async def _note_feedback(self, turns: "list[Turn]", got: "list[reaction.Outcome]") -> None:
+        """自分から話しかけた声の手応えを残す（記-al 段 3・`core/talk_feedback`）。"""
+        from ..core import talk_feedback as tf
+
+        def _work() -> None:
+            ok, state = tf.load_checked()
+            if not ok:
+                # 読めないときに空として上書きしない（残した手応えが消える）。
+                logger.warning("event-loop 前の手応えを読めなかったので、残さない")
+                return
+            new = tf.note(state, got, turns)
+            if new is not state:
+                tf.store(new)
+
+        # 窓を替えて結ぶのと、静かになって結ぶのが重なると、読んで足して書くあいだに互いを上書きするので、1 つずつ回す。
+        lock = self.__dict__.setdefault("_feedback_lock", asyncio.Lock())
+        try:
+            async with lock:
+                await asyncio.to_thread(_work)
+        except Exception:  # noqa: BLE001
+            logger.warning("event-loop 前の手応えを残せなかった", exc_info=True)
+
+    def _feedback_frame(self) -> str:
+        """`[前の手応え]`：話しかけてよいとき（bond・esteem）に、前に返事があった話と返事がなかった話（記-al 段 3）。"""
+        if not self._talking():
+            return ""
+        from ..core import talk_feedback as tf
+
+        try:
+            return tf.frame(tf.load())
+        except Exception:  # noqa: BLE001
+            logger.warning("event-loop 前の手応えの枠を作れなかった", exc_info=True)
+            return ""
+
     def _suggestion_frame(self) -> str:
         """`[音楽のおすすめ]`：話しかけてよいとき（bond・esteem）に勧める材料、勧めた日の会話では返事の受け方。
 
         `[遊びのおすすめ]`（環-ba）：話しかけてよいときに、その日まだ誘っていなければ遊びに誘ってよいこと。音楽の
         道具が無くても載せる。両方あるときは空行でつなぐ（どちらを誘うかは書く側が決める）。
+
+        `[前の手応え]`（記-al 段 3）：前に自分から話しかけた声に返事があったか。
         """
-        return "\n\n".join(f for f in (self._music_suggestion_frame(), self._game_frame()) if f)
+        frames = (self._feedback_frame(), self._music_suggestion_frame(), self._game_frame())
+        return "\n\n".join(f for f in frames if f)
 
     def _music_suggestion_frame(self) -> str:
         if getattr(self._agent, "_music_tool", None) is None:
@@ -7808,24 +7846,34 @@ class InformationProcessing:
             if not aborted:
                 self._note_record(None, "答え")
             return None
+        # 書く前に読む。書くあいだに返事が次の求めを始めると、`_req` は次の求めのものになる（すぐ返事が来た
+        # 話しかけた声ほど印を落とす・記-al 段 3 の見直し）。打ち切られていなければ、ここではまだこの求めである。
+        # 窓の会話の行も書く前に足し、書けた id はあとで埋める。書くあいだに届いた家族の返事が、声より前に並ばないように
+        # する（並びが逆だと返事なしに数える）。
+        talking = self._talking()
+        prefetched = self._prefetched_turn()
+        request_id = self._req.request_id
+        talk, turn = None, None
+        if not aborted and (self._req.trigger_kind == "発話" or talking or prefetched):
+            # 声になった返事だけを、窓の会話に足す（環-ar 段 A）。声にしなかった文は相手に届いていない。人の言葉への
+            # 返事と、パジュから話しかけた言葉だけで、タイマーなどの知らせは会話の行にしない（確認の問いは
+            # `_ask_confirm_aloud` が足す）。先回りの知らせは、聞いた人が答えやすいので会話の行にする（記-ag 段 3）。
+            # 返事を求める声（自分から話しかけた声・先回りの知らせ）は、返事が無ければ失敗と感じる（記-al 段 1）。
+            talk = self._window_talk() if self._in_window() else None
+            turn = Turn(
+                paju=True, obs_id="", text=text, asks=talking or prefetched, talking=talking
+            )
+            self._talk_line(self._me(self._current_speaker_name()), text, turn=turn)
         answer_id = await self._write_said(
             f"自分が答えた：{text}", "発話", self._agent._observation_perspective(), aborted=aborted
         )
         if aborted:
             return answer_id
-        prefetched = self._prefetched_turn()
-        if self._req.trigger_kind == "発話" or self._talking() or prefetched:
-            # 声になった返事だけを、窓の会話に足す（環-ar 段 A）。声にしなかった文は相手に届いていない。人の言葉への
-            # 返事と、パジュから話しかけた言葉だけで、タイマーなどの知らせは会話の行にしない（確認の問いは
-            # `_ask_confirm_aloud` が足す）。先回りの知らせは、聞いた人が答えやすいので会話の行にする（記-ag 段 3）。
-            to = self._current_speaker_name()
-            said = str(answer_id or "")
-            # 返事を求める声（自分から話しかけた声・先回りの知らせ）は、返事が無ければ失敗と感じる（記-al 段 1）。
-            asks = self._talking() or prefetched
-            self._talk_line(
-                self._me(to), text, said, turn=Turn(paju=True, obs_id=said, text=text, asks=asks)
-            )
-        self._note_record(answer_id, "答え")
+        if talk is not None and turn is not None and answer_id:
+            talk.fill(turn, str(answer_id))
+        # 書くあいだに次の求めが始まっていたら、その求めのやりとりに足さない。
+        if self._req.request_id == request_id:
+            self._note_record(answer_id, "答え")
         return answer_id
 
     def _lookup_returned(self) -> bool:

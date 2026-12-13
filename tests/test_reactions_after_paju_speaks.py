@@ -115,8 +115,10 @@ def test_a_prefetched_notice_opens_the_window_after_it(monkeypatch):
 # --- 窓が閉じたら結ぶ ---
 
 
-def _settle(monkeypatch, turns: "list[wt.Turn]"):
+def _settle(monkeypatch, turns: "list[wt.Turn]", *, feedback: bool = False):
     ip = _closed_ip(monkeypatch, named=False)
+    if not feedback:
+        ip._note_feedback = AsyncMock()  # type: ignore[method-assign]  # 手応えは段 3 の試験で見る
     oif = ip._agent._oif = MagicMock()
     oif.link = MagicMock(return_value=1)
     ip._write_said = AsyncMock(return_value="n1")  # type: ignore[method-assign]

@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -41,13 +41,15 @@ class Turn:
     """窓の会話の声と言葉の順（記-al 段 1）。パジュの声（`paju`）か家族の言葉か、その記録の id、本文。
 
     `asks` は返事を求めるパジュの声（自分から話しかけた声と先回りの知らせ）。窓が閉じたとき、声ごとの反応を
-    `core/reaction.outcomes` が読む。調べた結果の行は声でも言葉でもないので持たない。
+    `core/reaction.outcomes` が読む。調べた結果の行は声でも言葉でもないので持たない。`talking` は、そのうち自分から
+    話しかけた声（bond・esteem の発火）で、手応えを次に話しかけるときの材料に残す（記-al 段 3・`core/talk_feedback`）。
     """
 
     paju: bool
     obs_id: str
     text: str
     asks: bool = False
+    talking: bool = False
 
 
 @dataclass
@@ -86,6 +88,17 @@ class WindowTalk:
                 self.ids.add(obs_id)
             if turn is not None:
                 self.turns.append(turn)
+
+    def fill(self, turn: Turn, obs_id: str) -> None:
+        """先に足した声（`turn`・id は空）に、書けた記録の id を埋める（記-al 段 3・書くあいだに届いた返事と並びを保つ）。
+
+        書くあいだにこの会話が結ばれていれば（窓が替わった）、声はもう無いので埋めない（その声の反応は落ちる）。
+        """
+        self.ids.add(obs_id)
+        for i, t in enumerate(self.turns):
+            if t is turn:
+                self.turns[i] = replace(t, obs_id=obs_id)
+                return
 
     def said_by(self, me: str) -> bool:
         """パジュ（`me`。宛先つきの「パジュ（パパへ）」も）の行が、もうあるか（記-ak：会話中の型は、まだ無いときだけ）。"""
