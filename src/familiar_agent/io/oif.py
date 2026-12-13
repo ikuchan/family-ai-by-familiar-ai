@@ -24,6 +24,7 @@ from ..store.relations import KIND_REVISION
 
 if TYPE_CHECKING:
     from ..config import RecallWeights
+    from ..mood_register import MoodPAD
 
 
 # ── MI ─────────────────────────────────────────────────────────────────────
@@ -572,10 +573,17 @@ class OIF:
         logger.debug("OIF core_records → %d件", len(rows))
         return rows
 
-    def set_groundedness(self, obs_id: str, n: int, *, lower: bool = False) -> int:
+    def set_emotion(self, obs_id: str, p: float, pn: float, dom: float) -> "MoodPAD | None":
+        """測った快・不快・掌握を記録に書く（記-al 段 2）。高ぶりは残す。返りは書いた感情（`MoodPAD`）か None。同期。"""
+        return self._memory.set_emotion(obs_id, p, pn, dom)
+
+    def set_groundedness(
+        self, obs_id: str, n: int, *, lower: bool = False, by: bool = False
+    ) -> int:
         """出来事の全ての面の根づきを決める。既定は少なくとも n へ上げるだけ（記-a-ろ-に・産物と代表が引き継ぐ）。
-        `lower=True` は n にそろえる（言いたかったことを伝えたら 0 へ・出-as 段 7）。"""
-        return self._memory.set_groundedness(obs_id, int(n), lower=lower)
+        `lower=True` は n にそろえる（言いたかったことを伝えたら 0 へ・出-as 段 7）。`by=True` は全ての面を n だけ動かす
+        （±1・反応を見た Jev の値打ちの判定から・記-al 段 2）。"""
+        return self._memory.set_groundedness(obs_id, int(n), lower=lower, by=by)
 
     def decay_groundedness(self, delta: int) -> int:
         """参照されなかった核の根づきを $\\Delta$ 減らす（1 未満にしない・記-a-ろ-ろ）。動かした面の数。"""

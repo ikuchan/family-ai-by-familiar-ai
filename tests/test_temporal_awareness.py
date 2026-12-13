@@ -6,6 +6,8 @@ The agent knows "on this day" events and milestones, surfacing them in morning r
 
 from __future__ import annotations
 
+import asyncio
+
 import uuid
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -157,13 +159,13 @@ def test_get_earliest_date_returns_min_date() -> None:
             {"content": "古い記憶", "date": _weeks_ago(10)},
         ]
     )
-    result = mem.get_earliest_date()
+    result = asyncio.run(mem.get_earliest_date_async())
     assert result == _weeks_ago(10)
 
 
 def test_get_earliest_date_empty_db_returns_none() -> None:
     mem = _memory_with_rows([])
-    result = mem.get_earliest_date()
+    result = asyncio.run(mem.get_earliest_date_async())
     assert result is None
 
 

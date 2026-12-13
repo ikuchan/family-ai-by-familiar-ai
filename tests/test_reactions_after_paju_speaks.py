@@ -38,7 +38,9 @@ def _family(obs_id: str, text: str = "そうなんだ") -> wt.Turn:
 
 def test_a_reply_to_a_greeting_is_a_reply():
     got = rx.outcomes([_paju("s1", "いま話していい？", asks=True), _family("f1", "いいよ")])
-    assert got == [rx.Outcome(rx.REPLY, "s1", "いま話していい？", reply_id="f1")]
+    assert got == [
+        rx.Outcome(rx.REPLY, "s1", "いま話していい？", reply_id="f1", reply_text="いいよ")
+    ]
 
 
 def test_a_greeting_nobody_answers_is_a_failure():
@@ -59,7 +61,7 @@ def test_silence_after_a_reply_is_a_fade():
         _paju("s2", "お出かけ？"),
     ]
     assert rx.outcomes(turns) == [
-        rx.Outcome(rx.REPLY, "s1", "晴れだよ", reply_id="f2"),
+        rx.Outcome(rx.REPLY, "s1", "晴れだよ", reply_id="f2", reply_text="よかった"),
         rx.Outcome(rx.FADED, "s2", "お出かけ？"),
     ]
 
@@ -118,6 +120,7 @@ def _settle(monkeypatch, turns: "list[wt.Turn]"):
     oif = ip._agent._oif = MagicMock()
     oif.link = MagicMock(return_value=1)
     ip._write_said = AsyncMock(return_value="n1")  # type: ignore[method-assign]
+    ip._reappraise = AsyncMock()  # type: ignore[method-assign]  # 付け直しは段 2 の試験で見る
     asyncio.run(ip._settle_reactions(turns))
     return ip, oif
 
@@ -126,6 +129,13 @@ def test_a_reply_is_linked_to_the_voice(monkeypatch):
     ip, oif = _settle(monkeypatch, [_paju("s1", asks=True), _family("f1")])
     oif.link.assert_called_once_with(KIND_REACTION, [("s1", rx.ROLE_SAID, 0), ("f1", rx.REPLY, 1)])
     ip._write_said.assert_not_awaited()
+
+
+def test_settling_goes_on_to_reappraise(monkeypatch):
+    """結んだら、声の記憶の付け直しへ進む（記-al 段 2）。"""
+    turns = [_paju("s1", asks=True), _family("f1")]
+    ip, _ = _settle(monkeypatch, turns)
+    ip._reappraise.assert_awaited_once_with(turns, rx.outcomes(turns))
 
 
 def test_a_failure_is_written_and_linked(monkeypatch):

@@ -3558,6 +3558,57 @@ class InformationProcessing:
             kinds.count(reaction.FADED),
             done,
         )
+        await self._reappraise(turns, got)
+
+    async def _reappraise(self, turns: "list[Turn]", got: "list[reaction.Outcome]") -> None:
+        """反応を見て、声の記憶の感情と重みを付け直し、その場の気分を 1 回寄せる（記-al 段 2・2026-12-13 本人の決定）。
+
+        本人「その時話したことの感情評価を変えてほしい」「感情と同じく、重要さも変える」「すぐ動かす」。声ごとに Jev へ会話の
+        終わりと反応を見せ、快・不快・掌握と覚えておく値打ちを 1 回で聞く（`jev_judges.judge_outcome`）。感情は声の行に書き
+        （高ぶりは機械値のまま）、値打ちが大事なら根づきを +1、不要なら −1（全部の面）。書けた感情を窓 1 つぶんまとめて、
+        思い出した記憶と同じ寄せ方（`nudge_current_mood`）で気分を 1 回寄せる。Jev が答えなければ何も変えない。
+        """
+        agent = self._agent
+        jev = getattr(agent, "_jev", None)
+        if jev is None:
+            return
+        me = self._me()
+        talk = reaction.talk_text(turns, me)
+        min_conf = float(getattr(agent.config, "jev_confidence_min", 0.6))
+        pads = []
+        moved = {"important": 0, "useless": 0}
+        for o in got:
+            try:
+                emo, keep = await jev_judges.judge_outcome(
+                    jev, talk=talk, outcome=reaction.outcome_text(o), min_conf=min_conf, me=me
+                )
+                if emo is not None:
+                    pad = await asyncio.to_thread(agent._oif.set_emotion, o.said_id, *emo)
+                    if pad is not None:
+                        pads.append(pad)
+                if keep in moved:
+                    delta = 1 if keep == "important" else -1
+                    await asyncio.to_thread(
+                        functools.partial(agent._oif.set_groundedness, o.said_id, delta, by=True)
+                    )
+                    moved[keep] += 1
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "event-loop 反応で声の記憶を付け直せなかった（%s）", o.kind, exc_info=True
+                )
+        if pads:
+            from ..mood_register import nudge_current_mood
+
+            try:
+                await asyncio.to_thread(nudge_current_mood, [(p, 1.0) for p in pads])
+            except Exception:  # noqa: BLE001
+                logger.warning("event-loop 反応で気分を寄せられなかった", exc_info=True)
+        logger.info(
+            "event-loop 反応で声の記憶を付け直した：感情 %d・大事 %d・不要 %d",
+            len(pads),
+            moved["important"],
+            moved["useless"],
+        )
 
     def _closing_device(self) -> str:
         """閉じたを知らせる先（いまの求めの端末）。この求めでまだ知らせていなければ返して、知らせたと印す（出-es 第 5 段）。

@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 
 from ..db import vec_to_sql
-from ..emotion_pad import pad_to_search_vector
+from ..emotion_pad import label_from_pad, pad_to_search_vector
 from ..mood_register import MoodPAD
 from ..person_memory_manager import AGENT_SELF_ID
 from ..store import clock
@@ -1162,14 +1162,30 @@ class ObservationStore:
                     out.append(d)
                 return out
 
-    def set_groundedness(self, obs_id: str, n: int, *, lower: bool = False) -> int:
+    def set_groundedness(
+        self, obs_id: str, n: int, *, lower: bool = False, by: bool = False
+    ) -> int:
         """その出来事の全ての面の根づき n を決める。動いた面の数。
 
         `lower=False`（既定）は**上げるだけ**（少なくとも n まで・下げない）——固めた産物が出典の根づきを引き継ぐ
         （最大値）ため・同一の代表が群の最大を引き継ぐため（記-a-ろ-に）。`lower=True` は n にそろえる（下げてもよい）
-        ——言いたかったことを伝えたら普通の重さ（0）へ戻すため（出-as 段 7・2026-09-26）。以前は上げる口
+        ——言いたかったことを伝えたら普通の重さ（0）へ戻すため（出-as 段 7・2026-09-26）。`by=True` は全ての面を n だけ
+        動かす（記-al 段 2・2026-12-13）。以前は上げる口
         `raise_groundedness` と戻す口に分かれていたが、記憶の層の口の数（番人 59 種）の中に収めるため 1 つにした。
         """
+        if by:
+            # 全ての面を n だけ動かす（±1・記-al 段 2：反応を見た Jev の値打ちの判定から）。口を増やさず、ここにまとめた。
+            with self._ctx.lock:
+                conn = self._ctx.conn()
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "UPDATE situated_memories SET groundedness_n = groundedness_n + %s "
+                        "WHERE obs_id = %s",
+                        (int(n), obs_id),
+                    )
+                    got = cur.rowcount
+                conn.commit()
+            return int(got or 0)
         cond = "groundedness_n <> %s" if lower else "groundedness_n < %s"
         with self._ctx.lock:
             conn = self._ctx.conn()
@@ -1181,6 +1197,36 @@ class ObservationStore:
                 got = cur.rowcount
             conn.commit()
         return int(got or 0)
+
+    def set_emotion(self, obs_id: str, p: float, pn: float, dom: float) -> "MoodPAD | None":
+        """測った快・不快・掌握を書き、感情軸の列（`emotion_vec`）と札（`emotion`）も作り直す（記-al 段 2）。高ぶりは機械値のまま残す。
+
+        返りは書いた感情（高ぶりは行の値）。行が無ければ書かず None。
+        """
+        with self._ctx.lock:
+            conn = self._ctx.conn()
+            with conn.cursor() as cur:
+                cur.execute("SELECT emotion_a FROM observations WHERE id = %s", (obs_id,))
+                row = cur.fetchone()
+                if row is None:
+                    conn.commit()
+                    return None
+                pad = MoodPAD(p=p, pn=pn, a=float(row["emotion_a"] or 0.0), dom=dom)
+                vec = (
+                    "["
+                    + ",".join(
+                        f"{v:.6f}" for v in pad_to_search_vector((pad.p, pad.pn, pad.a, pad.dom))
+                    )
+                    + "]"
+                )
+                # 札（`emotion`）も PAD から作り直す。W は札を「 [札]」として載せるので、残すと感情が見えない。
+                cur.execute(
+                    "UPDATE observations SET emotion_p = %s, emotion_pn = %s, emotion_dom = %s, "
+                    "emotion_vec = %s, emotion = %s WHERE id = %s",
+                    (pad.p, pad.pn, pad.dom, vec, label_from_pad(pad), obs_id),
+                )
+            conn.commit()
+        return pad
 
     def fresh_since_last_rest(self) -> list[dict]:
         """前回の内省以降に書かれた現行の記録（この視点の面を添える・無ければ n=0）。今日の分の $I$。"""

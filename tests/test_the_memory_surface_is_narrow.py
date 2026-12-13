@@ -130,5 +130,8 @@ def test_the_surface_got_narrower():
     2026-10-27 に記-u 段 4 で、種類（kind）で引いていた 9 面を落とし、53 種から **44 種**。上限の 59 は変えていない。
     2026-10-31 に出-bq で経験繋がりの口 4 面（`relink`・`unlink`・`experience_material`・`embeddings_of`）を足し
     **48 種**。上限の 59 は変えていない。
+    2026-12-13 に記-al 段 2 で、反応を見て声の記録の感情を書く口（`set_emotion`）を足し、呼び手が試験だけだった同期の
+    `get_earliest_date` を落とした（非同期の `get_earliest_date_async` は残す）。根づきを ±1 動かすのは `set_groundedness` の
+    `by=True` にまとめた。数は据え置き。上限の 59 は変えていない。
     """
     assert len(_public_faces()) <= 59

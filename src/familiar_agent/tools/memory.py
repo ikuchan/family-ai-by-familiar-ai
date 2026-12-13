@@ -674,9 +674,15 @@ class ObservationMemory:
         """核の出来事（記-a-ろ-に・記憶の箱へ委譲）。"""
         return self._observations.core_records()
 
-    def set_groundedness(self, obs_id: str, n: int, *, lower: bool = False) -> int:
-        """全ての面の根づきを決める（既定は上げるだけ・`lower=True` で n にそろえる・store へ委譲）。"""
-        return self._observations.set_groundedness(obs_id, int(n), lower=lower)
+    def set_groundedness(
+        self, obs_id: str, n: int, *, lower: bool = False, by: bool = False
+    ) -> int:
+        """全ての面の根づきを決める（既定は上げるだけ・`lower=True` で n にそろえる・`by=True` で n だけ動かす・store へ委譲）。"""
+        return self._observations.set_groundedness(obs_id, int(n), lower=lower, by=by)
+
+    def set_emotion(self, obs_id: str, p: float, pn: float, dom: float) -> "Any":
+        """測った快・不快・掌握を書く（記-al 段 2・store へ委譲）。返りは書いた感情か None。"""
+        return self._observations.set_emotion(obs_id, p, pn, dom)
 
     def decay_groundedness(self, delta: int) -> int:
         """参照されなかった核の根づきを減らす（記-a-ろ-ろ・記憶の箱へ委譲）。"""
@@ -739,9 +745,6 @@ class ObservationMemory:
         self, month: "int", day: "int", n: "int" = 5
     ) -> "list[dict]":
         return await self._observations.recall_on_this_day_async(month, day, n)
-
-    def get_earliest_date(self) -> "str | None":
-        return self._observations.get_earliest_date()
 
     async def get_earliest_date_async(self) -> "str | None":
         return await self._observations.get_earliest_date_async()

@@ -37,12 +37,13 @@ _NOTES = {
 
 @dataclass(frozen=True)
 class Outcome:
-    """パジュの声 1 つへの反応。`reply_id` は返事の言葉の記録（返事のときだけ）。"""
+    """パジュの声 1 つへの反応。`reply_id`・`reply_text` は返事の言葉の記録と本文（返事のときだけ）。"""
 
     kind: str
     said_id: str
     said_text: str
     reply_id: str = ""
+    reply_text: str = ""
 
 
 def outcomes(turns: "Sequence[Turn]") -> list[Outcome]:
@@ -52,7 +53,9 @@ def outcomes(turns: "Sequence[Turn]") -> list[Outcome]:
         if t.paju and t.obs_id and i + 1 < len(turns):
             nxt = turns[i + 1]
             if not nxt.paju and nxt.obs_id:
-                got.append(Outcome(REPLY, t.obs_id, t.text, reply_id=nxt.obs_id))
+                got.append(
+                    Outcome(REPLY, t.obs_id, t.text, reply_id=nxt.obs_id, reply_text=nxt.text)
+                )
     last = turns[-1] if turns else None
     if last is not None and last.paju and last.obs_id:
         if got:
@@ -65,3 +68,34 @@ def outcomes(turns: "Sequence[Turn]") -> list[Outcome]:
 def note(kind: str, said_text: str) -> str:
     """返事なし・途切れを記録に書く文（「話しかけたが返事がなかった：…」）。"""
     return f"{_NOTES[kind]}{said_text}"
+
+
+#: Jev に見せる会話の終わりの声と言葉の数（記-al 段 2）。
+TALK_TAIL = 8
+#: Jev に見せる声と言葉 1 つの字数（記-al 段 2）。長い答えで、後ろに置いた反応が切れないように縮める。
+TEXT_MAX = 120
+
+
+def _short(text: str) -> str:
+    body = " ".join(str(text or "").split())
+    if len(body) <= TEXT_MAX:
+        return body
+    half = (
+        TEXT_MAX // 2
+    )  # 頭と終わりを残す（終わりの問いや誘い「傘、持っていく？」が消えないように）
+    return body[:half] + "…" + body[-half:]
+
+
+def talk_text(turns: "Sequence[Turn]", me: str) -> str:
+    """Jev に見せる会話の終わり（パジュの声と家族の言葉の終わりから `TALK_TAIL` 個・古い順・1 行ずつ）。"""
+    return "\n".join(f"{me if t.paju else '家族'}：{_short(t.text)}" for t in turns[-TALK_TAIL:])
+
+
+def outcome_text(o: Outcome) -> str:
+    """Jev に見せる、どの声にどんな反応だったか（記-al 段 2）。"""
+    said = _short(o.said_text)
+    if o.kind == REPLY:
+        return f"「{said}」に、家族が「{_short(o.reply_text)}」と返事をした"
+    if o.kind == NO_REPLY:
+        return f"「{said}」と話しかけたが、誰も返事をしなかった"
+    return f"「{said}」と言ったあと、誰も答えないまま会話が終わった"

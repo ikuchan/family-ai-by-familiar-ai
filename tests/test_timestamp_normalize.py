@@ -10,6 +10,8 @@ All public API return types are unchanged (date/time remain as YYYY-MM-DD / HH:M
 
 from __future__ import annotations
 
+import asyncio
+
 from datetime import datetime
 from unittest.mock import patch
 
@@ -55,5 +57,5 @@ def test_save_and_recall_roundtrip(memory):
 
 def test_get_earliest_date_returns_string_or_none(memory_with_data):
     """get_earliest_date() が YYYY-MM-DD 文字列または None を返すこと。"""
-    result = memory_with_data.get_earliest_date()
+    result = asyncio.run(memory_with_data.get_earliest_date_async())
     assert result is None or (isinstance(result, str) and len(result) == 10)

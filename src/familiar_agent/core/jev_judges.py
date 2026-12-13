@@ -741,24 +741,71 @@ async def judge_emotion(
     a = min(1.0, max(0.0, arousal))
     if a < a_gate:
         return None, a
-    state = f"[やり取り]\n{text[:400]}"
-    questions = {
-        "p": score(f"このやり取りで、{me}自身が感じた心地よさ（快）の大きさ", _AMOUNT_LEVELS),
-        "pn": score(
-            f"このやり取りで、{me}自身が感じた嫌さ・悲しさ・つらさ（不快）の大きさ", _AMOUNT_LEVELS
-        ),
-        "dom": score(f"このやり取りで、{me}自身が感じた、状況を掌握している度合い", _DOM_LEVELS),
-    }
-    answer = await _ask(client, state, questions)
-    if not getattr(answer, "ok", False):
+    answer = await _ask(
+        client, f"[やり取り]\n{text[:400]}", _emotion_questions(me, "このやり取りで")
+    )
+    got = _emotion_from(answer)
+    if got is None:
         return None, a
+    p, pn, dom = got
+    return MoodPAD(p=p, pn=pn, a=a, dom=dom), a
+
+
+def _emotion_questions(me: str, where: str) -> dict:
+    """パジュ自身が感じた快・不快・掌握の 3 問（`where` は「このやり取りで」など・`judge_emotion` と `judge_outcome`）。"""
+    return {
+        "p": score(f"{where}、{me}自身が感じた心地よさ（快）の大きさ", _AMOUNT_LEVELS),
+        "pn": score(
+            f"{where}、{me}自身が感じた嫌さ・悲しさ・つらさ（不快）の大きさ", _AMOUNT_LEVELS
+        ),
+        "dom": score(f"{where}、{me}自身が感じた、状況を掌握している度合い", _DOM_LEVELS),
+    }
+
+
+def _emotion_from(answer) -> "tuple[float, float, float] | None":
+    """答えから (快, 不快, 掌握) を読む。失敗・3 つそろわなければ None（未測定・050）。"""
+    if not getattr(answer, "ok", False):
+        return None
     got = answer.answers
     p = _unit(got.get("p", {}), len(_AMOUNT_LEVELS))
     pn = _unit(got.get("pn", {}), len(_AMOUNT_LEVELS))
     dom = _unit(got.get("dom", {}), len(_DOM_LEVELS))
     if p is None or pn is None or dom is None:
-        return None, a
-    return MoodPAD(p=p, pn=pn, a=a, dom=dom), a
+        return None
+    return p, pn, dom
+
+
+#: 声と反応を覚えておく値打ち（記-al 段 2）。重みの ±1 は思い出した記憶の申告と同じ口（`OIF` の根づき）で動かす。
+OUTCOME_KEEP_CRITERIA = {
+    "important": "家族の反応がはっきりしていて、次に話すときに思い出して活かしたい",
+    "ordinary": "ふつうのやりとりで、とくに覚えておくほどでも、忘れるほどでもない",
+    "useless": "思い出す値打ちが無い（何気ない一言で、反応にも意味が無い）",
+}
+
+
+async def judge_outcome(
+    client, *, talk: str, outcome: str, min_conf: float, me: "str | None" = None
+) -> "tuple[tuple[float, float, float] | None, str | None]":
+    """パジュの声 1 つへの反応を見て、その声の記憶の感情と、覚えておく値打ちを 1 回で聞く（記-al 段 2・2026-12-13 本人の決定）。
+
+    本人「その時話したことの感情評価を変えてほしい」「感情と同じく、重要さも変える」。渡すのは会話の終わり（`talk`）と、
+    どの声にどんな反応だったか（`outcome`）。会話の終わりを見せるのは、「ありがとう」で自然に終わった会話まで沈ませないため。
+    返りは ((快, 不快, 掌握) か None, 値打ち〔`OUTCOME_KEEP_CRITERIA` の鍵〕か None)。高ぶりは聞かない（機械値のまま）。
+    Jev が使えない・失敗なら (None, None)。値打ちは確信度が低ければ None（間違った「大事」は根づきを誤って動かす）。
+    """
+    me = me or _fallback_me()
+    # 声と言葉は 1 つ 120 字までに縮めてある（`reaction`）ので、反応（文の後ろ）は切れない。
+    state = f"[会話の終わり]\n{talk[-1200:]}\n\n[{me}の声への反応]\n{outcome}"
+    questions = {
+        **_emotion_questions(me, "この声への反応で"),
+        "keep": choice(
+            f"この{me}の声と、それへの反応を、{me}はこれからも覚えておく値打ちがあるか",
+            OUTCOME_KEEP_CRITERIA,
+        ),
+    }
+    answer = await _ask(client, state, questions)
+    keep = picked(answer, "keep", min_conf) if getattr(answer, "ok", False) else None
+    return _emotion_from(answer), (keep if keep in OUTCOME_KEEP_CRITERIA else None)
 
 
 #: 気分の見立ての選択肢（`observations` の読み手が使う 5 つ）。
