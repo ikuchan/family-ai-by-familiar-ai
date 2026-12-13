@@ -35,8 +35,10 @@ class WireFixtureTest {
     @Test
     fun writesWhatTheMachineTakes() {
         @Suppress("UNCHECKED_CAST")
-        for (s in wire["to_machine"] as List<Map<String, String>>) {
-            assertEquals(s["wire"], Wire.encodeSay(s["typed"]!!, s["speaker"]!!))
+        for (s in wire["to_machine"] as List<Map<String, Any?>>) {
+            // 居場所（2026-12-13）があれば添える。機体はそれを一言（見本の note）にする
+            val place = (s["place"] as? Map<*, *>)?.let { Place(it["name"] as? String, it["in_car"] == true) }
+            assertEquals(s["wire"], Wire.encodeSay(s["typed"] as String, s["speaker"] as String, place = place))
         }
     }
 

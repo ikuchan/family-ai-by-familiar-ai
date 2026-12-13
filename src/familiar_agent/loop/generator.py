@@ -23,7 +23,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def _present_ctx(agent) -> str:
+def _present_ctx(agent, *, place: bool = True) -> str:
     """いま誰が居るかを渡す。「誰かが居る」ではなく「誰が居るか」を伝える。
 
     自発発話は誰に向けたものかで内容が変わるので、名前と確信度を添える。誰も認識できて
@@ -38,15 +38,20 @@ def _present_ctx(agent) -> str:
     device = ip._device_speaker() if ip is not None else None
     if device is not None:
         # 端末の求め（端-b 段 1-ろ-3・b3）。家の顔ぶれは渡さない（家のそばに居る人は、端末の会話の相手ではない）。
+        # 端末が添えた居場所（2026-12-13）も添える。主LLM・調停の書き手・Jev が読み、Jev の文は調停の記録として DB に残る
+        # （本人「DBに記録したりJevの判断には必要」）。
+        # 入口と宛先の判定（届いた言葉を判定する）は `place=False` で呼ぶ（いまの求めの居場所を、家の声に添えない）。
+        note = ip._device_place() if ip is not None and place else ""
+        where = f'\n(place :note "{note}")' if note else ""
         if device[1]:
             return (
                 f'(present :speaker "{device[1]}" '
                 ':note "家の外かもしれない端末から話している。家のそばに居るとは限らない。名前は端末で選んだもの")'
-            )
+            ) + where
         return (
             '(present :speaker "unconfirmed" :note "端末から話している。誰かは分からない。'
             '名前で呼ばない（直近のやりとりの名前も当てにしない）。知りたければ聞いてよい")'
-        )
+        ) + where
     pmm = getattr(agent, "_pmm", None)
     rows: list = []
     if pmm is not None:

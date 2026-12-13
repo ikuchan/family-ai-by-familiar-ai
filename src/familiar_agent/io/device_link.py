@@ -41,12 +41,13 @@ from typing import Any, AsyncGenerator, Awaitable, Callable, Coroutine
 
 from aiohttp import WSMsgType, web
 
+from ..core import device_place
 from ..core.redact import chars, tag
 
 logger = logging.getLogger(__name__)
 
 #: 入口：`push(端末の名前, 言葉, 押した話者)`。
-Push = Callable[[str, str, str], Coroutine[Any, Any, Any]]
+Push = Callable[[str, str, str, str], Coroutine[Any, Any, Any]]  # (端末, 言葉, 話者, 居場所の一言)
 #: 返事の声の合成：声にする字から、生の音（`PCM_RATE`・16 bit・1 ch）を届いたそばから返す（家と同じ合成・端-c c5）。
 Synth = Callable[[str], AsyncGenerator[bytes, None]]
 #: 生の音を縮める（WebM に入れた Opus）。
@@ -478,6 +479,8 @@ class DeviceLink:
         voice = data.get("reply_voice")
         text = data.get("text")
         speaker = data.get("speaker")
+        # 居場所（地名と車の中・2026-12-13）。崩れていれば居場所だけ捨てる。一言はログに出さない
+        place = device_place.note(data.get("place"))
         text = text.strip() if isinstance(text, str) else ""
         speaker = speaker.strip() if isinstance(speaker, str) else ""
         if not text or len(text) > self._max_chars or len(speaker) > _NAME_MAX:
@@ -498,7 +501,7 @@ class DeviceLink:
         link.hush()
         self._pending[device] = self._pending.get(device, 0) + 1
         task: asyncio.Task = asyncio.get_running_loop().create_task(
-            self._push(device, text, speaker)
+            self._push(device, text, speaker, place)
         )
         self._pushes.add(task)
         task.add_done_callback(lambda t: self._done(device, t))

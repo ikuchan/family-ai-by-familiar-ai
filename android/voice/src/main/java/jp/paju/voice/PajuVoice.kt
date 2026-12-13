@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import jp.paju.core.FromMachine
 import jp.paju.core.Listen
+import jp.paju.core.Place
 import jp.paju.core.Play
 import jp.paju.core.ReplyVoice
 import jp.paju.core.Screen
@@ -94,6 +95,12 @@ class PajuVoice(context: Context, private val host: Host) {
 
     /** 返事の声の頼み方（画面のトグル）。次に送る言葉から効く。 */
     var replyVoice = ReplyVoice.OFF
+
+    /**
+     * 聞いている人の居場所（地名と車の中・2026-12-13）。使い手が持たせると、送る言葉ごとに添える。null なら添えない
+     * （パジュのアプリは持たせないので、いままでと同じ）。古くなった位置は、使い手が地名を外して持たせ直す。
+     */
+    var place: Place? = null
     private var asked = ReplyVoice.OFF // 最後に送った言葉に添えた頼み方（いま届く返事の声は、これで決まる）
 
     /** 耳が聞いているか（声を鳴らすあいだは止めている）。 */
@@ -147,7 +154,7 @@ class PajuVoice(context: Context, private val host: Host) {
     /** 打った字か、聞いた言葉を送る。送れたら真。 */
     fun say(text: String): Boolean {
         val voice = replyVoice
-        val raw = Wire.encodeSay(text, talk.speaker, voice)
+        val raw = Wire.encodeSay(text, talk.speaker, voice, place)
         if (raw == null) {
             host.line("（送れない言葉です。空か、長すぎます）")
             return false

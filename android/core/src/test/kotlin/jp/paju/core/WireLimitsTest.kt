@@ -28,4 +28,20 @@ class WireLimitsTest {
     fun sendsTrimmedWordsAtTheLimit() {
         assertEquals("""{"type":"say","text":"${"あ".repeat(2000)}","speaker":"ママ"}""", Wire.encodeSay(" ${"あ".repeat(2000)} ", " ママ "))
     }
+
+    @Test
+    fun dropsAnEmptyOrTooLongPlaceName() {
+        // 地名が空か長すぎれば地名を落とす。車の中でもなければ居場所ごと添えない（2026-12-13）
+        val plain = """{"type":"say","text":"x","speaker":""}"""
+        assertEquals(plain, Wire.encodeSay("x", "", place = Place(" ", inCar = false)))
+        assertEquals(plain, Wire.encodeSay("x", "", place = Place("あ".repeat(Wire.PLACE_MAX + 1))))
+        assertEquals(
+            """{"type":"say","text":"x","speaker":"","place":{"in_car":true}}""",
+            Wire.encodeSay("x", "", place = Place("あ".repeat(Wire.PLACE_MAX + 1), inCar = true)),
+        )
+        assertEquals(
+            """{"type":"say","text":"x","speaker":"","place":{"in_car":false,"name":"みどり町"}}""",
+            Wire.encodeSay("x", "", place = Place(" みどり町 ")),
+        )
+    }
 }

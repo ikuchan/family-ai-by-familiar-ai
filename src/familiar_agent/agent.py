@@ -1370,11 +1370,13 @@ class EmbodiedAgent:
         if link is not None:
             await link.close()
 
-    async def push_device_utterance(self, device: str, text: str, speaker: str) -> str:
+    async def push_device_utterance(
+        self, device: str, text: str, speaker: str, place: str = ""
+    ) -> str:
         """端末の言葉を入口へ流す（端-b 段 1-ろ-4）。家の命令（`/speaker`・`[名前]`）は読まない（端末の話者は押した話者・b3）。"""
         self._ensure_event_loop()
         return await self._info_processing.push_utterance(
-            text, source="device", device=device, speaker=speaker
+            text, source="device", device=device, speaker=speaker, place=place
         )
 
     async def interrupt(self, *, reason: str = "停止ボタン") -> None:

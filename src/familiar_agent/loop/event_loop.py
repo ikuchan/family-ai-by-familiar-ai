@@ -403,6 +403,8 @@ class Trigger:
     device: str = ""
     #: `会話入力` だけが使う。端末で押した話者の名前（端-b 段 1-ろ-3）。家は空。
     speaker: str = ""
+    #: `会話入力` だけが使う。端末が添えた居場所の一言（`core/device_place.note`・2026-12-13）。家は空。ログに出さない。
+    place: str = ""
     # `会話入力` だけが使う。届いた時刻（`time.monotonic()`・出-au 段 1-1）。窓はこの時刻で判定する。
     arrived: float = 0.0
     # `会話入力` だけが使う。名前で呼ばれたか（出-au 段 1-2）。門が決める。直に作った会話入力（試験）は名前ありとして
@@ -1453,6 +1455,8 @@ class InformationProcessing:
         # 端末が待ち続けない（閉じる所に届かなかった求めも、閉じたと知らせる）。閉じたあとや、同じ求めが 2 度落ちたときは
         # 送り直さない（`_closing_device`）。状態図へ送るあいだに次の求めが始まりうるので、送り先は先に取る。
         device = self._closing_device()
+        # 端末が添えた居場所も、閉じる所に届かなかった求めと一緒に外す（見直しの指摘）
+        self._req.place = ""
         self._stop_beeps()
         try:
             await self._to_state("request_closed")
@@ -2953,6 +2957,9 @@ class InformationProcessing:
             else None
         )
         self._pending_speaker = ""
+        # 端末が添えた居場所も求めが持つ（ログにも DB にも書かない・家の求めでは空）
+        self._req.place = str(getattr(self, "_pending_place", "") or "") if self._req.device else ""
+        self._pending_place = ""
         # 言った人は、言葉が届いたいま 1 回だけ引く（出-ef・調べる間に別の家族が話しても変わらない）。
         self._req.asker = self._current_speaker_name() if kind == "発話" else ""
         self._req.waited = getattr(self, "_pending_waited", "") if kind == "発話" else ""
@@ -3030,6 +3037,7 @@ class InformationProcessing:
         logprob: "float | None" = None,
         device: str = "",
         speaker: str = "",
+        place: str = "",
     ) -> str:
         """人の言葉を待ち行列へ積み、**その反復の出力**を返す（環-f-い-2）。
 
@@ -3054,7 +3062,8 @@ class InformationProcessing:
         `on_text` は出力先（駆動体が起こす反復も使う）。`source` は声（`voice`）かキーボード
         （`keyboard`）か端末（`device`）か（出-as 段 2）。`arrived` は届いた時刻（`time.monotonic()`・出-au 段 1-1）で、
         無ければいま。`device` は届いた端末の名前（家は空・端-b 段 1-ろ）。`speaker` は端末で押した話者の名前
-        （端-b 段 1-ろ-3）で、その求めの話者になる（家の話者の状態には書かない）。
+        （端-b 段 1-ろ-3）で、その求めの話者になる（家の話者の状態には書かない）。`place` は端末が添えた居場所の一言
+        （2026-12-13）で、その求めのあいだだけ話し手の欄に添える。
         """
         agent = self._agent
         if (source == "device") != bool(device):
@@ -3084,6 +3093,7 @@ class InformationProcessing:
             logprob=logprob,
             device=device,
             speaker=speaker if device else "",
+            place=place if device else "",
         )
         if await self._swallow_if_unheard(trigger):
             if trigger.ear_dropped:
@@ -3350,6 +3360,7 @@ class InformationProcessing:
             if pending_final is not None:
                 self._spawn_final(pending_final, _xid)
         self._req.speaker = None  # 端末の話者は求めと一緒に外す（端-b 段 1-ろ-3）
+        self._req.place = ""  # 端末が添えた居場所も求めと一緒に外す
         self._req.request_id = None
         await self._to_state("request_closed")  # 打ち切った求めも閉じる（環-aw）
         self._req.live_version_id = None
@@ -4239,6 +4250,7 @@ class InformationProcessing:
         self._pending_source = trigger.source  # 声かキーボードか（出-bg：合図は声だけ）
         self._pending_device = trigger.device  # 届いた口（返事の行き先・端-b 段 1-ろ）
         self._pending_speaker = trigger.speaker  # 端末で押した話者（端-b 段 1-ろ-3）
+        self._pending_place = trigger.place  # 端末が添えた居場所の一言（2026-12-13）
         # 名前で呼ばれたか（出-cx：返事の話し終わりから窓を開ける）
         self._pending_named = trigger.named
         self._pending_window_session = (
@@ -5736,6 +5748,16 @@ class InformationProcessing:
         device = getattr(self.__dict__.get("_req"), "device", "")
         return device if isinstance(device, str) else ""
 
+    def _device_place(self) -> str:
+        """端末の求めに端末が添えた居場所の一言（`core/device_place.note`・2026-12-13）。家の求め・添えていなければ空。
+
+        話し手の欄（`generator._present_ctx`）に添えるので、主LLM・調停の書き手・Jev が読み、Jev の文は調停の記録として DB に残る
+        （本人「DBに記録したりJevの判断には必要」・2026-12-13）。ログには出さない。
+        """
+        if not self._req_device():
+            return ""
+        return str(getattr(self.__dict__.get("_req"), "place", "") or "")
+
     def _device_speaker(self) -> "tuple[str | None, str] | None":
         """端末の求めの話者（人物 id と呼び名）。家の求めなら None（端-b 段 1-ろ-3・b3）。
 
@@ -5996,7 +6018,8 @@ class InformationProcessing:
         agent = self._agent
         present = ""
         with contextlib.suppress(Exception):
-            present = _present_ctx(agent)
+            # 判定するのは届いた言葉で、いまの求めの端末の居場所ではない（家の声に端末の人の居場所を添えない・見直しの指摘）
+            present = _present_ctx(agent, place=False)
         started = time.monotonic()
         got = await jev_judges.judge_entrance(
             getattr(agent, "_jev", None),
@@ -6540,7 +6563,8 @@ class InformationProcessing:
         agent = self._agent
         present = ""
         with contextlib.suppress(Exception):
-            present = _present_ctx(agent)
+            # 判定するのは届いた言葉で、いまの求めの端末の居場所ではない（家の声に端末の人の居場所を添えない・見直しの指摘）
+            present = _present_ctx(agent, place=False)
         return await jev_judges.judge_addressee(
             getattr(agent, "_jev", None),
             text=trigger.query,
@@ -7769,6 +7793,7 @@ class InformationProcessing:
             # 会話の要約は裏で書くので、書き手と顔ぶれは閉じる前のいまの求めで決める（端末の話者は閉じる所で外す・端-b 段 1-ろ-3）。
             perspective = agent._conversation_perspective()
             self._req.speaker = None
+            self._req.place = ""
             self._req.request_id = None
             await self._to_state("request_closed")  # 頭は何もしていない、耳は聞く（環-aw）
             self._req.live_version_id = None

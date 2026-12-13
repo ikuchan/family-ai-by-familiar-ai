@@ -32,7 +32,7 @@ _NOW = datetime(2026, 11, 26, 6, 0, tzinfo=timezone(timedelta(hours=9)))
 
 
 def _run(body, push=None):
-    async def noop(device, text, speaker):
+    async def noop(device, text, speaker, place=""):
         return None
 
     async def go():
@@ -101,20 +101,24 @@ def test_what_the_app_sends_is_taken_as_words_and_speaker():
     got: list = []
     done = asyncio.Event()
 
-    async def push(device, text, speaker):
-        got.append((device, text, speaker))
+    async def push(device, text, speaker, place):
+        got.append((device, text, speaker, place))
         if len(got) == len(WIRE["to_machine"]):
             done.set()
 
     async def body(link, session, url):
         tab = await session.ws_connect(f"{url}/device?name={TAB}")
         await _raw(tab)
-        for sample in WIRE["to_machine"]:
+        # 1 つずつ受けを待つ（1 台が入口を待たせておける言葉は 3 つまで・見本はそれより多い）
+        for n, sample in enumerate(WIRE["to_machine"], 1):
             await tab.send_str(sample["wire"])
+            while len(got) < n:
+                await asyncio.sleep(0.01)
         await asyncio.wait_for(done.wait(), 2.0)
 
     _run(body, push)
-    assert got == [(TAB, s["text"], s["speaker"]) for s in WIRE["to_machine"]]
+    # 居場所（地名と車の中・2026-12-13）は、機体で一言にしてから入口へ渡す。添えていなければ空
+    assert got == [(TAB, s["text"], s["speaker"], s.get("note", "")) for s in WIRE["to_machine"]]
     # アプリが打たれた字（typed）から落とす空白は、機体の端末の口が落とす空白と同じ
     assert all(s["typed"].strip() == s["text"] for s in WIRE["to_machine"])
 
@@ -166,7 +170,7 @@ def test_the_reply_voice_is_the_shared_sample_letter_for_letter():
     async def encode(raw):
         return b"\x1aE\xdf\xa3"
 
-    async def push(device, text, speaker):
+    async def push(device, text, speaker, place=""):
         return None
 
     async def go():

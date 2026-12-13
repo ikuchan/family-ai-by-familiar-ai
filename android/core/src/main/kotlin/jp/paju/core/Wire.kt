@@ -56,10 +56,20 @@ enum class ReplyVoice(val wire: String?) {
     SMALL("small"),
 }
 
+/**
+ * 聞いている人の居場所（2026-12-13 本人・g-bowl の依頼）。使い手が持たせると、送る言葉に添える。`name` は地名（端末で
+ * 緯度経度から引いた町の名前など）、`inCar` は車の中か。緯度経度は機体へ送らない。機体は「聞いている人はいま「…」にいる」と
+ * して、その言葉の求めのあいだだけ答えの参考にする（ログにも記憶にも残さない）。
+ */
+data class Place(val name: String? = null, val inCar: Boolean = false)
+
 /** 端末の口の字の読み書き。上限は機体の `io/device_link.py` と同じ。 */
 object Wire {
     const val TEXT_MAX = 2000
     const val NAME_MAX = 32
+
+    /** 地名の長さの上限（機体の `core/device_place.NAME_MAX` と同じ）。超えれば地名を添えない。 */
+    const val PLACE_MAX = 40
 
     /** 機体の字を読む。読めない字・知らない種類は null（機体と同じく捨てる）。 */
     fun decode(raw: String): FromMachine? {
@@ -118,14 +128,23 @@ object Wire {
 
     /**
      * 言葉と押した話者を、機体へ送る字にする。機体が捨てる言葉（空・長すぎる）は null。返事の声を頼むなら `reply_voice` を
-     * 添える（頼まなければ、いままでと同じ字）。
+     * 添える（頼まなければ、いままでと同じ字）。居場所（[Place]）があれば `place` を添える。地名が空か長すぎれば地名を
+     * 落とし、車の中でもなければ `place` ごと添えない。
      */
-    fun encodeSay(text: String, speaker: String, voice: ReplyVoice = ReplyVoice.OFF): String? {
+    fun encodeSay(text: String, speaker: String, voice: ReplyVoice = ReplyVoice.OFF, place: Place? = null): String? {
         val t = text.trim(::isPySpace)
         val p = speaker.trim(::isPySpace)
         if (t.isEmpty() || letters(t) > TEXT_MAX || letters(p) > NAME_MAX) return null
         val asked = voice.wire?.let { ""","reply_voice":${Json.quote(it)}""" } ?: ""
-        return """{"type":"say","text":${Json.quote(t)},"speaker":${Json.quote(p)}$asked}"""
+        return """{"type":"say","text":${Json.quote(t)},"speaker":${Json.quote(p)}$asked${placeOf(place)}}"""
+    }
+
+    private fun placeOf(place: Place?): String {
+        if (place == null) return ""
+        val name = place.name?.trim(::isPySpace)?.takeIf { it.isNotEmpty() && letters(it) <= PLACE_MAX }
+        if (name == null && !place.inCar) return ""
+        val named = name?.let { ""","name":${Json.quote(it)}""" } ?: ""
+        return ""","place":{"in_car":${place.inCar}$named}"""
     }
 
     /** 範囲の中の整数（Json の数は Double で届く）。時計アプリが受ける範囲（Android の AlarmClock）の外は null。 */
