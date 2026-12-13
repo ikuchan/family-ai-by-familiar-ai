@@ -47,7 +47,7 @@ async def _fail_encode(pcm: bytes) -> bytes:
 
 
 def _run(body, synth, encode=_encode):
-    async def push(device, text, speaker, place=""):
+    async def push(device, text, speaker, place=None):
         return None
 
     async def go():
@@ -386,7 +386,7 @@ def test_closing_the_link_still_sends_closed_after_a_long_voice():
     """パジュを止めるとき、作っている途中の声はやめ、待っている `closed` は送り終えてから閉じる。"""
     slow = _Slow()
 
-    async def push(device, text, speaker, place=""):
+    async def push(device, text, speaker, place=None):
         return None
 
     async def go():

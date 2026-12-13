@@ -37,15 +37,16 @@
    "typed": "近くに何がある？",
    "text": "近くに何がある？",
    "speaker": "パパ",
-   "place": {"name": "みどり町", "in_car": true},
-   "note": "聞いている人はいま「みどり町」にいる（車の中）。聞かれたことに答えるときの参考にする",
-   "wire": "{\"type\":\"say\",\"text\":\"近くに何がある？\",\"speaker\":\"パパ\",\"place\":{\"in_car\":true,\"name\":\"みどり町\"}}"
+   "place": {"lat": 35.6812, "lon": 139.7671, "in_car": true},
+   "located": ["13101", "東京都千代田区"],
+   "note": "聞いている人はいま「東京都千代田区」にいる（車の中）。聞かれたことに答えるときの参考にする",
+   "wire": "{\"type\":\"say\",\"text\":\"近くに何がある？\",\"speaker\":\"パパ\",\"place\":{\"in_car\":true,\"lat\":35.6812,\"lon\":139.7671}}"
   },
   {
    "typed": "いま何時？",
    "text": "いま何時？",
    "speaker": "",
-   "place": {"name": "", "in_car": true},
+   "place": {"in_car": true},
    "note": "聞いている人はいま車の中にいる。聞かれたことに答えるときの参考にする",
    "wire": "{\"type\":\"say\",\"text\":\"いま何時？\",\"speaker\":\"\",\"place\":{\"in_car\":true}}"
   }

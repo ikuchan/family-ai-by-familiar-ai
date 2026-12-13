@@ -24,6 +24,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from ..core.device_place import Where
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -403,8 +405,8 @@ class Trigger:
     device: str = ""
     #: `会話入力` だけが使う。端末で押した話者の名前（端-b 段 1-ろ-3）。家は空。
     speaker: str = ""
-    #: `会話入力` だけが使う。端末が添えた居場所の一言（`core/device_place.note`・2026-12-13）。家は空。ログに出さない。
-    place: str = ""
+    #: `会話入力` だけが使う。端末が添えた居場所（`core/device_place.Where`・2026-12-13）。家は None。ログに出さない。
+    place: "Where | None" = None
     # `会話入力` だけが使う。届いた時刻（`time.monotonic()`・出-au 段 1-1）。窓はこの時刻で判定する。
     arrived: float = 0.0
     # `会話入力` だけが使う。名前で呼ばれたか（出-au 段 1-2）。門が決める。直に作った会話入力（試験）は名前ありとして
@@ -1456,7 +1458,7 @@ class InformationProcessing:
         # 送り直さない（`_closing_device`）。状態図へ送るあいだに次の求めが始まりうるので、送り先は先に取る。
         device = self._closing_device()
         # 端末が添えた居場所も、閉じる所に届かなかった求めと一緒に外す（見直しの指摘）
-        self._req.place = ""
+        self._req.place = None
         self._stop_beeps()
         try:
             await self._to_state("request_closed")
@@ -2096,7 +2098,10 @@ class InformationProcessing:
             if tool is None:
                 out, failed = "天気の道具が無い", True
             else:
-                out, ok = await tool.call()
+                # 端末から話している人が家の外に居れば、その人がいま居る市区町村の天気（2026-12-13 本人「はい」）。
+                # コードは道具の入力（`tool_input`）を通さない（入力はログに出る）
+                here = self._device_place()
+                out, ok = await tool.call(**({"town": here.town} if here and here.town else {}))
                 failed = not ok
             self._triggers.put_nowait(
                 Trigger(
@@ -2958,8 +2963,8 @@ class InformationProcessing:
         )
         self._pending_speaker = ""
         # 端末が添えた居場所も求めが持つ（ログにも DB にも書かない・家の求めでは空）
-        self._req.place = str(getattr(self, "_pending_place", "") or "") if self._req.device else ""
-        self._pending_place = ""
+        self._req.place = getattr(self, "_pending_place", None) if self._req.device else None
+        self._pending_place: "Where | None" = None
         # 言った人は、言葉が届いたいま 1 回だけ引く（出-ef・調べる間に別の家族が話しても変わらない）。
         self._req.asker = self._current_speaker_name() if kind == "発話" else ""
         self._req.waited = getattr(self, "_pending_waited", "") if kind == "発話" else ""
@@ -3037,7 +3042,7 @@ class InformationProcessing:
         logprob: "float | None" = None,
         device: str = "",
         speaker: str = "",
-        place: str = "",
+        place: "Where | None" = None,
     ) -> str:
         """人の言葉を待ち行列へ積み、**その反復の出力**を返す（環-f-い-2）。
 
@@ -3062,8 +3067,8 @@ class InformationProcessing:
         `on_text` は出力先（駆動体が起こす反復も使う）。`source` は声（`voice`）かキーボード
         （`keyboard`）か端末（`device`）か（出-as 段 2）。`arrived` は届いた時刻（`time.monotonic()`・出-au 段 1-1）で、
         無ければいま。`device` は届いた端末の名前（家は空・端-b 段 1-ろ）。`speaker` は端末で押した話者の名前
-        （端-b 段 1-ろ-3）で、その求めの話者になる（家の話者の状態には書かない）。`place` は端末が添えた居場所の一言
-        （2026-12-13）で、その求めのあいだだけ話し手の欄に添える。
+        （端-b 段 1-ろ-3）で、その求めの話者になる（家の話者の状態には書かない）。`place` は端末が添えた居場所
+        （一言と市区町村のコード・2026-12-13）で、その求めのあいだだけ話し手の欄と天気の道具に渡す。
         """
         agent = self._agent
         if (source == "device") != bool(device):
@@ -3093,7 +3098,7 @@ class InformationProcessing:
             logprob=logprob,
             device=device,
             speaker=speaker if device else "",
-            place=place if device else "",
+            place=place if device else None,
         )
         if await self._swallow_if_unheard(trigger):
             if trigger.ear_dropped:
@@ -3360,7 +3365,7 @@ class InformationProcessing:
             if pending_final is not None:
                 self._spawn_final(pending_final, _xid)
         self._req.speaker = None  # 端末の話者は求めと一緒に外す（端-b 段 1-ろ-3）
-        self._req.place = ""  # 端末が添えた居場所も求めと一緒に外す
+        self._req.place = None  # 端末が添えた居場所も求めと一緒に外す
         self._req.request_id = None
         await self._to_state("request_closed")  # 打ち切った求めも閉じる（環-aw）
         self._req.live_version_id = None
@@ -4250,7 +4255,7 @@ class InformationProcessing:
         self._pending_source = trigger.source  # 声かキーボードか（出-bg：合図は声だけ）
         self._pending_device = trigger.device  # 届いた口（返事の行き先・端-b 段 1-ろ）
         self._pending_speaker = trigger.speaker  # 端末で押した話者（端-b 段 1-ろ-3）
-        self._pending_place = trigger.place  # 端末が添えた居場所の一言（2026-12-13）
+        self._pending_place = trigger.place  # 端末が添えた居場所（2026-12-13）
         # 名前で呼ばれたか（出-cx：返事の話し終わりから窓を開ける）
         self._pending_named = trigger.named
         self._pending_window_session = (
@@ -5748,15 +5753,16 @@ class InformationProcessing:
         device = getattr(self.__dict__.get("_req"), "device", "")
         return device if isinstance(device, str) else ""
 
-    def _device_place(self) -> str:
-        """端末の求めに端末が添えた居場所の一言（`core/device_place.note`・2026-12-13）。家の求め・添えていなければ空。
+    def _device_place(self) -> "Where | None":
+        """端末の求めに端末が添えた居場所（`core/device_place.Where`・2026-12-13）。家の求め・添えていなければ None。
 
-        話し手の欄（`generator._present_ctx`）に添えるので、主LLM・調停の書き手・Jev が読み、Jev の文は調停の記録として DB に残る
-        （本人「DBに記録したりJevの判断には必要」・2026-12-13）。ログには出さない。
+        一言は話し手の欄（`generator._present_ctx`）に添えるので、主LLM・調停の書き手・Jev が読み、Jev の文は調停の記録として
+        DB に残る（本人「DBに記録したりJevの判断には必要」）。市区町村のコードは天気の道具に渡す。ログには出さない。
         """
         if not self._req_device():
-            return ""
-        return str(getattr(self.__dict__.get("_req"), "place", "") or "")
+            return None
+        got = getattr(self.__dict__.get("_req"), "place", None)
+        return got if isinstance(got, Where) else None
 
     def _device_speaker(self) -> "tuple[str | None, str] | None":
         """端末の求めの話者（人物 id と呼び名）。家の求めなら None（端-b 段 1-ろ-3・b3）。
@@ -7793,7 +7799,7 @@ class InformationProcessing:
             # 会話の要約は裏で書くので、書き手と顔ぶれは閉じる前のいまの求めで決める（端末の話者は閉じる所で外す・端-b 段 1-ろ-3）。
             perspective = agent._conversation_perspective()
             self._req.speaker = None
-            self._req.place = ""
+            self._req.place = None
             self._req.request_id = None
             await self._to_state("request_closed")  # 頭は何もしていない、耳は聞く（環-aw）
             self._req.live_version_id = None

@@ -145,7 +145,7 @@ def test_the_loop_passes_the_owner_to_its_window_listener():
 # ── 端末の口 ──────────────────────────────────────────────────────────────
 
 
-async def _noop(device, text, speaker, place=""):
+async def _noop(device, text, speaker, place=None):
     return None
 
 

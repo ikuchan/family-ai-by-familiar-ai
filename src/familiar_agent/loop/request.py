@@ -23,6 +23,8 @@
 
 from __future__ import annotations
 
+from ..core.device_place import Where
+
 import time
 import uuid
 from datetime import datetime
@@ -139,9 +141,10 @@ class Request:
     # 端末の求めの話者（端-b 段 1-ろ-3・b3）。（人物 id、呼び名）で、家族に当たらなければ (None, "")。求めの始めに 1 回だけ引き、
     # 求めが閉じたら None に戻す（閉じたあとの家の言葉を端末の話者のものにしない）。家の求めでは None。家の話者の状態には書かない。
     speaker: "tuple[str | None, str] | None" = None
-    # 端末が添えた居場所の一言（`core/device_place.note`・2026-12-13 本人「聞いてる人は今「」にいる、という説明でいい」）。
-    # 求めの始めに入れ、家の求めでは空。話し手の欄に添え（主LLM・調停の書き手・Jev）、調停の記録として DB に残る。ログには出さない。
-    place: str = ""
+    # 端末が添えた居場所（`core/device_place.Where`・一言と市区町村のコード・2026-12-13 本人の決定）。求めの始めに入れ、
+    # 家の求めでは None。一言は話し手の欄に添え（主LLM・調停の書き手・Jev。調停の記録として DB に残る）、コードは天気の道具に
+    # 渡す。緯度経度は持たない。ログには出さない。求めが閉じたら None に戻す。
+    place: "Where | None" = None
     # 端末へ、この求めが閉じたと知らせたか（出-es 第 5 段）。閉じたを送る 3 つの道（閉じる所・閉じる所に届かなかった
     # `_hear_again`・打ち切り）は、`_closing_device` でこれを見て立てる。端末は閉じたが届くと返事を待つのをやめ、預かった
     # 頼み（音楽）を渡すので、1 つの求めに 2 度送らない。端末の名前と一緒に、求めの始めに戻す。

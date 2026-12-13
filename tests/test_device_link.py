@@ -30,7 +30,7 @@ class _Pushes:
         self.calls: list = []
         self.block = block
 
-    async def __call__(self, device: str, text: str, speaker: str, place: str = "") -> None:
+    async def __call__(self, device: str, text: str, speaker: str, place=None) -> None:
         self.calls.append((device, text, speaker))
         if self.block:
             await asyncio.Event().wait()  # 最初の反復が終わらない入口
@@ -280,7 +280,12 @@ def test_a_device_word_goes_straight_to_the_entrance_without_reading_home_comman
     asyncio.run(a.push_device_utterance("tab", "[パパ] おはよう", ""))
     calls = a._info_processing.push_utterance.await_args_list
     assert [c.args[0] for c in calls] == ["/speaker パパ", "[パパ] おはよう"]
-    assert calls[0].kwargs == {"source": "device", "device": "tab", "speaker": "ママ", "place": ""}
+    assert calls[0].kwargs == {
+        "source": "device",
+        "device": "tab",
+        "speaker": "ママ",
+        "place": None,
+    }
     a.set_speaker.assert_not_called()
 
 

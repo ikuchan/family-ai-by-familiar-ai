@@ -93,6 +93,7 @@ _TRUNCATE_TABLES = [
     "agent_state",
     # 平均中心化の mu。残ると次のテストの問いが中心化されて向きが変わる（環-ag）。
     "embedding_means",
+    "geo_places",  # 端末の居場所の市区町村（083）
 ]
 
 

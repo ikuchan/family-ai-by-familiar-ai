@@ -10,6 +10,7 @@ import asyncio
 from datetime import date
 
 from familiar_agent.core import weather_sources as ws
+from familiar_agent.core.device_place import Town
 from familiar_agent.tools.weather import WeatherTool
 
 TODAY = date(2026, 12, 7)
@@ -251,3 +252,115 @@ def test_the_loop_runs_the_tool_and_returns_a_completion():
 def test_the_loop_reports_a_failure_when_both_sources_are_down():
     t = _loop_runs(_tool(fail=("wn", "jma")))
     assert (t.kind, t.failed) == ("完了", True)
+
+
+# ── 端末から話しているときは、聞いている人がいま居る場所の天気（2026-12-13 本人「はい」）──────────────────
+
+AWAY = "09901"  # 試験の地域の一覧にある地点を、端末の居場所として渡す（家の ME.md とは別の名前で確かめる）
+
+
+def test_an_away_city_is_read_and_named_as_not_home():
+    text, ok = asyncio.run(_tool(me="").call(town=Town(AWAY, "架空県架空市")))
+    assert ok and "気象庁（11時発表）" in text
+    # どこの天気かを頭に書く（道具の説明は「家のあたり」なので、書かなければ家の天気と読まれる）
+    assert (
+        text.splitlines()[0]
+        == "【地点】聞いている人がいま居る「架空県架空市」のあたり（家ではない）"
+    )
+
+
+def test_home_weather_has_no_away_label():
+    text, ok = asyncio.run(_tool().call())
+    assert ok and "【地点】" not in text
+
+
+def _spy():
+    seen: list = []
+
+    class Spy:
+        async def call(self, **kw):
+            seen.append(kw)
+            return "晴れ", True
+
+    return Spy(), seen
+
+
+def test_the_loop_reads_the_weather_where_the_device_listener_is():
+    from familiar_agent.core.device_place import where
+
+    tool, seen = _spy()
+    place = where(in_car=True, town=Town(AWAY, "架空県架空市"))
+
+    from familiar_agent.loop.event_loop import InformationProcessing, Lookup
+    from tests.test_event_loop import _agent
+
+    def run(device: str):
+        ip = InformationProcessing(_agent(stream_returns=[]))
+        ip._agent._weather_tool = tool
+        ip._req.device, ip._req.place = device, place
+
+        async def go():
+            ip._req.lookups.append(
+                Lookup(index=1, action="get_weather", query="天気予報を見る", generation=0)
+            )
+            await ip._run_lookup_body("get_weather", {}, "天気予報を見る", None, 1)
+            await ip.close()
+
+        asyncio.run(go())
+
+    run("tablet-1")
+    run("")  # 家の求めは、居場所が残っていても家の天気
+    assert seen == [{"town": Town(AWAY, "架空県架空市")}, {}]
+
+
+def test_a_ward_or_split_town_finds_its_jma_area():
+    """国土地理院のコードは政令市の区まで細かいが、気象庁の一覧は市（北部・南部など）で持つ（見直しの指摘・2026-12-13）。"""
+    areas = {
+        "class20s": {
+            "9910011": {"name": "架空市北部", "parent": "099011"},
+            "9920001": {"name": "架空町東", "parent": "099011"},
+        },
+        "class15s": {"099011": {"parent": "099010"}},
+        "class10s": {"099010": {"parent": "099000"}},
+    }
+    want = ws.Area(office="099000", class10="099010")
+    assert (
+        ws.jma_area_of(areas, "99104", "99100") == want
+    )  # 政令市の区は親の市のコードで（北部の行の頭）
+    assert ws.jma_area_of(areas, "99200") == want  # 分かれた町はコードの頭で
+    assert ws.jma_area_of(areas, "99104") is None  # 親が無ければ引かない（名前では突き合わせない）
+    assert ws.jma_area_of(areas, "99300", "99400") is None
+
+
+def test_the_home_city_from_a_device_is_home_weather():
+    """端末の人が家に居れば、家の天気として返す（「家ではない」と書かない・見直しの指摘）。"""
+    text, ok = asyncio.run(_tool().call(town=Town("09901", "架空県架空市")))
+    assert ok and "【地点】" not in text
+    # 家が政令市（市のコード）で、端末の人がその区に居るときも家（国土地理院は区のコードを返す）
+    text, ok = asyncio.run(_tool().call(town=Town("09904", "架空県架空市中区", "09901")))
+    assert ok and "【地点】" not in text
+
+
+def test_an_away_failure_does_not_log_where_it_was(caplog):
+    import logging
+
+    async def broken(url):
+        raise OSError(f"つながらない {url}")  # 外の口の誤りの文は、送った URL（地点のコード）を含む
+
+    caplog.set_level(logging.WARNING)
+    tool = WeatherTool(me_md=lambda: "", today=lambda: TODAY, fetch_json=broken, fetch_text=broken)
+    _text, ok = asyncio.run(tool.call(town=Town("09901", "架空県架空市")))
+    assert not ok and "09901" not in caplog.text and "OSError" in caplog.text
+
+
+def test_a_city_split_across_two_areas_is_not_guessed():
+    """コードの頭が同じ行が、別の一次細分区域にまたがるなら、最初の行で決めない（東部と西部を取り違える・見直しの指摘）。"""
+    areas = {
+        "class20s": {
+            "9910001": {"name": "架空市東部", "parent": "099011"},
+            "9910002": {"name": "架空市西部", "parent": "099021"},
+        },
+        "class15s": {"099011": {"parent": "099010"}, "099021": {"parent": "099020"}},
+        "class10s": {"099010": {"parent": "099000"}, "099020": {"parent": "099000"}},
+    }
+    assert ws.jma_area_of(areas, "99104", "99100") is None

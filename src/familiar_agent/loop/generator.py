@@ -41,8 +41,8 @@ def _present_ctx(agent, *, place: bool = True) -> str:
         # 端末が添えた居場所（2026-12-13）も添える。主LLM・調停の書き手・Jev が読み、Jev の文は調停の記録として DB に残る
         # （本人「DBに記録したりJevの判断には必要」）。
         # 入口と宛先の判定（届いた言葉を判定する）は `place=False` で呼ぶ（いまの求めの居場所を、家の声に添えない）。
-        note = ip._device_place() if ip is not None and place else ""
-        where = f'\n(place :note "{note}")' if note else ""
+        got = ip._device_place() if ip is not None and place else None
+        where = f'\n(place :note "{got.note}")' if got is not None else ""
         if device[1]:
             return (
                 f'(present :speaker "{device[1]}" '

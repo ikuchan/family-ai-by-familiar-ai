@@ -17,6 +17,7 @@ from typing import Any
 import aiohttp
 
 from ..core import weather_sources as ws
+from ..core.device_place import Town
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,8 @@ TOOL_DEFINITIONS: "list[dict[str, Any]]" = [
         "name": "get_weather",
         "description": (
             "家のあたりの天気予報を、気象庁とウェザーニュースの 2 つから取る（今日と明日の天気・最高と最低の気温・"
-            "降水確率）。天気・気温・雨・傘を尋ねられたら、検索ではなくこれを使う。"
+            "降水確率）。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
+            "天気・気温・雨・傘を尋ねられたら、検索ではなくこれを使う。"
         ),
         "input_schema": {"type": "object", "properties": {}},
     },
@@ -60,14 +62,22 @@ class WeatherTool:
             return []
         return [dict(d) for d in TOOL_DEFINITIONS]
 
-    async def call(self) -> "tuple[str, bool]":
-        """（返りの文, 読めたか）。2 つとも読めなければ偽。"""
-        city = ws.city_code_of(self._me_md())
+    async def call(self, *, town: "Town | None" = None) -> "tuple[str, bool]":
+        """（返りの文, 読めたか）。2 つとも読めなければ偽。
+
+        `town`：端末から話している人がいま居る市区町村（2026-12-13 本人「はい」）。家と別の市区町村ならそこの天気を引き、返りの
+        頭に「家ではない」と書く（道具の説明は「家のあたり」なので、書かなければ家の天気と読まれる）。家と同じ市区町村（政令市の
+        区なら親の市も見る）なら家の天気として返す（端末の人が家に居るとき「家ではない」と書かない）。
+        """
+        home = ws.city_code_of(self._me_md())
+        at_home = town is not None and bool(home) and home in (town.city, town.parent)
+        away = town if town and town.name and not at_home else None
+        city = away.city if away else home
         if not city:
             logger.warning("天気：ME.md に天気のページが無いので、地点が分からない")
             return "家の地点が分からない（ME.md に天気のページが無い）", False
         started = time.monotonic()
-        jma, wn = await asyncio.gather(self._jma(city), self._wn(city))
+        jma, wn = await asyncio.gather(self._jma(city, away), self._wn(city, away))
         logger.info(
             "天気：読んだ（気象庁 %d 日・ウェザーニュース %d 日・%.1f 秒）",
             len(jma[1]),
@@ -76,28 +86,40 @@ class WeatherTool:
         )
         if not jma[1] and not wn:
             return "天気予報を読めなかった（気象庁もウェザーニュースも）", False
-        return ws.summary(jma, wn), True
+        body = ws.summary(jma, wn)
+        if away is None:
+            return body, True
+        return f"【地点】聞いている人がいま居る「{away.name}」のあたり（家ではない）\n{body}", True
 
-    async def _jma(self, city: str) -> "tuple[str, list[ws.Day]]":
+    async def _jma(self, city: str, away: "Town | None" = None) -> "tuple[str, list[ws.Day]]":
+        """`away` は家の外の市区町村（家なら None）。"""
         try:
             if self._areas is None:
                 self._areas = await self._fetch_json(ws.JMA_AREA_URL)
-            area = ws.jma_area_of(self._areas or {}, city)
+            area = ws.jma_area_of(self._areas or {}, city, away.parent if away else "")
             if area is None:
                 logger.warning("天気：気象庁の地域の一覧で地点を引けなかった")
                 return "", []
             forecast = await self._fetch_json(ws.JMA_FORECAST_URL.format(office=area.office))
             return ws.jma_days(forecast, area, self._today())
-        except Exception:  # noqa: BLE001 読めなければその予報元を「読めなかった」とする
-            logger.warning("天気：気象庁を読めなかった", exc_info=True)
+        except Exception as e:  # noqa: BLE001 読めなければその予報元を「読めなかった」とする
+            _warn("気象庁", e, away is not None)
             return "", []
 
-    async def _wn(self, city: str) -> "list[ws.Day]":
+    async def _wn(self, city: str, away: "Town | None" = None) -> "list[ws.Day]":
         try:
             return ws.wn_days(await self._fetch_text(ws.WN_URL.format(city=city)))
-        except Exception:  # noqa: BLE001
-            logger.warning("天気：ウェザーニュースを読めなかった", exc_info=True)
+        except Exception as e:  # noqa: BLE001
+            _warn("ウェザーニュース", e, away is not None)
             return []
+
+
+def _warn(source: str, e: Exception, away: bool) -> None:
+    """読めなかったことを残す。家の外の地点なら、誤りの文（送った URL に地点のコードが入る）を出さず型だけにする。"""
+    if away:
+        logger.warning("天気：%sを読めなかった（家の外の地点・%s）", source, type(e).__name__)
+    else:
+        logger.warning("天気：%sを読めなかった", source, exc_info=e)
 
 
 async def _get_json(url: str) -> Any:

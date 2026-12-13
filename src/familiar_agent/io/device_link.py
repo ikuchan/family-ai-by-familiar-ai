@@ -42,12 +42,17 @@ from typing import Any, AsyncGenerator, Awaitable, Callable, Coroutine
 from aiohttp import WSMsgType, web
 
 from ..core import device_place
+from . import reverse_geo
 from ..core.redact import chars, tag
 
 logger = logging.getLogger(__name__)
 
 #: 入口：`push(端末の名前, 言葉, 押した話者)`。
-Push = Callable[[str, str, str, str], Coroutine[Any, Any, Any]]  # (端末, 言葉, 話者, 居場所の一言)
+Push = Callable[
+    [str, str, str, "device_place.Where | None"], Coroutine[Any, Any, Any]
+]  # (端末, 言葉, 話者, 居場所)
+#: 緯度経度 → 市区町村。引けなければ None（`io/reverse_geo.Locator`）。
+Locate = Callable[[float, float], Awaitable["device_place.Town | None"]]
 #: 返事の声の合成：声にする字から、生の音（`PCM_RATE`・16 bit・1 ch）を届いたそばから返す（家と同じ合成・端-c c5）。
 Synth = Callable[[str], AsyncGenerator[bytes, None]]
 #: 生の音を縮める（WebM に入れた Opus）。
@@ -219,8 +224,13 @@ class DeviceLink:
         speakers: "Callable[[], list[str]]" = list,
         synth: "Synth | None" = None,
         encode: Encode = ffmpeg_opus,
+        locate: "Locate | None" = None,
     ) -> None:
         self._push = push
+        # 端末が添えた緯度経度から市区町村を引く口（2026-12-13）。試験は偽を渡す（外へつながない）
+        self._locate: Locate = locate or reverse_geo.Locator()
+        #: 端末の名前ごとの、居場所を引く順番（引くあいだに、あとの言葉が先に入口へ入らないように）
+        self._locating: dict[str, asyncio.Lock] = {}
         self._voice = {"model": voice.get("model", ""), "voice": voice.get("voice", "")}
         # つなぐたびに読む（/reload で読み直した ME.md・FAMILY.md も伝わる）
         self._names = names  # パジュの呼び名（端末が名前を呼ぶ合図に使う）
@@ -479,8 +489,8 @@ class DeviceLink:
         voice = data.get("reply_voice")
         text = data.get("text")
         speaker = data.get("speaker")
-        # 居場所（地名と車の中・2026-12-13）。崩れていれば居場所だけ捨てる。一言はログに出さない
-        place = device_place.note(data.get("place"))
+        # 居場所（緯度経度と車の中・2026-12-13）。崩れていれば居場所だけ捨てる。ログに出さない
+        place = data.get("place")
         text = text.strip() if isinstance(text, str) else ""
         speaker = speaker.strip() if isinstance(speaker, str) else ""
         if not text or len(text) > self._max_chars or len(speaker) > _NAME_MAX:
@@ -501,10 +511,20 @@ class DeviceLink:
         link.hush()
         self._pending[device] = self._pending.get(device, 0) + 1
         task: asyncio.Task = asyncio.get_running_loop().create_task(
-            self._push(device, text, speaker, place)
+            self._locate_then_push(device, text, speaker, place)
         )
         self._pushes.add(task)
         task.add_done_callback(lambda t: self._done(device, t))
+
+    async def _locate_then_push(self, device: str, text: str, speaker: str, raw: object) -> Any:
+        """居場所を引いてから入口へ流す。同じ端末の言葉は受けた順に引く（居場所の無い言葉も順番を待つ）。"""
+        lock = self._locating.setdefault(device, asyncio.Lock())
+        async with lock:
+            car = device_place.in_car(raw)
+            at = device_place.coords(raw)
+            town = await self._locate(*at) if at is not None else None
+            where = device_place.where(in_car=car, town=town)
+        return await self._push(device, text, speaker, where)
 
     def _done(self, device: str, task: asyncio.Task) -> None:
         left = self._pending.get(device, 1) - 1

@@ -24,6 +24,7 @@ import aiohttp
 from familiar_agent.core.device_clock import clock_order
 from familiar_agent.core.silence_rules import names_me
 from familiar_agent.core.wake_strictness import is_name_only, is_name_repeat
+from familiar_agent.core.device_place import Town
 from familiar_agent.io.device_link import DeviceLink
 
 WIRE = json.loads((Path(__file__).parent / "data" / "device_wire.json").read_text("utf-8"))
@@ -32,7 +33,17 @@ _NOW = datetime(2026, 11, 26, 6, 0, tzinfo=timezone(timedelta(hours=9)))
 
 
 def _run(body, push=None):
-    async def noop(device, text, speaker, place=""):
+    async def noop(device, text, speaker, place=None):
+        return None
+
+    async def locate(lat, lon):
+        # 見本の緯度経度（公の地点）を、見本どおりの市区町村にする（外へつながない）
+        for s in WIRE["to_machine"]:
+            if "located" in s and (round(s["place"]["lat"], 3), round(s["place"]["lon"], 3)) == (
+                lat,
+                lon,
+            ):
+                return Town(*s["located"])
         return None
 
     async def go():
@@ -43,6 +54,7 @@ def _run(body, push=None):
             port=0,
             names=lambda: WIRE["names"],
             speakers=lambda: ["ママ", "パパ"],
+            locate=locate,
         )
         assert await link.start()
         try:
@@ -117,8 +129,11 @@ def test_what_the_app_sends_is_taken_as_words_and_speaker():
         await asyncio.wait_for(done.wait(), 2.0)
 
     _run(body, push)
-    # 居場所（地名と車の中・2026-12-13）は、機体で一言にしてから入口へ渡す。添えていなければ空
-    assert got == [(TAB, s["text"], s["speaker"], s.get("note", "")) for s in WIRE["to_machine"]]
+    # 居場所（緯度経度と車の中・2026-12-13）は、機体で市区町村を引き、一言にしてから入口へ渡す。添えていなければ None
+    assert [(d, t, sp, p.note if p else "") for d, t, sp, p in got] == [
+        (TAB, s["text"], s["speaker"], s.get("note", "")) for s in WIRE["to_machine"]
+    ]
+    assert [p.town.city if p.town else "" for _d, _t, _sp, p in got if p] == ["13101", ""]
     # アプリが打たれた字（typed）から落とす空白は、機体の端末の口が落とす空白と同じ
     assert all(s["typed"].strip() == s["text"] for s in WIRE["to_machine"])
 
@@ -170,7 +185,7 @@ def test_the_reply_voice_is_the_shared_sample_letter_for_letter():
     async def encode(raw):
         return b"\x1aE\xdf\xa3"
 
-    async def push(device, text, speaker, place=""):
+    async def push(device, text, speaker, place=None):
         return None
 
     async def go():

@@ -52,16 +52,30 @@ def city_code_of(me_md: str) -> str:
     return city.group(1).zfill(5) if city else ""
 
 
-def jma_area_of(areas: "dict[str, Any]", city: str) -> "Area | None":
-    """地域の一覧（`area.json`）で、市区町村のコードから府県予報区と一次細分区域を引く。引けなければ None。"""
+def _area_of(areas: "dict[str, Any]", c20: "dict[str, Any]") -> "Area":
+    c10 = areas["class15s"][c20["parent"]]["parent"]
+    return Area(office=str(areas["class10s"][c10]["parent"]), class10=str(c10))
+
+
+def jma_area_of(areas: "dict[str, Any]", city: str, parent: str = "") -> "Area | None":
+    """地域の一覧（`area.json`）で、市区町村のコードから府県予報区と一次細分区域を引く。引けなければ None。
+
+    `parent` は政令市の区の親の市のコード（端末の居場所・`core/device_place.Town`）。国土地理院は政令市では区のコードを返すが、
+    気象庁の一覧は政令市の区や分かれた町を持たない（「横浜市北部」のように市の中を分けて持つ）。そこでコードごとに（区、親の
+    市の順）、一覧の行そのもの、無ければコードの頭が同じ行で引く。頭が同じ行が別の一次細分区域にまたがるなら決めない（東部と
+    西部を取り違えるため。気象庁は読まず、もう 1 つの予報元で答える）。
+    """
     try:
-        c20 = areas["class20s"][f"{city}00"]
-        c15 = areas["class15s"][c20["parent"]]
-        c10 = c15["parent"]
-        office = areas["class10s"][c10]["parent"]
+        c20s = areas["class20s"]
+        for code in (c for c in (city, parent) if c):
+            if f"{code}00" in c20s:
+                return _area_of(areas, c20s[f"{code}00"])
+            found = {_area_of(areas, c20) for key, c20 in c20s.items() if key.startswith(code)}
+            if found:
+                return found.pop() if len(found) == 1 else None
     except (KeyError, TypeError):
         return None
-    return Area(office=str(office), class10=str(c10))
+    return None
 
 
 def _day_of(stamp: str) -> date:

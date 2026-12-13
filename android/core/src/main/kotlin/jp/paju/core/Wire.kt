@@ -57,19 +57,17 @@ enum class ReplyVoice(val wire: String?) {
 }
 
 /**
- * 聞いている人の居場所（2026-12-13 本人・g-bowl の依頼）。使い手が持たせると、送る言葉に添える。`name` は地名（端末で
- * 緯度経度から引いた町の名前など）、`inCar` は車の中か。緯度経度は機体へ送らない。機体は「聞いている人はいま「…」にいる」と
- * して、その言葉の求めのあいだだけ答えの参考にする（ログにも記憶にも残さない）。
+ * 聞いている人の居場所（2026-12-13 本人「端末から緯度経度だけ送らせて、必要なら市町村名を取り出せばいい」・g-bowl の依頼）。
+ * 使い手が持たせると、送る言葉に添える。`lat`・`lon` は緯度経度（GPS が古ければ null）、`inCar` は車の中か。地名にするのは
+ * 機体（市区町村の名前を引き、「聞いている人はいま「…」にいる」として、その言葉の求めのあいだだけ答えの参考にし、天気もその
+ * 市区町村で引く）。
  */
-data class Place(val name: String? = null, val inCar: Boolean = false)
+data class Place(val lat: Double? = null, val lon: Double? = null, val inCar: Boolean = false)
 
 /** 端末の口の字の読み書き。上限は機体の `io/device_link.py` と同じ。 */
 object Wire {
     const val TEXT_MAX = 2000
     const val NAME_MAX = 32
-
-    /** 地名の長さの上限（機体の `core/device_place.NAME_MAX` と同じ）。超えれば地名を添えない。 */
-    const val PLACE_MAX = 40
 
     /** 機体の字を読む。読めない字・知らない種類は null（機体と同じく捨てる）。 */
     fun decode(raw: String): FromMachine? {
@@ -128,8 +126,8 @@ object Wire {
 
     /**
      * 言葉と押した話者を、機体へ送る字にする。機体が捨てる言葉（空・長すぎる）は null。返事の声を頼むなら `reply_voice` を
-     * 添える（頼まなければ、いままでと同じ字）。居場所（[Place]）があれば `place` を添える。地名が空か長すぎれば地名を
-     * 落とし、車の中でもなければ `place` ごと添えない。
+     * 添える（頼まなければ、いままでと同じ字）。居場所（[Place]）があれば `place` を添える。緯度経度が範囲の外か片方だけ
+     * なら位置を落とし、車の中でもなければ `place` ごと添えない（機体も同じく検める）。
      */
     fun encodeSay(text: String, speaker: String, voice: ReplyVoice = ReplyVoice.OFF, place: Place? = null): String? {
         val t = text.trim(::isPySpace)
@@ -141,10 +139,11 @@ object Wire {
 
     private fun placeOf(place: Place?): String {
         if (place == null) return ""
-        val name = place.name?.trim(::isPySpace)?.takeIf { it.isNotEmpty() && letters(it) <= PLACE_MAX }
-        if (name == null && !place.inCar) return ""
-        val named = name?.let { ""","name":${Json.quote(it)}""" } ?: ""
-        return ""","place":{"in_car":${place.inCar}$named}"""
+        val lat = place.lat?.takeIf { it.isFinite() && it in -90.0..90.0 }
+        val lon = place.lon?.takeIf { it.isFinite() && it in -180.0..180.0 }
+        val at = if (lat != null && lon != null) ""","lat":$lat,"lon":$lon""" else ""
+        if (at.isEmpty() && !place.inCar) return ""
+        return ""","place":{"in_car":${place.inCar}$at}"""
     }
 
     /** 範囲の中の整数（Json の数は Double で届く）。時計アプリが受ける範囲（Android の AlarmClock）の外は null。 */

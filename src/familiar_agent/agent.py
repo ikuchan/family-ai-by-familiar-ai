@@ -43,6 +43,7 @@ from .recognition.visual_encoder import VisualEncoder
 from .store.pose_norms import PoseNormStore
 from .tools.stt import STTTool
 from .core.confirm_state import PendingConfirm
+from .core.device_place import Where
 from .tools.alarm import AlarmTool
 from .tools.print_tool import PrintTool
 from .tools.football import FootballTool
@@ -1336,6 +1337,7 @@ class EmbodiedAgent:
         cfg = getattr(self, "_device_link_config", None)
         if cfg is None or getattr(self, "_device_link", None) is not None:
             return
+        from .io import reverse_geo
         from .io.device_link import DeviceLink
 
         from .loop.rest_fold import family_call_names_of
@@ -1351,6 +1353,8 @@ class EmbodiedAgent:
             names=lambda: list(self.config.agent_names),
             speakers=lambda: list(family_call_names_of(self)),  # 話者のボタン（端-c c2）
             synth=self._voice_for_device,  # 頼んだ端末への返事の声（端-c c5）
+            # 端末の居場所の市区町村を引き、DB に覚える（2026-12-13 本人「キャッシュ持ってください」）
+            locate=reverse_geo.Locator(store=self._geo_place_store),
         )
         try:
             opened = await link.start()
@@ -1371,7 +1375,7 @@ class EmbodiedAgent:
             await link.close()
 
     async def push_device_utterance(
-        self, device: str, text: str, speaker: str, place: str = ""
+        self, device: str, text: str, speaker: str, place: "Where | None" = None
     ) -> str:
         """端末の言葉を入口へ流す（端-b 段 1-ろ-4）。家の命令（`/speaker`・`[名前]`）は読まない（端末の話者は押した話者・b3）。"""
         self._ensure_event_loop()
@@ -1799,6 +1803,13 @@ class EmbodiedAgent:
         target = (m.group(1) or "").strip(" \t　・") or "all"
         text, _ok = await self._stopwatch_tool.call("stop_stopwatch", {"id": target})
         return text
+
+    def _geo_place_store(self):
+        """`GeoPlaceStore`（共有接続・端末の居場所の市区町村を覚える）。"""
+        from .db import get_db
+        from .store.geo_places import GeoPlaceStore
+
+        return GeoPlaceStore(get_db().conn())
 
     def _stopwatch_store(self):
         """`StopwatchStore`（共有接続・`db.lock` の外で短く使う）。"""

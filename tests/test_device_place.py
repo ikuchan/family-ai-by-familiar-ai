@@ -1,66 +1,113 @@
-"""端末が言葉に添えた居場所（地名と車の中）を、その求めのあいだだけ主LLM と調停の書き手に渡す（2026-12-13 本人
-「聞かれたことを答える時の参考にしてください。聞いてる人は今「」にいる、という説明でいい」・g-bowl の依頼）。
+"""端末が言葉に添えた居場所（緯度経度と車の中）を、その求めのあいだだけ答えの参考にし、天気もその場所で引く。
 
-- 端末は `say` に `place`（`name`＝地名・`in_car`＝車の中）を添える。地名にするのは端末で、緯度経度は送らない。
-- 機体は検めて一言にする（`core/device_place.note`）。地名は短く、引用符・改行・制御文字を落とす。形が崩れていれば
-  居場所だけを捨てる（言葉は受ける）。
-- 一言は求めが持ち（`Request.place`）、端末の求めのあいだだけ読む。家の求めでは読まない。
-- 話し手の欄に添えるので、主LLM・調停の書き手・Jev が読む。Jev の文は調停の記録として DB に残る（本人「DBに記録したり
-  Jevの判断には必要」・2026-12-13）。ログには出さない。
+2026-12-13 本人「聞かれたことを答える時の参考にしてください。聞いてる人は今「」にいる、という説明でいい」「DBに記録したり
+Jevの判断には必要」「端末から緯度経度だけ送らせて、必要なら市町村名を取り出せばいい」・g-bowl の依頼。
+
+- 端末は `say` に `place`（`lat`・`lon`・`in_car`）を添える。機体は検めて（有限の数で範囲の中・真偽でない）丸め、国土地理院で
+  市区町村のコードと名前を引く（`io/reverse_geo`）。形が崩れていれば居場所だけを捨てる（言葉は受ける）。
+- 一言（「聞いている人はいま「…」にいる」）とコードを求めが持ち（`Request.place`）、端末の求めのあいだだけ読む。
+- 一言は話し手の欄に添える（主LLM・調停の書き手・Jev。Jev の文は調停の記録として DB に残る）。入口と宛先の判定には添えない。
+  コードは天気の道具に渡す。
+- 緯度経度はログにも DB にも残さない（一言には市区町村名だけ）。
 """
 
 from __future__ import annotations
 
+import asyncio
+import math
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from familiar_agent.core import device_place
+from familiar_agent.core.device_place import Town
 
-# 作った地名（実在の地名・座標は書かない）
-TOWN = "みどり町"
+# 公の地点（東京駅のあたり）。家族の居場所は書かない
+LAT, LON = 35.6812, 139.7671
+CITY, NAME = "13101", "東京都千代田区"
+TOWN = Town(CITY, NAME)
 
 
 @pytest.mark.parametrize(
     ("raw", "want"),
     [
-        (
-            {"name": TOWN, "in_car": True},
-            f"聞いている人はいま「{TOWN}」にいる（車の中）。聞かれたことに答えるときの参考にする",
-        ),
-        (
-            {"name": TOWN},
-            f"聞いている人はいま「{TOWN}」にいる。聞かれたことに答えるときの参考にする",
-        ),
-        ({"in_car": True}, "聞いている人はいま車の中にいる。聞かれたことに答えるときの参考にする"),
-        ({"name": "", "in_car": False}, ""),
-        (None, ""),
-        ("みどり町", ""),
-        (["x"], ""),
-        ({"name": 3, "in_car": "yes"}, ""),
+        ({"lat": LAT, "lon": LON, "in_car": True}, (35.681, 139.767)),
+        ({"lat": -90, "lon": 180}, (-90.0, 180.0)),
+        ({"lat": 91, "lon": LON}, None),
+        ({"lat": LAT, "lon": -181}, None),
+        ({"lat": True, "lon": LON}, None),
+        ({"lat": math.nan, "lon": LON}, None),
+        ({"lat": math.inf, "lon": LON}, None),
+        ({"lat": "35.6", "lon": LON}, None),
+        ({"lat": LAT}, None),
+        ({"in_car": True}, None),
+        (None, None),
+        ("x", None),
     ],
 )
-def test_the_place_becomes_one_note(raw, want):
-    assert device_place.note(raw) == want
+def test_coordinates_are_checked_and_rounded(raw, want):
+    """1000 分の 1 度（約 100 m）より細かくは使わない（市区町村を引くのに要らない）。"""
+    assert device_place.coords(raw) == want
 
 
-def test_quotes_newlines_and_controls_are_dropped_from_the_name():
-    got = device_place.note({"name": '「みどり\n町"\x00」', "in_car": False})
-    assert got == f"聞いている人はいま「{TOWN}」にいる。聞かれたことに答えるときの参考にする"
+def test_in_car_must_be_true_itself():
+    assert device_place.in_car({"in_car": True}) is True
+    assert device_place.in_car({"in_car": "yes"}) is False
+    assert device_place.in_car({"in_car": 1}) is False
+    assert device_place.in_car(None) is False
 
 
-def test_a_too_long_name_is_dropped_but_the_car_stays():
-    long = "あ" * (device_place.NAME_MAX + 1)
-    assert device_place.note({"name": long, "in_car": True}) == (
-        "聞いている人はいま車の中にいる。聞かれたことに答えるときの参考にする"
+@pytest.mark.parametrize(
+    ("in_car", "town", "note"),
+    [
+        (
+            True,
+            TOWN,
+            f"聞いている人はいま「{NAME}」にいる（車の中）。聞かれたことに答えるときの参考にする",
+        ),
+        (False, TOWN, f"聞いている人はいま「{NAME}」にいる。聞かれたことに答えるときの参考にする"),
+        (True, None, "聞いている人はいま車の中にいる。聞かれたことに答えるときの参考にする"),
+    ],
+)
+def test_the_place_becomes_one_note_and_a_town(in_car, town, note):
+    got = device_place.where(in_car=in_car, town=town)
+    assert got is not None and got.note == note and got.town == town
+
+
+def test_nothing_known_is_no_place():
+    assert device_place.where(in_car=False, town=None) is None
+    # 名前が引けなければ市区町村も使わない（どこの天気か言えない）
+    assert device_place.where(in_car=True, town=Town(CITY, "")) == device_place.where(
+        in_car=True, town=None
     )
-    assert device_place.note({"name": long}) == ""
+
+
+def test_the_municipality_table_is_read_by_code_with_the_parent_city():
+    table = (
+        "GSI.MUNI_ARRAY = {};\n"
+        "GSI.MUNI_ARRAY[\"13101\"] = '13,東京都,13101,千代田区';\n"
+        "GSI.MUNI_ARRAY[\"14100\"] = '14,神奈川県,14100,横浜市';\n"
+        "GSI.MUNI_ARRAY[\"14104\"] = '14,神奈川県,14104,横浜市　中区';\n"
+        "GSI.MUNI_ARRAY[\"1395\"] = '1,北海道,1395,ニセコ町';\n"
+    )
+    names = device_place.municipalities(table)
+    assert names["13101"] == Town("13101", "東京都千代田区")
+    # 政令市の区は全角の空白を落とし、親の市のコードを付ける（家の地点と気象庁の一覧は市で持つことがある）
+    assert names["14104"] == Town("14104", "神奈川県横浜市中区", "14100")
+    assert names["01395"] == Town(
+        "01395", "北海道ニセコ町"
+    )  # 北海道は頭の 0 が無いので、5 桁にそろえる
+    assert device_place.municipalities("形の違う字") == {}
 
 
 # ── 求めが持ち、話し手の欄に添える ─────────────────────────────────────────────
 
-NOTE = device_place.note({"name": TOWN, "in_car": True})
+WHERE = device_place.where(in_car=True, town=TOWN)
+assert WHERE is not None
+NOTE = WHERE.note
 
 
-def _ip_with(place: str, *, device: bool):
+def _ip_with(place, *, device: bool):
     from tests.test_device_speaker_is_the_requests import TAB, _agent
 
     a, ip = _agent()
@@ -74,22 +121,20 @@ def _ip_with(place: str, *, device: bool):
 def test_the_place_is_read_only_in_a_device_request():
     from familiar_agent.loop.generator import _present_ctx
 
-    a, ip = _ip_with(NOTE, device=True)
-    assert ip._device_place() == NOTE
+    a, ip = _ip_with(WHERE, device=True)
+    assert ip._device_place() == WHERE
     assert NOTE in _present_ctx(a)  # 話し手の欄（主LLM・調停の書き手・Jev が読む）に添える
-    a, ip = _ip_with(NOTE, device=False)
-    assert ip._device_place() == "" and NOTE not in _present_ctx(a)
+    assert str(LAT)[:5] not in _present_ctx(a)  # 緯度経度は書かない
+    a, ip = _ip_with(WHERE, device=False)
+    assert ip._device_place() is None and NOTE not in _present_ctx(a)
 
 
 def test_the_writer_and_jev_both_get_the_place():
     """本人「DBに記録したりJevの判断には必要」（2026-12-13）。Jev の文は調停の記録として DB に残る。"""
-    import asyncio
-    from unittest.mock import AsyncMock, MagicMock
-
     from familiar_agent.loop.arbiter import Arbiter, ArbiterInput
     from familiar_agent.loop.generator import _present_ctx
 
-    a, ip = _ip_with(NOTE, device=True)
+    a, ip = _ip_with(WHERE, device=True)
     w = MagicMock()
     w.complete = AsyncMock(return_value='{"text": "うん"}')
     inp = ArbiterInput(
@@ -105,47 +150,37 @@ def test_the_writer_and_jev_both_get_the_place():
 
 
 def test_the_request_takes_the_place_from_its_trigger():
-    import asyncio
-
-    from unittest.mock import AsyncMock, MagicMock
-
     from tests.test_device_speaker_is_the_requests import TAB
 
-    a, ip = _ip_with("", device=False)
+    a, ip = _ip_with(None, device=False)
     ip._open_request = AsyncMock()
     ip._write_origin = AsyncMock(return_value="obs-1")
     ip._note_origin = MagicMock()
     ip._confirm_frame = MagicMock(return_value="")
     ip._paju().window_owner_at = MagicMock(return_value=TAB)
-    ip._pending_device, ip._pending_place = TAB, NOTE
+    ip._pending_device, ip._pending_place = TAB, WHERE
     asyncio.run(
         ip._begin_request(kind="発話", text="近くに何がある？", utterance="近くに何がある？")
     )
-    assert ip._req.place == NOTE
-    ip._pending_device, ip._pending_place = "", NOTE  # 家の言葉なら、残っていても持たない
+    assert ip._req.place == WHERE
+    ip._pending_device, ip._pending_place = "", WHERE  # 家の言葉なら、残っていても持たない
     asyncio.run(ip._begin_request(kind="発話", text="やあ", utterance="やあ"))
-    assert ip._req.place == ""
+    assert ip._req.place is None
 
 
 def test_a_request_that_falls_through_drops_the_place():
     """閉じる所に届かずに終わった求め（例外・中断）でも、居場所を外す（見直しの指摘・2026-12-13）。"""
-    import asyncio
-    from unittest.mock import AsyncMock
-
-    a, ip = _ip_with(NOTE, device=True)
+    a, ip = _ip_with(WHERE, device=True)
     ip._to_state = AsyncMock()
     asyncio.run(ip._hear_again())
-    assert ip._req.place == ""
+    assert ip._req.place is None
 
 
 def test_the_gate_judges_do_not_see_the_place_of_the_open_request():
     """入口と宛先の判定は届いた言葉を判定する。いまの端末の求めの居場所を、家の声に添えない（見直しの指摘）。"""
-    import asyncio
-    from unittest.mock import patch
-
     from familiar_agent.loop.event_loop import Trigger
 
-    a, ip = _ip_with(NOTE, device=True)
+    a, ip = _ip_with(WHERE, device=True)
     seen: list = []
 
     async def judge(_jev, **kw):
@@ -156,3 +191,46 @@ def test_the_gate_judges_do_not_see_the_place_of_the_open_request():
     with patch("familiar_agent.loop.event_loop.jev_judges.judge_addressee", judge):
         asyncio.run(ip._ask_addressee(home, recent=""))
     assert seen and NOTE not in seen[0]
+
+
+def test_one_devices_words_reach_the_entrance_in_the_order_they_came():
+    """居場所を引くあいだに、あとの言葉（居場所なし）が先に入口へ入らない（端末ごとに順番を守る）。"""
+    from familiar_agent.io.device_link import DeviceLink
+
+    got: list = []
+
+    async def push(device, text, speaker, place):
+        got.append(text)
+
+    async def slow(lat, lon):
+        await asyncio.sleep(0.05)
+        return TOWN
+
+    async def go():
+        link = DeviceLink(push, {}, host="127.0.0.1", port=0, locate=slow)
+        a = asyncio.ensure_future(
+            link._locate_then_push("t", "一つ目", "", {"lat": LAT, "lon": LON})
+        )
+        b = asyncio.ensure_future(link._locate_then_push("t", "二つ目", "", None))
+        await asyncio.gather(a, b)
+
+    asyncio.run(go())
+    assert got == ["一つ目", "二つ目"]
+
+
+def test_a_device_place_is_turned_into_a_where():
+    from familiar_agent.io.device_link import DeviceLink
+
+    got: list = []
+
+    async def push(device, text, speaker, place):
+        got.append(place)
+
+    async def locate(lat, lon):
+        assert (lat, lon) == (35.681, 139.767)  # 丸めてから引く
+        return TOWN
+
+    link = DeviceLink(push, {}, host="127.0.0.1", port=0, locate=locate)
+    asyncio.run(link._locate_then_push("t", "x", "", {"lat": LAT, "lon": LON, "in_car": True}))
+    asyncio.run(link._locate_then_push("t", "x", "", {"lat": "x", "in_car": False}))
+    assert got == [WHERE, None]
