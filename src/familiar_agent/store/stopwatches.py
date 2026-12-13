@@ -73,7 +73,10 @@ class StopwatchStore:
         return int(n or 0)
 
     def expire(self, *, now: "datetime | None" = None, max_sec: float) -> list[dict]:
-        """寿命（`max_sec`）を超えて動いているものを止め、止めた行を返す（T が毎 tick）。"""
+        """寿命（`max_sec`）以上（ちょうども含む）動いているものを止め、止めた行を返す（T が毎 tick）。
+
+        ちょうど寿命の時刻で止める（`<=`）。`<` に直すと、6 時間ちょうどで止める law（設計方針_ストップウォッチ §4）が崩れる。
+        """
         now = now or datetime.now(timezone.utc)
         with self._cursor() as cur:
             cur.execute(
