@@ -36,7 +36,7 @@ from ..poses import nearest_pose
 from ..scene import extract_entities, read_photo
 from ..store import clock
 from .arbiter import Arbiter, ArbiterInput, Decision as ArbiterDecision
-from ..store.relations import KIND_EXCHANGE, KIND_REVISION
+from ..store.relations import KIND_EXCHANGE, KIND_REACTION, KIND_REVISION
 from ..io.dif import DIF
 from ..voice_guard import get_shared_voice_guard
 from ..core import (
@@ -45,6 +45,7 @@ from ..core import (
     final_version,
     jev_judges,
     parsing,
+    reaction,
     recall_kind,
     unsaid,
 )
@@ -60,7 +61,7 @@ from ..io.oif import MI, Recalled
 from ..person_memory_manager import AGENT_SELF_ID
 from .speech_check import ARRIVED_CHARS, PAST_CHARS, facts_ctx, fit_arrived, past_rows
 from ..core.wake_window import WakeWindow
-from ..core.window_talk import WindowTalk, result_text as _talk_result
+from ..core.window_talk import Turn, WindowTalk, result_text as _talk_result
 from ..backends.types import system_text
 from ..core import skills as skills_mod
 from ..core.music_state import playing as music_playing
@@ -487,6 +488,9 @@ def _waits_for_reply(said: str) -> bool:
 #: 端末の名前の無い言葉を、機体の窓が切れたあとでも前の会話の続きとして受けるのは、切れてから何秒までか（仮・2026-12-12）。
 #: 端末は返事の声を鳴らし終えてから会話を数えるので、声の長さと作る間だけ機体より遅れる。
 DEVICE_LATE_SEC = 30.0
+#: 窓の会話が静かになってから、反応（返事・返事なし・途切れ）を結ぶまでの秒（仮・記-al 段 1・2026-12-13）。端末の続きを
+#: 同じ会話として受ける猶予（`DEVICE_LATE_SEC`）より長くし、猶予の終わり際に届いた続きを返事として結べるようにする。
+SETTLE_QUIET_SEC = 60.0
 
 
 class InformationProcessing:
@@ -3458,6 +3462,8 @@ class InformationProcessing:
         self._tell_window_owner(self._paju().window_owner_at(time.monotonic()))
 
     def _tell_window_owner(self, owner: "str | None") -> None:
+        if owner is None:
+            self._arm_settle()  # 窓が閉じた。静かになってから、この窓の声ごとの反応を結ぶ（記-al 段 1）
         listener = getattr(self, "_on_window", None)  # 殻だけの器（テスト）でも落ちない
         if listener is None:
             return
@@ -3465,6 +3471,93 @@ class InformationProcessing:
             listener(owner)
         except Exception:  # noqa: BLE001
             logger.exception("event-loop 窓の持ち主を端末へ知らせられなかった")
+
+    def _arm_settle(self) -> None:
+        """いまの窓の会話の反応を、静かになってから `SETTLE_QUIET_SEC` 秒で結ぶ（記-al 段 1・2026-12-13 本人「閉じてしばらくして結ぶ」）。
+
+        窓が閉じたときと、会話に声か言葉が足されたときに呼び、前の待ちは取り消してやり直す。待ち終えても、その窓が
+        開いているか、その窓で始まった求めがまだ考えている・答えているなら、もう一度待つ（会話を途中で切って結ばない）。
+        走っている loop が無ければ結ばない。
+        """
+        talk = self.__dict__.get("_talk")
+        if talk is None or not talk.turns:
+            return
+        old = self.__dict__.get("_settle_timer")
+        if old is not None and not old.done():
+            old.cancel()
+
+        async def _run() -> None:
+            await asyncio.sleep(SETTLE_QUIET_SEC)
+            while self._talk_busy(talk):
+                await asyncio.sleep(SETTLE_QUIET_SEC)
+            self._settle_now(talk)
+
+        with contextlib.suppress(RuntimeError):
+            self._settle_timer = asyncio.get_running_loop().create_task(_run())
+
+    def _talk_busy(self, talk: WindowTalk) -> bool:
+        """窓の会話がまだ続きうるか：その窓が開いているか、その窓で始まった求めが考えている・答えている（記-al 段 1）。"""
+        wake = self._wake_window()
+        if wake.session == talk.session and wake.is_open(time.monotonic()):
+            return True
+        req = self.__dict__.get("_req")
+        return (
+            req is not None
+            and req.window_session == talk.session
+            and self._paju().head_state() in ("thinking", "answering")
+        )
+
+    def _settle_now(self, talk: "WindowTalk | None") -> None:
+        """窓の会話の声と言葉の順を取り出して空にし、反応を裏で結ぶ（記-al 段 1）。書くあいだは取り消されない列に置く。"""
+        if talk is None or not talk.turns:
+            return
+        turns, talk.turns = talk.turns, []
+        with contextlib.suppress(RuntimeError):
+            writes = self.__dict__.setdefault("_final_writes", set())
+            writes.add(
+                task := asyncio.get_running_loop().create_task(self._settle_reactions(turns))
+            )
+            task.add_done_callback(writes.discard)
+
+    async def _settle_reactions(self, turns: "list[Turn]") -> None:
+        """窓の会話のパジュの声ごとに、反応を声の記録に結ぶ（記-al 段 1・2026-12-13 本人の決定）。
+
+        返事は、声と返事の言葉を関係「反応」で結ぶ。返事なし（失敗）と途切れ（寂しい）は、そのことを独白として書き、
+        声と結ぶ（あとで思い出したとき、何を話して返事が無かったかが読める）。
+        """
+        got = reaction.outcomes(turns)
+        if not got:
+            return
+        oif = self._agent._oif
+        done = 0
+        for o in got:
+            other = o.reply_id
+            if not other:
+                # 求めの子にしない（窓が閉じたあとの、いまの求めとは別のこと）。
+                other = (
+                    await self._write_said(
+                        reaction.note(o.kind, o.said_text),
+                        "独白",
+                        self._agent._observation_perspective(),
+                        aborted=True,
+                    )
+                    or ""
+                )
+            if not other:
+                continue
+            try:
+                oif.link(KIND_REACTION, [(o.said_id, reaction.ROLE_SAID, 0), (other, o.kind, 1)])
+                done += 1
+            except Exception:  # noqa: BLE001
+                logger.warning("event-loop 反応を結べなかった（%s）", o.kind, exc_info=True)
+        kinds = [o.kind for o in got]
+        logger.info(
+            "event-loop 窓が閉じたので反応を結んだ：返事 %d・返事なし %d・途切れ %d（結べたのは %d）",
+            kinds.count(reaction.REPLY),
+            kinds.count(reaction.NO_REPLY),
+            kinds.count(reaction.FADED),
+            done,
+        )
 
     def _closing_device(self) -> str:
         """閉じたを知らせる先（いまの求めの端末）。この求めでまだ知らせていなければ返して、知らせたと印す（出-es 第 5 段）。
@@ -4233,7 +4326,10 @@ class InformationProcessing:
             )  # 届いたときに鳴っていた（環-aw 第 1 段 項目 9）
         self._req.added.append((obs_id, text))
         self._talk_line(
-            self._current_speaker_name() or "相手", text, obs_id
+            self._current_speaker_name() or "相手",
+            text,
+            obs_id,
+            turn=Turn(paju=False, obs_id=obs_id, text=text),
         )  # 窓の会話（環-ar 段 A）
         logger.info("event-loop 調べているあいだの言葉を求めに添える：%s", chars(text))
         if trigger.future is not None and not trigger.future.done():
@@ -4305,8 +4401,12 @@ class InformationProcessing:
         self._pending_voice = voice
         await self._begin_request(kind="発話", text=utterance, utterance=utterance)
         # 窓の会話（環-ar 段 A）。求めの窓の番号が決まってから足す（前の求めの番号で、閉じた会話に足さない）。
+        origin = str(self._req.request_id or "")
         self._talk_line(
-            self._current_speaker_name() or "相手", utterance, str(self._req.request_id or "")
+            self._current_speaker_name() or "相手",
+            utterance,
+            origin,
+            turn=Turn(paju=False, obs_id=origin, text=utterance),
         )
         return await self._iterate()
 
@@ -4705,6 +4805,10 @@ class InformationProcessing:
     def _talking(self) -> bool:
         """情動が話しかける軸（bond・esteem）で起きた求めか（出-at）。"""
         return self._req.trigger_kind == "情動" and self._req.fired_axis in TALKING_AXES
+
+    def _prefetched_turn(self) -> bool:
+        """先回りして調べたことを知らせる `機器` の求めか（記-ag 段 3）。"""
+        return self._req.trigger_kind == "機器" and prefetch.is_turn(self._req.request_text)
 
     async def _act_on_decision(self, decision: Decision, *, utterance: str, gen: int) -> str:
         """主LLM の決定を実行する（環-h・段ろ）。
@@ -6075,6 +6179,8 @@ class InformationProcessing:
         wake = self._wake_window()
         talk = self.__dict__.get("_talk")
         if talk is None or talk.session != wake.session:
+            # 前の窓の会話はもう続かないので、待たずに反応を結ぶ（記-al 段 1）。
+            self._settle_now(talk)
             ago = max(0.0, time.monotonic() - wake.started) if wake.session else 0.0
             opened = datetime.now(clock.local_tz()) - timedelta(seconds=ago)
             talk = self.__dict__["_talk"] = WindowTalk(session=wake.session, opened_at=opened)
@@ -6129,14 +6235,18 @@ class InformationProcessing:
         logger.debug("event-loop 主LLM にスキルを載せる：%s", "・".join(names))
         return skills_mod.skills_frame(skills, names)
 
-    def _talk_line(self, who: str, text: str, obs_id: str = "") -> None:
+    def _talk_line(
+        self, who: str, text: str, obs_id: str = "", *, turn: "Turn | None" = None
+    ) -> None:
         """窓の会話に 1 行足す（環-ar 段 A）。窓が開いているときか、いまの求めがその窓の中で始まったときだけ。
 
         窓が閉じた後に届いた返事（出-bj）は、その求めが窓の中で始まっていれば同じ会話の行にする。窓の外で始まった
-        求めの声や結果は、閉じた会話に足さない。
+        求めの声や結果は、閉じた会話に足さない。`turn` はパジュの声か家族の言葉のときに渡す（反応を読む・記-al 段 1）。
         """
         if self._in_window():
-            self._window_talk().add(datetime.now(clock.local_tz()), who, text, obs_id)
+            self._window_talk().add(datetime.now(clock.local_tz()), who, text, obs_id, turn=turn)
+            if turn is not None:
+                self._arm_settle()  # 会話が続いた。結ぶのは静かになってから（記-al 段 1）
 
     def _me(self, to: str = "") -> str:
         """窓の会話でパジュ自身を書く名前（記-x）。宛先があれば「パジュ（パパへ）」。呼び名が無ければ「わたし」。"""
@@ -6792,7 +6902,7 @@ class InformationProcessing:
         if gen is not None and gen != self._request_generation:
             return  # 問いのあいだに次の求めが始まった。古い問いを預けない
         to = self._current_speaker_name()
-        self._talk_line(self._me(to), OFFER_TEXT)
+        self._talk_line(self._me(to), OFFER_TEXT, turn=Turn(paju=True, obs_id="", text=OFFER_TEXT))
         self._stamp_said()
         self._emit(OFFER_TEXT)
         await self._extend_window_for_conversation()  # 答えを窓で受ける（開いているときだけ延ばす）
@@ -6820,7 +6930,7 @@ class InformationProcessing:
         # 問いの話し終わりに窓が開き、答えはその窓で受ける。答える相手が読めるよう、問いを窓の会話の行にする（環-ar 段 B）。
         # 人の言葉で始まった求めでなければ、宛先は書かない（いまの話者の名前は、前に話した人のことがある）。
         to = self._current_speaker_name() if self._req.trigger_kind == "発話" else ""
-        self._talk_line(self._me(to), text)
+        self._talk_line(self._me(to), text, turn=Turn(paju=True, obs_id="", text=text))
         self._stamp_said()
         self._emit(text)
         logger.info("確認の問いを出した：%s", chars(text))
@@ -6907,7 +7017,7 @@ class InformationProcessing:
                 or (
                     self._req.trigger_kind == "発話" and (self._req.named or bool(self._req.device))
                 )
-                or (self._talking() and voiced)
+                or ((self._talking() or self._prefetched_turn()) and voiced)
             ):
                 # 確認待ちのあいだの声（問い・聞き返し）は、窓が閉じていても話し終わりから開ける（出-cw・本人の決定イ）。
                 # 10/18 07:55 に 12.9 秒の頼みで窓が問いの前に閉じ、名前の無い「はい」を窓の外として捨てた。
@@ -6919,6 +7029,8 @@ class InformationProcessing:
                 # 話しかける発火（bond、esteem）の一言も同じ（環-ba・2026-11-15 本人の決定）。「しりとりしない？」や
                 # 「いま話していい？」への名前の無い「いいよ」を、門で捨てずに受ける。パジュから始めた求めなので、声が出なかった
                 # ときは開けない（何も言っていないのに、家族どうしの会話を受けてしまう）。
+                # 先回りの知らせも同じ（記-al 段 1・2026-12-13 本人「3も4も、反応がなければ失敗したと感じて欲しい」）。名前の無い
+                # 「へえ、そうなんだ」を返事として受けないと、返事が無かったと取り違える。
                 await self._paju().open_window(
                     time.monotonic(),
                     resume=self._req.window_session == wake.session,
@@ -7650,13 +7762,18 @@ class InformationProcessing:
         )
         if aborted:
             return answer_id
-        prefetched = self._req.trigger_kind == "機器" and prefetch.is_turn(self._req.request_text)
+        prefetched = self._prefetched_turn()
         if self._req.trigger_kind == "発話" or self._talking() or prefetched:
             # 声になった返事だけを、窓の会話に足す（環-ar 段 A）。声にしなかった文は相手に届いていない。人の言葉への
             # 返事と、パジュから話しかけた言葉だけで、タイマーなどの知らせは会話の行にしない（確認の問いは
             # `_ask_confirm_aloud` が足す）。先回りの知らせは、聞いた人が答えやすいので会話の行にする（記-ag 段 3）。
             to = self._current_speaker_name()
-            self._talk_line(self._me(to), text, str(answer_id or ""))
+            said = str(answer_id or "")
+            # 返事を求める声（自分から話しかけた声・先回りの知らせ）は、返事が無ければ失敗と感じる（記-al 段 1）。
+            asks = self._talking() or prefetched
+            self._talk_line(
+                self._me(to), text, said, turn=Turn(paju=True, obs_id=said, text=text, asks=asks)
+            )
         self._note_record(answer_id, "答え")
         return answer_id
 

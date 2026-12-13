@@ -36,6 +36,20 @@ def result_text(query: str, result: str) -> str:
     return f"調べた（{_one_line(query)[:RESULT_MAX_CHARS]}）：{body}"
 
 
+@dataclass(frozen=True)
+class Turn:
+    """窓の会話の声と言葉の順（記-al 段 1）。パジュの声（`paju`）か家族の言葉か、その記録の id、本文。
+
+    `asks` は返事を求めるパジュの声（自分から話しかけた声と先回りの知らせ）。窓が閉じたとき、声ごとの反応を
+    `core/reaction.outcomes` が読む。調べた結果の行は声でも言葉でもないので持たない。
+    """
+
+    paju: bool
+    obs_id: str
+    text: str
+    asks: bool = False
+
+
 @dataclass
 class WindowTalk:
     """1 つの窓の会話。`session` は `WakeWindow.session`、`opened_at` は窓が開いた時刻（その場の時計）。"""
@@ -55,14 +69,23 @@ class WindowTalk:
     skills: list[str] = field(default_factory=list)
     #: 行になった記録の id（段 B）。Jev へ送る W は、これを思い出した記憶の列から外す（同じ話を 2 回載せない）。
     ids: set[str] = field(default_factory=set)
+    #: 声と言葉の順（記-al 段 1）。窓が閉じたら、パジュの声ごとの反応をここから読み、読んだぶんは空にする。
+    turns: list[Turn] = field(default_factory=list)
 
-    def add(self, at: datetime, who: str, text: str, obs_id: str = "") -> None:
-        """1 行足す。前の行には触らない。`obs_id` はその行の記録（調べた結果のように、記録が別にある行は空）。"""
+    def add(
+        self, at: datetime, who: str, text: str, obs_id: str = "", *, turn: "Turn | None" = None
+    ) -> None:
+        """1 行足す。前の行には触らない。`obs_id` はその行の記録（調べた結果のように、記録が別にある行は空）。
+
+        `turn` はパジュの声か家族の言葉のときに渡す（記-al 段 1）。
+        """
         body = _one_line(text)
         if body:
             self.lines.append(f"- {at:%H:%M:%S} {who}：{body}")
             if obs_id:
                 self.ids.add(obs_id)
+            if turn is not None:
+                self.turns.append(turn)
 
     def said_by(self, me: str) -> bool:
         """パジュ（`me`。宛先つきの「パジュ（パパへ）」も）の行が、もうあるか（記-ak：会話中の型は、まだ無いときだけ）。"""
