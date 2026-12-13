@@ -96,7 +96,7 @@ def accumulate(
     lonely = solitude or Solitude()
 
     def _step(axis: str) -> float:
-        return base * cfg.mult_for(axis) * lonely.factor(axis)
+        return base * cfg.mult_for(axis) * cfg.learn_for(axis) * lonely.factor(axis)
 
     def _social(axis: str, gain: float) -> float:
         grow = _step(axis) * gain

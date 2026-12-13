@@ -51,7 +51,7 @@ def test_an_unreadable_history_is_not_overwritten(monkeypatch):
 
     saved: list = []
     monkeypatch.setattr(tf, "load_checked", lambda: (False, {}))
-    monkeypatch.setattr(tf, "store", lambda s: saved.append(s) or True)
+    monkeypatch.setattr(tf, "store", lambda s: saved.append(s) or True)  # 錠の中の update が呼ぶ
     _settle(monkeypatch, [Turn(True, "s1", "雨だね", asks=True, talking=True)], feedback=True)
     assert saved == []
 

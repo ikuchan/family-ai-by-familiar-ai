@@ -3771,21 +3771,10 @@ class InformationProcessing:
         """自分から話しかけた声の手応えを残す（記-al 段 3・`core/talk_feedback`）。"""
         from ..core import talk_feedback as tf
 
-        def _work() -> None:
-            ok, state = tf.load_checked()
-            if not ok:
-                # 読めないときに空として上書きしない（残した手応えが消える）。
-                logger.warning("event-loop 前の手応えを読めなかったので、残さない")
-                return
-            new = tf.note(state, got, turns)
-            if new is not state:
-                tf.store(new)
-
-        # 窓を替えて結ぶのと、静かになって結ぶのが重なると、読んで足して書くあいだに互いを上書きするので、1 つずつ回す。
-        lock = self.__dict__.setdefault("_feedback_lock", asyncio.Lock())
+        # 読めないときは書かない。窓を結ぶ処理どうしや夜の振り返りと重なっても、錠で 1 つずつ回る（`talk_feedback.update`）。
         try:
-            async with lock:
-                await asyncio.to_thread(_work)
+            if not await asyncio.to_thread(tf.update, lambda s: tf.note(s, got, turns)):
+                logger.warning("event-loop 前の手応えを残せなかった")
         except Exception:  # noqa: BLE001
             logger.warning("event-loop 前の手応えを残せなかった", exc_info=True)
 

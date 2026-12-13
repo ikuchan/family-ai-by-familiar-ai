@@ -4,10 +4,15 @@
 新しい順に `KEEP` 件まで残し、次に自分から話しかける求めで、主LLM と軽量LLM の材料に「返事があった話」と「返事がなかった話」を
 載せる。先回りの知らせと答えの続きは数えない。
 
-DB（`agent_state` の鍵 `talk_feedback`）に持つのは、声の文（頭と終わりを残して縮めたもの・`reaction`）と反応の種類だけ。
+DB（`agent_state` の鍵 `talk_feedback`）に持つのは、声の文（頭と終わりを残して縮めたもの・`reaction`）と反応の種類と、
+前の夜の振り返りから数えた、話しかけた声の数（`asked`）と返事があった数（`answered`）。夜の振り返りの層 3 が、その率で
+bond・esteem の学習倍率を動かし、数を 0 に戻す（決定 7・`rest_settings.adjust_talk_learn`）。途切れは返事があった数に入れない。
 """
 
 from __future__ import annotations
+
+import threading
+from typing import Callable
 
 from . import reaction as rx
 from . import state_json
@@ -16,6 +21,8 @@ STATE_KEY = "talk_feedback"
 HEADING = "[前の手応え]"
 #: 残す声の数〔仮・2026-12-13〕。
 KEEP = 6
+#: 読んで足して書くあいだを 1 つずつにする錠（窓を結ぶ処理と夜の振り返りが、別々の糸から書く）。
+_LOCK = threading.Lock()
 
 
 def load() -> dict:
@@ -33,6 +40,16 @@ def store(state: dict) -> bool:
     return state_json.write(STATE_KEY, state)
 
 
+def update(change: "Callable[[dict], dict]") -> bool:
+    """読んで変えて書く（同期・錠の中）。読めなければ書かない（空として上書きしない）。変わらなければ書かない。書けたかを返す。"""
+    with _LOCK:
+        ok, state = load_checked()
+        if not ok:
+            return False
+        new = change(state)
+        return new is state or store(new)
+
+
 def note(state: dict, outcomes: "list[rx.Outcome]", turns: list) -> dict:
     """話しかけた声の反応を、新しい順の先頭に足した新しい状態を返す。話しかけた声が無ければ、受けた状態をそのまま返す。
 
@@ -46,7 +63,24 @@ def note(state: dict, outcomes: "list[rx.Outcome]", turns: list) -> dict:
     if not new:
         return state
     old = [r for r in (state.get("recent") or []) if isinstance(r, dict)]
-    return {**state, "recent": (new[::-1] + old)[:KEEP]}
+    return {
+        **state,
+        "recent": (new[::-1] + old)[:KEEP],
+        "asked": _count(state, "asked") + len(new),
+        "answered": _count(state, "answered") + sum(r["kind"] == rx.REPLY for r in new),
+    }
+
+
+def _count(state: dict, key: str) -> int:
+    try:
+        return max(0, int(state.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def counts(state: dict) -> "tuple[int, int]":
+    """（話しかけた声の数, 返事があった数）。"""
+    return _count(state, "asked"), _count(state, "answered")
 
 
 def frame(state: dict) -> str:
