@@ -4,9 +4,9 @@
 新しい順に `KEEP` 件まで残し、次に自分から話しかける求めで、主LLM と軽量LLM の材料に「返事があった話」と「返事がなかった話」を
 載せる。先回りの知らせと答えの続きは数えない。
 
-DB（`agent_state` の鍵 `talk_feedback`）に持つのは、声の文（頭と終わりを残して縮めたもの・`reaction`）と反応の種類と、
-前の夜の振り返りから数えた、話しかけた声の数（`asked`）と返事があった数（`answered`）。夜の振り返りの層 3 が、その率で
-bond・esteem の学習倍率を動かし、数を 0 に戻す（決定 7・`rest_settings.adjust_talk_learn`）。途切れは返事があった数に入れない。
+DB（`agent_state` の鍵 `talk_feedback`）に持つのは、声の文（頭と終わりを残して縮めたもの・`reaction`）と反応の種類だけである。
+話しかけた声の数と返事の数で学習倍率を動かす決定 7 は、2026-12-14 本人が取り下げた（話しかけやすさは感情で変える・直接の値は
+使わない）。前の版が残した `asked`・`answered`・`talked_on`・`learned_on` の鍵は読まない。
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ STATE_KEY = "talk_feedback"
 HEADING = "[前の手応え]"
 #: 残す声の数〔仮・2026-12-13〕。
 KEEP = 6
-#: 読んで足して書くあいだを 1 つずつにする錠（窓を結ぶ処理と夜の振り返りが、別々の糸から書く）。
+#: 読んで足して書くあいだを 1 つずつにする錠（窓を替えて結ぶのと静かになって結ぶのが、別々の糸から書く）。
 _LOCK = threading.Lock()
 
 
@@ -50,7 +50,7 @@ def update(change: "Callable[[dict], dict]") -> bool:
         return new is state or store(new)
 
 
-def note(state: dict, outcomes: "list[rx.Outcome]", turns: list, *, today: str = "") -> dict:
+def note(state: dict, outcomes: "list[rx.Outcome]", turns: list) -> dict:
     """話しかけた声の反応を、新しい順の先頭に足した新しい状態を返す。話しかけた声が無ければ、受けた状態をそのまま返す。
 
     残すのは反応（`reaction.outcomes`）が付いた声だけ。パジュの声が続いた声（途中の声、返事が無いまま次の話しかけ）は
@@ -63,40 +63,7 @@ def note(state: dict, outcomes: "list[rx.Outcome]", turns: list, *, today: str =
     if not new:
         return state
     old = [r for r in (state.get("recent") or []) if isinstance(r, dict)]
-    if not today:
-        from . import music_suggestion as ms
-
-        today = ms.today()
-    return {
-        **state,
-        "talked_on": today,
-        "recent": (new[::-1] + old)[:KEEP],
-        "asked": _count(state, "asked") + len(new),
-        "answered": _count(state, "answered") + sum(r["kind"] == rx.REPLY for r in new),
-    }
-
-
-def _count(state: dict, key: str) -> int:
-    try:
-        return max(0, int(state.get(key) or 0))
-    except (TypeError, ValueError):
-        return 0
-
-
-def quiet_days(state: dict, today: str) -> int:
-    """最後に話しかけた日（`talked_on`）から今日までの暦の日数（決定 7「話しかけない日が続けば」）。話しかけたことが
-    無ければ、大きな数（いつでも戻してよい）。"""
-    from datetime import date
-
-    try:
-        return (date.fromisoformat(today) - date.fromisoformat(str(state.get("talked_on")))).days
-    except (TypeError, ValueError):
-        return 10**6
-
-
-def counts(state: dict) -> "tuple[int, int]":
-    """（話しかけた声の数, 返事があった数）。"""
-    return _count(state, "asked"), _count(state, "answered")
+    return {"recent": (new[::-1] + old)[:KEEP]}
 
 
 def frame(state: dict) -> str:

@@ -1126,14 +1126,6 @@ class DriveConfig:
     # `effective_drive_cfg`（T 側）が `mult_quiet_rest` へ差し替える。
     mult_rest: float = 1.0
     learn: float = 1.0  # 学習倍率（課題10・既定1.0）
-    # 話しかけたくなる欲求（bond・esteem）の軸ごとの学習倍率（記-al 段 3・決定 7）。夜の振り返りの層 3 が、自分から
-    # 話しかけた声の返事の率で 1 刻みずつ動かす（`rest_settings.adjust_talk_learn`・範囲は `core/settings`）。
-    learn_bond: float = field(
-        default_factory=lambda: _resolve_setting("DriveConfig.learn_bond", 1.0)
-    )
-    learn_esteem: float = field(
-        default_factory=lambda: _resolve_setting("DriveConfig.learn_esteem", 1.0)
-    )
     epsilon: float = 0.001
     theta_fire: float = 1.0 - 0.001  # 発火閾値 Θ_fire = 1−ε
     discharge_q: float = 1.0 - 0.001  # 放電量 q = 1−ε（全放電）
@@ -1226,10 +1218,6 @@ class DriveConfig:
     c_bond: tuple[float, float, float, float] = (-1.0, 0.5, 0.0, 0.25)
     c_esteem: tuple[float, float, float, float] = (-0.2, 0.2, 1.0, -0.4)
     c_rest: tuple[float, float, float, float] = (-0.68, -0.68, -0.68, 0.0)
-
-    def learn_for(self, axis: str) -> float:
-        """その軸の学習倍率（全軸の `learn` に掛ける）。軸ごとに持つのは bond と esteem だけで、ほかは 1.0。"""
-        return {"bond": self.learn_bond, "esteem": self.learn_esteem}.get(axis, 1.0)
 
     def mult_for(self, axis: str) -> float:
         """その軸に掛ける時間帯倍率を返す。

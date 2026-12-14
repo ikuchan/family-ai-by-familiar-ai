@@ -69,14 +69,7 @@ def next_interval_minutes(axis: str, solitude: Solitude, cfg) -> float:
     基準は `rate·mult·learn·bias` で 0 から Θ_fire まで溜まる時間。ひとりの回数で 2^n 倍。
     """
     bias = float(getattr(cfg, f"bias_{axis}"))
-    per_second = (
-        cfg.rate
-        * cfg.mult_for(axis)
-        * cfg.learn
-        * cfg.learn_for(axis)
-        * bias
-        * solitude.factor(axis)
-    )
+    per_second = cfg.rate * cfg.mult_for(axis) * cfg.learn * bias * solitude.factor(axis)
     if per_second <= 0:
         return float("inf")
     return cfg.theta_fire / per_second / 60.0

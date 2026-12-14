@@ -160,19 +160,6 @@ REGISTRY: tuple[Setting, ...] = (
         )
         for axis in _DRIVE_AXES
     ),
-    *(
-        Setting(
-            f"DriveConfig.learn_{axis}",
-            0.5,
-            1.5,
-            0.1,
-            "反応",
-            "機械",
-            "話しかけたくなる欲求の学習倍率。前の夜からの、自分から話しかけた声の返事の率が 0.5 以上なら 1 刻み上げ、"
-            "未満なら下げ、話しかけなかった夜は 1.0 へ 1 刻み戻す（記-al 段 3・決定 7・範囲と刻みと境目は仮）",
-        )
-        for axis in ("bond", "esteem")
-    ),
 )
 
 _BY_FIELD = {s.field: s for s in REGISTRY}

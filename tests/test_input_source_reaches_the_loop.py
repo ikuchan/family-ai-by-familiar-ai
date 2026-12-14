@@ -72,8 +72,8 @@ def test_the_trigger_carries_the_source():
         )  # 控えを先に戻しておく（門の初めの 1 回だけ DB を読むので、短い待ちに入れない）
         ip._ensure_driver = lambda: None  # 駆動体を起こさず、積んだものだけを見る
         task = asyncio.ensure_future(ip.push_utterance("おはよう", source="voice"))
-        await asyncio.sleep(0.01)
-        trig = ip._triggers.get_nowait()
+        # 積まれるまで待つ（積む前に DB を読む待ちがあり、10 ms では足りない回があった・2026-12-14 に 25 ms）。
+        trig = await asyncio.wait_for(ip._triggers.get(), 2)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task

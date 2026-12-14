@@ -81,7 +81,7 @@
 | salience 初期値 | ②ハードコード | attention_schema.py:172 `根づき=0.4` 等 |
 | norm EMA alpha・floor | ②ハードコード | prediction.py（`_DEFAULT_EMA_ALPHA`／`_PROB_FLOOR=0.01`）（読まれていなかったので環-ab R-5a で外した・履歴 `59ca0a8^`） |
 | tick 周期 | ②ハードコード | _ui_helpers.py:285 `IDLE_CHECK_INTERVAL=10.0`（単一アイドル周期） |
-| 学習倍率／adjust_drive | bond・esteem だけ済み（記-al 段 3・2026-12-13） | `DriveConfig.learn_bond`・`learn_esteem` を REST 内省の層 3 の機械の規則（`rest_settings.adjust_talk_learn`）が動かす。`adjust_drive` のツールは作っていない。ほかの軸は 1.0 |
+| 学習倍率／adjust_drive | ③無し | 全軸共通の `DriveConfig.learn`（1.0）だけがある。記-al 段 3 で bond と esteem の軸ごとの倍率を夜に動かす形を作ったが、2026-12-14 本人が取り下げて撤去した（話しかけやすさは感情で変え、直接の値で動かさない）。`adjust_drive` のツールは作っていない |
 | mood 修飾ゲイン | ③無し（新規） | 現状の修飾は時間帯・schedule・rest/energy で mood 由来ではない |
 | 減衰エンジン（流用可） | 既存 | time_decay.py（`score=max(floor, exp(-elapsed/tau))`、`tau=half_life/ln2`、reinforce で半減期倍化） |
 

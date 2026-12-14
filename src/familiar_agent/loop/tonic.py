@@ -276,11 +276,7 @@ class Tonic:
                 lonely = load_solitude(database.conn())
         except Exception:  # noqa: BLE001
             return ""
-        # 学習倍率は夜の振り返りが動かすので、起動のときの設定でなく、いまの値で見込む（蓄積の `step_drives` と同じ）。
-        now = DriveConfig()
-        cfg = replace(
-            effective_drive_cfg(self._cfg), learn_bond=now.learn_bond, learn_esteem=now.learn_esteem
-        )
+        cfg = effective_drive_cfg(self._cfg)
         return (
             f"（ひとり {getattr(lonely, axis)} 回目・次は約"
             f" {next_interval_minutes(axis, lonely, cfg):.0f} 分後）"

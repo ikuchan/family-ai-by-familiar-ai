@@ -10,16 +10,12 @@ LLM が数字を見て提案する（生の行は渡さない）。動かした�
 - 内部状態の境目：計測した分位へ 1 刻みずつ近づける（等頻度を保つ・`課題5` C2 節）。
 - `diffuse_far_share`：参照された側へ 0.1 寄せる。
 - `arbiter_timeout_sec`：件数・中央・p90・最大・時間切れの割合を LLM に渡し、提案を 1 刻み・範囲内に丸める。
-- `DriveConfig.learn_bond`・`learn_esteem`：前の夜からの、自分から話しかけた声の返事の率が `TALK_REPLY_RATE` 以上なら
-  1 刻み上げ、未満なら下げ、話しかけなかった夜は 1.0 へ 1 刻み戻す（記-al 段 3・決定 7）。数は前の手応え
-  （`core/talk_feedback`）が持ち、数え終えたら 0 に戻す。
 - `main_llm_cache`：直近 7 日（改名済みの計測ログもまたぐ）に、前の反復から 5 分以内に続いた割合が、料金の倍率から
   計算した境目以上なら使う、下回れば使わない（出-bs 段 2）。
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import datetime, timedelta
 
@@ -35,13 +31,6 @@ Change = tuple[str, float, float]  # (完全名, 前, 後)
 # 規則ごとの最小の標本数〔仮・記-k・2026-09-15〕。足りなければその晩は動かさない。
 # 実機で計測ログ 121 行のうち `気分`／`欲求` が 4 行だったのに、境目 9 件が動いた。
 MIN_SAMPLES = {"内部状態": 50, "時間切れ": 20, "関連": 20, "主LLM": 20}
-
-#: 話しかけたくなる欲求の学習倍率を上げる返事の率の境目〔仮・記-al 段 3・2026-12-13〕。
-TALK_REPLY_RATE = 0.5
-#: 最後に話しかけた日からこれだけ暦の日が過ぎたら、学習倍率を 1.0 へ 1 刻み戻す〔仮〕（決定 7「話しかけない日が続けば少しずつ
-#: 1.0 へ」）。パジュが止まっていた日も数える。
-TALK_QUIET_DAYS = 3
-TALK_LEARN_FIELDS = ("DriveConfig.learn_bond", "DriveConfig.learn_esteem")
 
 #: 主LLM のキャッシュの規則が見る長さ（出-bs 段 2・本人の決定）。ほかの規則は前の晩からの分だけを見る。
 CACHE_WINDOW_DAYS = 7
@@ -200,58 +189,6 @@ async def adjust_timeout(agent, summary: dict) -> list[Change]:
     return [(field, cur, nxt)] if nxt is not None else []
 
 
-def adjust_talk_learn(state: dict, *, current=None, today: str = "") -> list[Change]:
-    """話しかけた声の返事の率で、bond・esteem の学習倍率を 1 刻み動かす（記-al 段 3・決定 7）。
-
-    振り返りは欲求が募るたびに回り、1 日に何度も来る。動かすのは 1 日 1 回まで（その日もう動かしていれば動かさない）。
-    """
-    from ..core import talk_feedback as tf
-
-    if today and state.get("learned_on") == today:
-        return []
-    asked, answered = tf.counts(state)
-    if asked == 0:
-        # 話しかけない日が続いたら、少しずつ 1.0 へ戻す（1 日で戻すと、まれな話しかけの学びが積み上がらない）。
-        if not today or tf.quiet_days(state, today) < TALK_QUIET_DAYS:
-            return []
-        target = 1.0
-    else:
-        target = (
-            2.0 if answered / asked >= TALK_REPLY_RATE else 0.0
-        )  # 範囲の端の向き（1 刻みしか動かない）
-    read = current or (lambda f: _current(f, 1.0))
-    out: list[Change] = []
-    for field in TALK_LEARN_FIELDS:
-        cur = float(read(field))
-        nxt = _step_toward(field, cur, target)
-        if nxt is not None:
-            out.append((field, cur, nxt))
-    return out
-
-
-def _talk_counts_done(asked: int, answered: int, today: str) -> bool:
-    """数え終えたぶんを引き、その日に動かした印を残す（錠の中・読めないときは触らない・この呼び出しがその日を取れたかを返す）。読んでから引く
-    までに結んだ窓のぶんは、次の日に残る。"""
-    from ..core import talk_feedback as tf
-
-    claimed = False
-
-    def _change(state: dict) -> dict:
-        nonlocal claimed
-        if state.get("learned_on") == today:
-            return state  # 重なった振り返りが先にその日を取った（錠の中で確かめ直す）
-        claimed = True
-        now_asked, now_answered = tf.counts(state)
-        return {
-            **state,
-            "asked": max(0, now_asked - asked),
-            "answered": max(0, now_answered - answered),
-            "learned_on": today,
-        }
-
-    return tf.update(_change) and claimed
-
-
 async def apply(agent, changes: list[Change]) -> int:
     """動かす：`config_overrides` に書き、`内省` の記録と計測ログに残す。書けた数を返す。"""
     done: list[str] = []
@@ -286,19 +223,6 @@ async def adjust_settings(agent) -> int:
         write=float(agent.config.prompt_cache_write_ratio),
         read=float(agent.config.prompt_cache_read_ratio),
     )
-    from ..core import talk_feedback as tf
-
-    from ..core import music_suggestion as ms
-
-    today = ms.today()
-    ok, talk = await asyncio.to_thread(tf.load_checked)
-    if ok and talk.get("learned_on") != today:
-        # 先に、数を引いてその日に動かした印を書く。書けたときだけ倍率を動かす（同じ日に何度も動かさない・落ちても同じ数を
-        # 二度使わない）。倍率を書けなかったときは、その日の数は使わずに終わる。
-        if await asyncio.to_thread(_talk_counts_done, *tf.counts(talk), today):
-            changes += adjust_talk_learn(talk, today=today)
-        else:
-            logger.warning("rest 設定値：前の手応えを書けなかったので、学習倍率は動かさない")
     n = await apply(agent, changes)
     rotated = measure.rotate()
     if rotated is not None:
