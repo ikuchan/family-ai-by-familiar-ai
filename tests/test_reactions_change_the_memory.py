@@ -49,17 +49,48 @@ _SCORES = {
 
 def test_one_question_gives_the_feeling_and_the_worth():
     got = _outcome(_client({**_SCORES, "keep": {"choice": "important", "confidence": 0.8}}))
-    assert got == ((0.0, 0.75, 0.25), "important")
+    assert got == ((0.0, 0.75, 0.25), "important", None)
+
+
+def test_the_same_call_asks_whether_the_reaction_was_welcome():
+    """その場の判定（設計方針_自尊と期待 の決定 105・第 1 段）。試した問いの文のまま、同じ呼び出しで聞く。"""
+    c = _client(
+        {**_SCORES, "keep": {"choice": "ordinary", "confidence": 0.8}, "good": {"noul": 0.88}}
+    )
+    got = asyncio.run(
+        jev_judges.judge_outcome(
+            c, talk="パジュ：晴れだよ", outcome="家族が返事をした", min_conf=0.6, me="パジュ"
+        )
+    )
+    assert got == ((0.0, 0.75, 0.25), "ordinary", 0.88)
+    questions = c.ask.await_args.args[1]
+    assert questions["good"] == {
+        "type": "noul",
+        "instructions": "このパジュの声への反応は、パジュの声を快く受け止めた反応か",
+    }
+    assert c.ask.await_count == 1
+
+
+def test_the_welcome_question_leaves_the_feeling_questions_as_they_were():
+    """**反証の側**：判定を足しても、快・不快・掌握と値打ちの問いは今のまま。"""
+    c = _client(ok=False)
+    asyncio.run(jev_judges.judge_outcome(c, talk="t", outcome="o", min_conf=0.6, me="パジュ"))
+    questions = c.ask.await_args.args[1]
+    assert set(questions) == {"p", "pn", "dom", "keep", "good"}
+    assert (
+        questions["dom"]["instructions"]
+        == "この声への反応で、パジュ自身が感じた、状況を掌握している度合い"
+    )
 
 
 def test_an_unsure_worth_moves_nothing():
     """**反証の側**：確信度の低い値打ちは使わない（間違った「大事」は根づきを誤って動かす）。感情は使う。"""
     got = _outcome(_client({**_SCORES, "keep": {"choice": "important", "confidence": 0.3}}))
-    assert got == ((0.0, 0.75, 0.25), None)
+    assert got == ((0.0, 0.75, 0.25), None, None)
 
 
 def test_a_failed_jev_changes_nothing():
-    assert _outcome(_client(ok=False)) == (None, None)
+    assert _outcome(_client(ok=False)) == (None, None, None)
 
 
 def test_a_long_voice_keeps_the_reaction_visible():
@@ -88,8 +119,11 @@ def test_jev_sees_the_end_of_the_talk_and_the_reaction():
 # --- 声の記憶と気分を付け直す ---
 
 
-def _reappraise(monkeypatch, judged):
+def _reappraise(monkeypatch, judged, gaps=None):
     ip = _closed_ip(monkeypatch, named=False)
+    monkeypatch.setattr(
+        "familiar_agent.store.expectation_gaps.open_store", lambda: gaps or MagicMock()
+    )
     ip._agent._jev = object()
     oif = ip._agent._oif = MagicMock()
     pad = MoodPAD(p=0.0, pn=0.75, a=0.4, dom=0.25)
@@ -104,20 +138,41 @@ def _reappraise(monkeypatch, judged):
 
 
 def test_a_failure_rewrites_the_voice_and_moves_the_mood(monkeypatch):
-    oif, nudge, pad = _reappraise(monkeypatch, ((0.0, 0.75, 0.25), "important"))
+    oif, nudge, pad = _reappraise(monkeypatch, ((0.0, 0.75, 0.25), "important", None))
     oif.set_emotion.assert_called_once_with("s1", 0.0, 0.75, 0.25)
     oif.set_groundedness.assert_called_once_with("s1", 1, by=True)
     nudge.assert_called_once_with([(pad, 1.0)])
 
 
+def test_the_judgment_is_kept_and_moves_nothing_else(monkeypatch):
+    """その場の判定は表に残すだけ（`設計方針_自尊と期待` の第 1 段）。声の記憶の感情と気分の寄せは、判定が無いときと同じ。"""
+    gaps = MagicMock()
+    oif, nudge, pad = _reappraise(monkeypatch, ((0.0, 0.75, 0.25), "important", 0.07), gaps)
+    gaps.add.assert_called_once()
+    args, kw = gaps.add.call_args
+    assert args == ("s1",)
+    assert kw["kind"] == rx.NO_REPLY and kw["judged"] == 0.07
+    assert kw["state"].startswith("[会話の終わり]\n") and "誰も返事をしなかった" in kw["state"]
+    oif.set_emotion.assert_called_once_with("s1", 0.0, 0.75, 0.25)
+    nudge.assert_called_once_with([(pad, 1.0)])
+
+
+def test_no_answer_from_jev_still_keeps_the_reaction(monkeypatch):
+    """Jev が答えなくても、反応の行は書く（判定は空・夜の 1 行の分母には入らない）。"""
+    gaps = MagicMock()
+    _reappraise(monkeypatch, (None, None, None), gaps)
+    gaps.add.assert_called_once()
+    assert gaps.add.call_args.kwargs["judged"] is None
+
+
 def test_a_worthless_voice_is_weighed_down(monkeypatch):
-    oif, _, _ = _reappraise(monkeypatch, ((0.5, 0.0, 0.5), "useless"))
+    oif, _, _ = _reappraise(monkeypatch, ((0.5, 0.0, 0.5), "useless", None))
     oif.set_groundedness.assert_called_once_with("s1", -1, by=True)
 
 
 def test_no_answer_from_jev_leaves_the_memory_and_the_mood(monkeypatch):
     """**反証の側**：Jev が答えなければ、感情も重みも気分も動かさない（気分で埋めない・050）。"""
-    oif, nudge, _ = _reappraise(monkeypatch, (None, None))
+    oif, nudge, _ = _reappraise(monkeypatch, (None, None, None))
     oif.set_emotion.assert_not_called()
     oif.set_groundedness.assert_not_called()
     nudge.assert_not_called()

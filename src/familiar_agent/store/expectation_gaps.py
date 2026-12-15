@@ -1,0 +1,150 @@
+"""反応ごとの期待との差の保存層（`expectation_gaps`・084・`設計方針_自尊と期待` の決定 111・第 1 段）。
+
+第 1 段はパジュのふるまいを変えず、測って残すだけ。その場では Jev の判定（声を快く受け止めた反応だった確率）を書き、休む
+（REST）では夜の差（文ニ、ホ、ヘの答え）と、そのとき見せた 1 行の分子と分母を書く。夜の差があること自体が測り済みの印で、
+ほかに印は持たない。1 行が足りず測らなかった行は、夜の差を空のまま、測った時刻と 1 行の分子と分母を書いて閉じる（1 行の窓は
+その行の日の前の日までで、行を書いた時点でもう変わらないため。閉じないと、古い順の上限で新しい行に届かなくなる）。会話の終わりの文（`state`）は DB の中だけに置き、ログには出さない。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from ..db import under_db_lock
+from . import clock
+
+
+@dataclass(frozen=True)
+class GapRow:
+    """まだ夜の差を測っていない行。"""
+
+    said_id: str
+    kind: str
+    state: str
+    judged: "float | None"
+    created_at: datetime
+
+
+def day_start(at: datetime) -> datetime:
+    """家の時間で、その日の 0 時。"""
+    return at.astimezone(clock.local_tz()).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _get(row, key: str, i: int):
+    return row[i] if isinstance(row, tuple) else row[key]
+
+
+@under_db_lock
+class ExpectationGapStore:
+    """`expectation_gaps` の読み書き。"""
+
+    def __init__(self, conn) -> None:
+        self._conn = conn
+
+    def add(
+        self,
+        said_id: str,
+        *,
+        kind: str,
+        state: str,
+        judged: "float | None",
+        at: "datetime | None" = None,
+    ) -> None:
+        """その場の判定を書く。同じ声は 2 度書かない（反応は声に 1 つ）。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO expectation_gaps (said_id, kind, state, judged, created_at) "
+                "VALUES (%s, %s, %s, %s, COALESCE(%s, now())) ON CONFLICT (said_id) DO NOTHING",
+                (said_id, kind, state, judged, at),
+            )
+        self._conn.commit()
+
+    def usual(self, at: datetime, *, days: int) -> "tuple[float, int]":
+        """`at` の日の前の日までの `days` 日の、判定の和と件数（判定の無い行は数えない）。
+
+        その行の日で区切るので、測るのが翌日にずれても同じ値になる。
+        """
+        end = day_start(at)
+        start = end - timedelta(days=days)
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT COALESCE(SUM(judged), 0) AS num, COUNT(judged) AS den FROM expectation_gaps "
+                "WHERE created_at >= %s AND created_at < %s",
+                (start, end),
+            )
+            row = cur.fetchone()
+        self._conn.commit()
+        return float(_get(row, "num", 0)), int(_get(row, "den", 1))
+
+    def unmeasured(self, *, only: "list[str] | None" = None, limit: int = 200) -> "list[GapRow]":
+        """まだ夜の差を測っていない行（古い順）。"""
+        sql = (
+            "SELECT said_id, kind, state, judged, created_at FROM expectation_gaps "
+            "WHERE night_at IS NULL"
+        )
+        args: list = []
+        if only is not None:
+            sql += " AND said_id = ANY(%s)"
+            args.append(list(only))
+        sql += " ORDER BY created_at LIMIT %s"
+        args.append(limit)
+        with self._conn.cursor() as cur:
+            cur.execute(sql, args)
+            rows = cur.fetchall()
+        self._conn.commit()
+        return [
+            GapRow(
+                said_id=str(_get(r, "said_id", 0)),
+                kind=str(_get(r, "kind", 1)),
+                state=str(_get(r, "state", 2)),
+                judged=None if _get(r, "judged", 3) is None else float(_get(r, "judged", 3)),
+                created_at=_get(r, "created_at", 4),
+            )
+            for r in rows
+        ]
+
+    def set_night(self, said_id: str, *, num: float, den: int, night: dict) -> None:
+        """夜の差と、見せた 1 行の分子と分母を書く。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "UPDATE expectation_gaps SET usual_num = %s, usual_den = %s, night = %s::jsonb, "
+                "night_at = now() WHERE said_id = %s",
+                (num, den, json.dumps(night), said_id),
+            )
+        self._conn.commit()
+
+    def set_short(self, said_id: str, *, num: float, den: int) -> None:
+        """測らずに閉じる（1 行が足りない、または Jev の答えがそろわない・夜の差は空のまま・もう読み直さない）。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "UPDATE expectation_gaps SET usual_num = %s, usual_den = %s, night_at = now() "
+                "WHERE said_id = %s",
+                (num, den, said_id),
+            )
+        self._conn.commit()
+
+    def night_of(self, said_id: str) -> "tuple[dict, float, int] | None":
+        """測った夜の差と、見せた 1 行の分子と分母。測っていない・測らずに閉じたなら None。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT night, usual_num, usual_den FROM expectation_gaps "
+                "WHERE said_id = %s AND night IS NOT NULL",
+                (said_id,),
+            )
+            row = cur.fetchone()
+        self._conn.commit()
+        if row is None:
+            return None
+        night = _get(row, "night", 0)
+        if isinstance(night, str):
+            night = json.loads(night)
+        return dict(night), float(_get(row, "usual_num", 1)), int(_get(row, "usual_den", 2))
+
+
+def open_store() -> ExpectationGapStore:
+    """本番の接続で開く（その場の書き手 `event_loop._reappraise` と、休むの `rest_gaps` が使う）。"""
+    from ..db import get_db
+
+    return ExpectationGapStore(get_db().conn())

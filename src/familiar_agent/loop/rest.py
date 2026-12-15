@@ -24,6 +24,7 @@ from .rest_facts import extract_facts_tonight
 from .rest_replace import judge as judge_replacements
 from .rest_calendar import write_calendar
 from .rest_fold import fold_since_last_rest
+from .rest_gaps import measure_gaps
 from .rest_family_now import update_family_now
 from .rest_music import prepare_suggestion, refresh_catalog
 from .rest_info import measure_and_decay
@@ -94,6 +95,14 @@ async def run_rest_pass(agent) -> str:
     except Exception as e:  # noqa: BLE001
         logger.exception("rest 層 1 の畳み込みに失敗（次の晩に持ち越す）: %s", e)
         parts.append("出来事を畳めなかった・次の晩に持ち越す")
+    # 層 1 の期待との差：反応ごとに夜の差を測って残す（`設計方針_自尊と期待` の第 1 段・ふるまいは変えない）。畳みとは結ばない。
+    try:
+        g = await measure_gaps(agent)
+        if g.measured or g.failed:
+            parts.append(f"期待との差を {g.measured} 件測った（答えなし {g.failed} 件）")
+    except Exception as e:  # noqa: BLE001
+        logger.exception("rest 層 1 の期待との差の計測に失敗（次の回に測る）: %s", e)
+        parts.append("期待との差を測れなかった")
     # 層 1 の③：暦のまとめ。日ごとの要約の上に月と年の要約を重ね、記憶の木をつくる（記-m）。
     try:
         cal = await write_calendar(agent)

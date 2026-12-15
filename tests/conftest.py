@@ -94,6 +94,7 @@ _TRUNCATE_TABLES = [
     # 平均中心化の mu。残ると次のテストの問いが中心化されて向きが変わる（環-ag）。
     "embedding_means",
     "geo_places",  # 端末の居場所の市区町村（083）
+    "expectation_gaps",  # 反応ごとの期待との差（084・設計方針_自尊と期待 の第 1 段）
 ]
 
 

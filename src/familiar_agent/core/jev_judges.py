@@ -775,6 +775,77 @@ def _emotion_from(answer) -> "tuple[float, float, float] | None":
     return p, pn, dom
 
 
+def outcome_state(*, talk: str, outcome: str, me: "str | None" = None) -> str:
+    """反応を Jev に見せる文（会話の終わりと、どの声にどんな反応だったか）。その場と夜（`judge_night_gap`）で同じ文を見せる。"""
+    me = me or _fallback_me()
+    # 声と言葉は 1 つ 120 字までに縮めてある（`reaction`）ので、反応（文の後ろ）は切れない。
+    return f"[会話の終わり]\n{talk[-1200:]}\n\n[{me}の声への反応]\n{outcome}"
+
+
+#: 夜の差の段（文ニ、ホ）。0.5 が思っていたとおり（`設計方針_自尊と期待` の決定 106・12 月 15 日に試した段）。
+_GAP_LEVELS = [
+    "思っていたよりずっと悪い",
+    "思っていたより少し悪い",
+    "思っていたとおり",
+    "思っていたより少し良い",
+    "思っていたよりずっと良い",
+]
+#: 夜の差の段（文ヘ）。
+_WARM_LEVELS = [
+    "ふだんよりずっと冷たい、または返事が無い",
+    "ふだんより少し冷たい",
+    "ふだんどおり",
+    "ふだんより少し温かい",
+    "ふだんよりずっと温かい",
+]
+
+
+def usual_line(*, num: float, den: int, me: "str | None" = None) -> str:
+    """夜に見せるふだんの 1 行。試したのは分母 20 の形だけなので、割合を 20 回あたりに直して見せる（仮・第 1 段）。"""
+    me = me or _fallback_me()
+    n = int(round(20 * num / den)) if den else 0
+    return f"[ふだん]\n（夜の振り返り）この 2 週間、{me}の声を家族が快く受け止めてくれたのは、20 回中 {n} 回。"
+
+
+async def judge_night_gap(
+    client, *, line: str, state: str, me: "str | None" = None
+) -> "dict | None":
+    """夜に反応を読み直し、思っていたより良かったか悪かったかを 3 つの文で 1 回に聞く（決定 106、109・第 1 段）。
+
+    文ニ、ホ、ヘは 12 月 15 日に試したまま変えない。3 つとも残し、どれを使うかは本物の数字で決める。返りは
+    {"ni", "ho", "he"} → 0〜1（0.5 が思っていたとおり）。Jev が答えたが 3 つそろわなければ空の dict、答えが無ければ（使えない、
+    時間切れ、残高切れ）None。呼ぶ側は、空ならその行を閉じ、None なら聞き直す。測って残すだけで、ふるまいは変えない。
+    """
+    me = me or _fallback_me()
+    questions = {
+        "ni": score(
+            f"[ふだん] は返事が来た割合で、返事の温かさは含まない。この声への反応の中身（喜び方、温かさ、そっけなさ）は、"
+            f"{me}が思っていたより良かったか悪かったか。ふつうのお礼や相づち程度なら「思っていたとおり」。返事が無ければ、"
+            "[ふだん] の割合から見て悪い",
+            _GAP_LEVELS,
+        ),
+        "ho": score(
+            "この声への反応で、家族はふだんのお礼や相づちより喜んでいたか。ふだんより喜んでいれば良い、ふだんどおりなら"
+            "思っていたとおり、そっけなければ悪い。返事が無ければ、[ふだん] の割合から見て悪い",
+            _GAP_LEVELS,
+        ),
+        "he": score(
+            "この声への反応は、ふだんの家族の返事と比べて、どれくらい温かかったか", _WARM_LEVELS
+        ),
+    }
+    answer = await _ask(client, f"{line}\n\n{state}", questions)
+    if not getattr(answer, "ok", False):
+        return None
+    got = answer.answers or {}
+    out = {}
+    for k, levels in (("ni", _GAP_LEVELS), ("ho", _GAP_LEVELS), ("he", _WARM_LEVELS)):
+        v = _unit(got.get(k, {}), len(levels))
+        if v is None:
+            return {}
+        out[k] = v
+    return out
+
+
 #: 声と反応を覚えておく値打ち（記-al 段 2）。重みの ±1 は思い出した記憶の申告と同じ口（`OIF` の根づき）で動かす。
 OUTCOME_KEEP_CRITERIA = {
     "important": "家族の反応がはっきりしていて、次に話すときに思い出して活かしたい",
@@ -785,27 +856,38 @@ OUTCOME_KEEP_CRITERIA = {
 
 async def judge_outcome(
     client, *, talk: str, outcome: str, min_conf: float, me: "str | None" = None
-) -> "tuple[tuple[float, float, float] | None, str | None]":
+) -> "tuple[tuple[float, float, float] | None, str | None, float | None]":
     """パジュの声 1 つへの反応を見て、その声の記憶の感情と、覚えておく値打ちを 1 回で聞く（記-al 段 2・2026-12-13 本人の決定）。
 
     本人「その時話したことの感情評価を変えてほしい」「感情と同じく、重要さも変える」。渡すのは会話の終わり（`talk`）と、
     どの声にどんな反応だったか（`outcome`）。会話の終わりを見せるのは、「ありがとう」で自然に終わった会話まで沈ませないため。
-    返りは ((快, 不快, 掌握) か None, 値打ち〔`OUTCOME_KEEP_CRITERIA` の鍵〕か None)。高ぶりは聞かない（機械値のまま）。
-    Jev が使えない・失敗なら (None, None)。値打ちは確信度が低ければ None（間違った「大事」は根づきを誤って動かす）。
+    返りは ((快, 不快, 掌握) か None, 値打ち〔`OUTCOME_KEEP_CRITERIA` の鍵〕か None, 判定か None)。高ぶりは聞かない（機械値のまま）。
+    Jev が使えない・失敗なら (None, None, None)。値打ちは確信度が低ければ None（間違った「大事」は根づきを誤って動かす）。
+
+    判定は、反応がパジュの声を快く受け止めたものだった確率（`設計方針_自尊と期待` の決定 105・第 1 段）。問いの文は 12 月 15 日に
+    試したまま変えない（足しても快・不快・掌握の答えは変わらなかった）。第 1 段は測って残すだけで、判定は声の記憶の感情にも
+    気分の寄せにも渡さない。
     """
     me = me or _fallback_me()
-    # 声と言葉は 1 つ 120 字までに縮めてある（`reaction`）ので、反応（文の後ろ）は切れない。
-    state = f"[会話の終わり]\n{talk[-1200:]}\n\n[{me}の声への反応]\n{outcome}"
+    state = outcome_state(talk=talk, outcome=outcome, me=me)
     questions = {
         **_emotion_questions(me, "この声への反応で"),
         "keep": choice(
             f"この{me}の声と、それへの反応を、{me}はこれからも覚えておく値打ちがあるか",
             OUTCOME_KEEP_CRITERIA,
         ),
+        "good": noul(f"この{me}の声への反応は、{me}の声を快く受け止めた反応か"),
     }
     answer = await _ask(client, state, questions)
-    keep = picked(answer, "keep", min_conf) if getattr(answer, "ok", False) else None
-    return _emotion_from(answer), (keep if keep in OUTCOME_KEEP_CRITERIA else None)
+    ok = getattr(answer, "ok", False)
+    keep = picked(answer, "keep", min_conf) if ok else None
+    good = None
+    if ok:
+        try:
+            good = float((answer.answers.get("good") or {})["noul"])
+        except (KeyError, TypeError, ValueError):
+            good = None
+    return _emotion_from(answer), (keep if keep in OUTCOME_KEEP_CRITERIA else None), good
 
 
 #: 気分の見立ての選択肢（`observations` の読み手が使う 5 つ）。

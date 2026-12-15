@@ -3568,6 +3568,10 @@ class InformationProcessing:
         終わりと反応を見せ、快・不快・掌握と覚えておく値打ちを 1 回で聞く（`jev_judges.judge_outcome`）。感情は声の行に書き
         （高ぶりは機械値のまま）、値打ちが大事なら根づきを +1、不要なら −1（全部の面）。書けた感情を窓 1 つぶんまとめて、
         思い出した記憶と同じ寄せ方（`nudge_current_mood`）で気分を 1 回寄せる。Jev が答えなければ何も変えない。
+
+        同じ呼び出しで聞いたその場の判定（反応が声を快く受け止めたものだった確率）は、見せた文と反応の種類と一緒に表
+        `expectation_gaps` に残すだけ（`設計方針_自尊と期待` の決定 105、111・第 1 段）。声の記憶の感情にも気分の寄せにも渡さない。
+        Jev が答えなくても反応の行は書く（判定は空）。休む（`rest_gaps`）が夜の差を測る。
         """
         agent = self._agent
         jev = getattr(agent, "_jev", None)
@@ -3578,11 +3582,25 @@ class InformationProcessing:
         min_conf = float(getattr(agent.config, "jev_confidence_min", 0.6))
         pads = []
         moved = {"important": 0, "useless": 0}
+        from ..store.expectation_gaps import open_store
+
         for o in got:
             try:
-                emo, keep = await jev_judges.judge_outcome(
-                    jev, talk=talk, outcome=reaction.outcome_text(o), min_conf=min_conf, me=me
+                outcome = reaction.outcome_text(o)
+                emo, keep, good = await jev_judges.judge_outcome(
+                    jev, talk=talk, outcome=outcome, min_conf=min_conf, me=me
                 )
+                state = jev_judges.outcome_state(talk=talk, outcome=outcome, me=me)
+                try:
+                    await asyncio.to_thread(
+                        functools.partial(
+                            open_store().add, o.said_id, kind=o.kind, state=state, judged=good
+                        )
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.warning(
+                        "event-loop 反応の期待との差を残せなかった（%s）", o.kind, exc_info=True
+                    )
                 if emo is not None:
                     pad = await asyncio.to_thread(agent._oif.set_emotion, o.said_id, *emo)
                     if pad is not None:
