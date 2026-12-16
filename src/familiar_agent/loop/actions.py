@@ -270,6 +270,19 @@ def _search_in_flight(req) -> bool:
     )
 
 
+def _mood_ctx() -> str:
+    """いまの気分の数字と家のふだんの幅の 1 行（`core/inner_state.mood_words`・記-al 決定 139）。読めなければ空で、
+    調停は沈んで黙るかを聞かない。"""
+    try:
+        from ..core.inner_state import mood_words
+        from ..mood_register import load_current_mood, load_current_usual_range
+
+        return mood_words(load_current_mood(), load_current_usual_range())
+    except Exception:  # noqa: BLE001
+        logger.warning("気分を読めなかったので、沈んで黙るかは聞かない", exc_info=True)
+        return ""
+
+
 def _search_arrived(req) -> bool:
     """この求めに、結果の届いた調べものがあるか（出-dh）。失敗と、使い切って投げなかった器は数えない。"""
     return any(

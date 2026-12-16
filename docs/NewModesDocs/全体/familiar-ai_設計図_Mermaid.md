@@ -211,7 +211,7 @@ flowchart TD
   CORE -->|8| BOOT
   CORE -->|13| C
   CORE -->|26| DIF
-  CORE -->|15| GMD
+  CORE -->|17| GMD
   CORE -->|37| O
   CORE -->|20| RES
   CORE -->|3| REST
