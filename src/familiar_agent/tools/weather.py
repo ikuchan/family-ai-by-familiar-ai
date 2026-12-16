@@ -1,6 +1,7 @@
 """天気を取る道具（知-bx・2026-12-07・本人の決定 A・`設計方針_天気`）。
 
-気象庁の予報（JSON）とウェザーニュースのページを同時に読み、今日と明日の天気・気温・降水確率を並べて返す。読むのと
+気象庁の予報（JSON）とウェザーニュースのページを同時に読み、今日と明日の天気・気温・降水確率を並べて返す。明後日から
+1 週間先までは気象庁の週の予報を足す（知-cb・2026-12-16）。読むのと
 並べるのは機械（`core/weather_sources`）で、どう言うか（2 つが違うときの言い方）はスキル `skills/天気.md` に書く。
 調停の候補（調べたい意味の動作）と主LLM の道具の両方に載る。結果はその場で返り、何を言うかは次の反復が決める。
 """
@@ -31,7 +32,7 @@ TOOL_DEFINITIONS: "list[dict[str, Any]]" = [
         "name": "get_weather",
         "description": (
             "家のあたりの天気予報を、気象庁とウェザーニュースの 2 つから取る（今日と明日の天気・最高と最低の気温・"
-            "降水確率）。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
+            "降水確率。明後日から 1 週間先までは気象庁の週の予報）。週末や数日先を聞かれたときもこれを使う。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
             "天気・気温・雨・傘を尋ねられたら、検索ではなくこれを使う。"
         ),
         "input_schema": {"type": "object", "properties": {}},
@@ -101,7 +102,9 @@ class WeatherTool:
                 logger.warning("天気：気象庁の地域の一覧で地点を引けなかった")
                 return "", []
             forecast = await self._fetch_json(ws.JMA_FORECAST_URL.format(office=area.office))
-            return ws.jma_days(forecast, area, self._today())
+            issued, days = ws.jma_days(forecast, area, self._today())
+            # 明後日から先は週の予報（知-cb）。今日と明日が読めなければ、週だけでは答えない
+            return issued, (days + ws.jma_week(forecast, area, self._today())) if days else []
         except Exception as e:  # noqa: BLE001 読めなければその予報元を「読めなかった」とする
             _warn("気象庁", e, away is not None)
             return "", []

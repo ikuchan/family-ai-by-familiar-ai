@@ -364,3 +364,105 @@ def test_a_city_split_across_two_areas_is_not_guessed():
         "class10s": {"099010": {"parent": "099000"}, "099020": {"parent": "099000"}},
     }
     assert ws.jma_area_of(areas, "99104", "99100") is None
+
+
+# ── 知-cb（2026-12-16）：週末を聞かれて答えられなかった。気象庁の週の予報（明後日から 1 週間先まで）も読む ──
+
+WEEK = {
+    "reportDatetime": "2026-12-07T11:00:00+09:00",
+    "timeSeries": [
+        {
+            "timeDefines": [f"2026-12-{d:02d}T00:00:00+09:00" for d in (8, 9, 10, 11)],
+            "areas": [
+                {
+                    "area": {"code": "099010"},
+                    "weatherCodes": ["203", "100", "207", "999"],
+                    "pops": ["", "10", "60", "30"],
+                }
+            ],
+        },
+        {
+            "timeDefines": [f"2026-12-{d:02d}T00:00:00+09:00" for d in (8, 9, 10, 11)],
+            "areas": [
+                {
+                    "area": {"code": "1"},
+                    "tempsMin": ["", "4", "2", "1"],
+                    "tempsMax": ["", "16", "7", "8"],
+                }
+            ],
+        },
+    ],
+}
+FORECAST_WEEK = FORECAST + [WEEK]
+
+
+def test_jma_week_reads_the_days_after_tomorrow():
+    days = ws.jma_week(FORECAST_WEEK, ws.Area("099000", "099010"), TODAY)
+    # 明日（12/8）は細かい予報にあるので週の予報からは読まない。天気は気象庁のコードを短い言葉にする
+    assert [(d.label, d.sky, d.high, d.low, d.rain) for d in days] == [
+        ("明後日（12月9日・水）", "晴", "16", "4", (("一日", "10"),)),
+        ("12月10日（木）", "曇時々雨か雪", "7", "2", (("一日", "60"),)),
+    ]
+    # **反証の側**：知らないコードの日（12/11）は、天気を作らずに落とす
+
+
+def test_jma_week_is_empty_without_the_week_part():
+    assert ws.jma_week(FORECAST, ws.Area("099000", "099010"), TODAY) == []
+
+
+def test_jma_week_does_not_guess_among_several_week_areas():
+    two = {
+        **WEEK,
+        "timeSeries": [
+            {
+                **WEEK["timeSeries"][0],
+                "areas": [
+                    {**WEEK["timeSeries"][0]["areas"][0], "area": {"code": "099050"}},
+                    {**WEEK["timeSeries"][0]["areas"][0], "area": {"code": "099060"}},
+                ],
+            },
+            WEEK["timeSeries"][1],
+        ],
+    }
+    # 週の地域が 2 つ以上あって、家の一次細分区域と同じコードが無ければ、どちらとも決めない
+    assert ws.jma_week(FORECAST + [two], ws.Area("099000", "099010"), TODAY) == []
+
+
+def test_the_tool_returns_the_week_after_tomorrow():
+    text, ok = asyncio.run(_tool(forecast=FORECAST_WEEK).call())
+    assert ok
+    assert "明後日（12月9日・水）：晴、最高16℃・最低4℃" in text
+    assert "12月10日（木）：曇時々雨か雪、最高7℃・最低2℃、雨の確率 一日 60%" in text
+
+
+def test_jma_week_reads_a_grouped_week_area_when_it_is_the_only_one():
+    # 鹿児島の形：週の地域が、まとめた地域（区域のどれでもないコード）と、ほかの区域と同じコードの 2 つ
+    grouped = {
+        **WEEK,
+        "timeSeries": [
+            {
+                **WEEK["timeSeries"][0],
+                "areas": [
+                    {**WEEK["timeSeries"][0]["areas"][0], "area": {"code": "099100"}},
+                    {
+                        **WEEK["timeSeries"][0]["areas"][0],
+                        "area": {"code": "099020"},
+                        "weatherCodes": ["300"] * 4,
+                    },
+                ],
+            },
+            {**WEEK["timeSeries"][1], "areas": [WEEK["timeSeries"][1]["areas"][0]] * 2},
+        ],
+    }
+    days = ws.jma_week(FORECAST + [grouped], ws.Area("099000", "099010"), TODAY)
+    assert [d.sky for d in days] == [
+        "晴",
+        "曇時々雨か雪",
+    ]  # まとめた地域を読み、099020（別の区域）の雨を読まない
+
+
+def test_an_unknown_week_code_is_dropped_and_logged(caplog):
+    with caplog.at_level("WARNING"):
+        days = ws.jma_week(FORECAST_WEEK, ws.Area("099000", "099010"), TODAY)
+    assert "12月11日" not in " ".join(d.label for d in days)
+    assert "コード 999" in caplog.text
