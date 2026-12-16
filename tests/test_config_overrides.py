@@ -121,11 +121,11 @@ def test_the_default_is_used_when_nothing_is_adjusted():
 
 
 def test_the_inner_state_boundaries_are_registered_with_ranges():
-    """気分 4 軸 × 4 分位＝16 個と、欲求 5 軸の p70＝5 個が、範囲つきで登録されている。"""
+    """欲求 5 軸の p70＝5 個が、範囲つきで登録されている（気分の 16 個は撤去した・記-al 決定 128）。"""
     from familiar_agent.config_overrides import is_protected
 
     keys = [k for k in RANGES if k.startswith("InnerStateConfig.")]
-    assert len(keys) == 21, keys
+    assert len(keys) == 5, keys
     for k in keys:
         lo, hi = RANGES[k]
         assert 0.0 <= lo < hi <= 1.0, k
@@ -140,13 +140,13 @@ def test_the_inner_state_config_reads_db_over_default_and_ignores_env(monkeypatc
 
     co.clear_cache()
     co._delete_all()
-    assert InnerStateConfig().mood_p == (0.10, 0.10, 0.25, 0.35)
-    assert co.save_override("InnerStateConfig.mood_p_p70", 0.30)
+    assert InnerStateConfig().drive_p70_safety == 0.75
+    assert co.save_override("InnerStateConfig.drive_p70_safety", 0.80)
     co.clear_cache()
-    assert InnerStateConfig().mood_p == (0.10, 0.10, 0.30, 0.35)
+    assert InnerStateConfig().drive_p70_safety == 0.80
     # env に同名があっても使わない。
-    monkeypatch.setenv("INNER_STATE_MOOD_P_P70", "0.99")
+    monkeypatch.setenv("INNER_STATE_DRIVE_P70_SAFETY", "0.99")
     co.clear_cache()
-    assert InnerStateConfig().mood_p[2] == 0.30
+    assert InnerStateConfig().drive_p70_safety == 0.80
     co._delete_all()
     co.clear_cache()

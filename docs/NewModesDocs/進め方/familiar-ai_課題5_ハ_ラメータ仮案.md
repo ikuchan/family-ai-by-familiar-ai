@@ -76,6 +76,8 @@ $$\tau_M = \frac{HL_M}{\ln 2}, \qquad M \leftarrow M_{rest} + (M - M_{rest})\,\e
 
 ## C2. 内部状態の言葉（気分 4 軸 × 5 段・欲求の発火と p70）〔情-f・2026-09-14〕
 
+> 2026-12-16：気分の 5 段の言葉と境目（下の表の気分 4 行・`InnerStateConfig.mood_*` の 16 個）は撤去した。気分は数字と家のふだんの幅で見せる（`設計方針_自尊と期待` 決定 128〜133）。欲求の p70 は残る。
+
 主LLM へ渡す `[内部状態(PI)]` の境目。**生の数値は渡さず**、気分は軸ごとの実測分位で 5 段の言葉に、
 欲求は発火した軸を明示し、ほかは軸ごとの p70 を超えたものだけ弱く添える（`core/inner_state.py`）。
 境目は**層 3 の設定値**（`InnerStateConfig`・DB > 既定・`.env` を読まない）で、REST 内省が等頻度を保つ
@@ -113,7 +115,7 @@ $$\tau_M = \frac{HL_M}{\ln 2}, \qquad M \leftarrow M_{rest} + (M - M_{rest})\,\e
 | `AgentConfig.prompt_cache_write_ratio`／`prompt_cache_read_ratio` | 1.25／0.1（登録しない） | — | 動かさない。Anthropic の料金表の倍率を人が写す（出-bs 段 2・根拠台帳 §61） |
 | `AgentConfig.music_pick_fixed_at` | 0.5〔仮〕（登録しない） | — | 動かさない。Jev が選んだ 1 番目の確率がこれ以上なら 2 番目以降から引く（知-aq・根拠台帳 §62） |
 | `MemoryConfig.recent_exchanges_arbiter`／`_main` | 1〜10・1 | — | 動かさない（記-t 段 3・2026-10-15 でいまの値に固定。続き先の判定とともに規則を撤去した） |
-| `InnerStateConfig.mood_*_p10/p30/p70/p90`（16） | 0〜1・0.05 | 気分 | 機械：計測した分位へ 1 刻み |
+| `InnerStateConfig.mood_*_p10/p30/p70/p90`（16・2026-12-16 撤去） | 0〜1・0.05 | 気分 | 撤去した（気分は数字とふだんの幅・`設計方針_自尊と期待` 決定 128） |
 | `InnerStateConfig.drive_p70_*`（5） | 0〜1・0.05 | 欲求 | 機械：計測した p70 へ 1 刻み |
 
 ## D. 想起合成（重みプロファイル・正規化・下限ゲート）

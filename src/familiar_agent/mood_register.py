@@ -25,6 +25,10 @@ import json
 import logging
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .core.inner_state import UsualRange
 
 logger = logging.getLogger(__name__)
 
@@ -298,3 +302,50 @@ def save_mood(conn, mood: MoodPAD) -> None:
             " ON CONFLICT (state_key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at",
             (MOOD_STATE_KEY, json.dumps(mood.to_json_dict()), now),
         )
+
+
+# 気分のふだんの幅（記-al 決定 128〜130、133）。REST が晩に計測ログの 1 週間ぶんから測り、測れたら置き直す。
+# 測れない晩は置き直さないので、最後に測れた幅が残る。行が無ければ入れる時点の家の幅（`UsualRange()` の既定）。
+USUAL_RANGE_KEY = "mood_usual_range"
+
+
+def load_usual_range(conn) -> "UsualRange":
+    from .core.inner_state import UsualRange
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT value_json FROM agent_state WHERE state_key = %s", (USUAL_RANGE_KEY,))
+        row = cur.fetchone()
+    if not row:
+        return UsualRange()
+    try:
+        return UsualRange.from_json_dict(json.loads(row[0]))
+    except (KeyError, IndexError, TypeError, ValueError):
+        logger.warning("気分のふだんの幅を読めなかったので、初めの幅を使う", exc_info=True)
+        return UsualRange()
+
+
+def save_usual_range(conn, usual: "UsualRange") -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO agent_state (state_key, value_json, updated_at) VALUES (%s, %s, %s)"
+            " ON CONFLICT (state_key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at",
+            (USUAL_RANGE_KEY, json.dumps(usual.to_json_dict()), now),
+        )
+
+
+def load_current_usual_range() -> "UsualRange":
+    """自己接続で、いまのふだんの幅を読む（`load_current_mood` と同じ形）。
+
+    読み損ねたら初めの幅で続ける。気分の 1 行ごと落とすと、返事の回の文G も消える（見直しの指摘）。
+    """
+    from .core.inner_state import UsualRange
+    from .db import get_db
+
+    try:
+        db = get_db()
+        with db.lock:
+            return load_usual_range(db.conn())
+    except Exception:  # noqa: BLE001
+        logger.warning("気分のふだんの幅を読めなかったので、初めの幅を使う", exc_info=True)
+        return UsualRange()

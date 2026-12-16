@@ -32,7 +32,7 @@ Change = tuple[str, float, float]  # (完全名, 前, 後)
 # 実機で計測ログ 121 行のうち `気分`／`欲求` が 4 行だったのに、境目 9 件が動いた。
 MIN_SAMPLES = {"内部状態": 50, "時間切れ": 20, "関連": 20, "主LLM": 20}
 
-#: 主LLM のキャッシュの規則が見る長さ（出-bs 段 2・本人の決定）。ほかの規則は前の晩からの分だけを見る。
+#: 主LLM のキャッシュの規則と、気分のふだんの幅が見る長さ（出-bs 段 2・記-al 決定 130）。ほかの規則は前の晩からの分だけを見る。
 CACHE_WINDOW_DAYS = 7
 
 
@@ -69,36 +69,23 @@ def _defaults() -> dict[str, float]:
         "MemoryConfig.diffuse_far_share": m.diffuse_far_share,
         "AgentConfig.arbiter_timeout_sec": 5.0,
     }
-    for axis in ("p", "pn", "a", "dom"):
-        bands = getattr(inner, f"mood_{axis}")
-        for q, v in zip(("p10", "p30", "p70", "p90"), bands):
-            out[f"InnerStateConfig.mood_{axis}_{q}"] = float(v)
     for axis in ("seeking", "rest", "bond", "safety", "esteem"):
         out[f"InnerStateConfig.drive_p70_{axis}"] = float(getattr(inner, f"drive_p70_{axis}"))
     return out
 
 
 def adjust_inner_state(summary: dict) -> list[Change]:
-    """気分（P・Pn・A・Dom の p10/p30/p70/p90）と欲求（5 軸の p70）の境目を、計測した分位へ 1 刻み近づける。"""
+    """欲求（5 軸の p70）の境目を、計測した分位へ 1 刻み近づける。
+
+    気分の 5 段の境目は撤去した（記-al 決定 128）。気分は数字とふだんの幅で見せ、幅は `refresh_usual_range` が測る。
+    """
     defaults = _defaults()
     out: list[Change] = []
-    axis_of = {"P": "p", "Pn": "pn", "A": "a", "Dom": "dom"}
     counts = summary.get("件数") or {}
+    if int(counts.get("欲求", 0) or 0) < MIN_SAMPLES["内部状態"]:
+        return out
     for col, qs in summary.items():
-        if col == "件数":
-            continue
-        kind = "気分" if col in axis_of else "欲求"
-        if int(counts.get(kind, 0) or 0) < MIN_SAMPLES["内部状態"]:
-            continue
-        if col in axis_of:
-            for q in ("p10", "p30", "p70", "p90"):
-                field = f"InnerStateConfig.mood_{axis_of[col]}_{q}"
-                if q in qs:
-                    cur = _current(field, defaults[field])
-                    nxt = _step_toward(field, cur, float(qs[q]))
-                    if nxt is not None:
-                        out.append((field, cur, nxt))
-        elif col.upper() in ("SEEKING", "REST", "BOND", "SAFETY", "ESTEEM") and "p70" in qs:
+        if col.upper() in ("SEEKING", "REST", "BOND", "SAFETY", "ESTEEM") and "p70" in qs:
             field = f"InnerStateConfig.drive_p70_{col.lower()}"
             cur = _current(field, defaults[field])
             nxt = _step_toward(field, cur, float(qs["p70"]))
@@ -209,6 +196,34 @@ async def apply(agent, changes: list[Change]) -> int:
     return len(done)
 
 
+def refresh_usual_range(week: "list[measure.Row]") -> None:
+    """気分のふだんの幅を、計測ログの 1 週間ぶんから測り直して置く（記-al 決定 129、130）。
+
+    行が少ない晩は置き直さない。幅がほぼ 0 の軸は、その軸だけ前の幅のまま。最後に測れた幅が使われる（決定 133）。
+    """
+    from ..core.inner_state import MOOD_AXES, measure_usual
+    from ..db import get_db
+    from ..mood_register import load_usual_range, save_usual_range
+
+    rows = sum(1 for r in week if r.kind == "気分")
+    db = get_db()
+    with db.lock:
+        conn = db.conn()
+        usual = measure_usual(week, load_usual_range(conn))
+        if usual is None:
+            logger.info(
+                "rest 気分のふだんの幅は測れないので、前の幅のまま（1 週間の気分 %d 行）", rows
+            )
+            return
+        save_usual_range(conn, usual)
+        conn.commit()
+    logger.info("rest 気分のふだんの幅を測り直した（1 週間の気分 %d 行）", rows)
+    measure.record(
+        "ふだんの幅",
+        **{col: "{:.2f}〜{:.2f}".format(*getattr(usual, axis)) for axis, _name, col in MOOD_AXES},
+    )
+
+
 async def adjust_settings(agent) -> int:
     """層 3 の 1 段：読む → 集計 → 規則で動かす → 記録 → 計測ログを改名する。"""
     rows = measure.read_rows()
@@ -218,6 +233,10 @@ async def adjust_settings(agent) -> int:
     changes += adjust_far_share(measure.summarize_relation(rows))
     changes += await adjust_timeout(agent, measure.summarize_arbiter(rows))
     week = measure.read_rows_since(datetime.now() - timedelta(days=CACHE_WINDOW_DAYS))
+    try:
+        refresh_usual_range(week)
+    except Exception:  # noqa: BLE001
+        logger.warning("rest 気分のふだんの幅を置けなかったので、前の幅のまま", exc_info=True)
     changes += adjust_main_llm_cache(
         measure.summarize_main_llm(week),
         write=float(agent.config.prompt_cache_write_ratio),

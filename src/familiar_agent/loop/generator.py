@@ -192,23 +192,21 @@ def _iter_ctx(
 
 
 def _pi_ctx(req) -> str:
-    """mood/drive を言葉にして PI として渡す（情-f）。生の数値はプロンプトに出さず、計測ログへ。
+    """mood/drive を PI として渡す（情-f）。気分は数字と家のふだんの幅、欲求は言葉（`core/inner_state`）。
 
-    気分は 4 軸 × 5 段（軸ごとの実測分位）、欲求は発火した軸を明示し、ほかは p70 超だけ弱く
-    （`core/inner_state`）。境目は `InnerStateConfig`（層 3 の設定値・DB > 既定）。以前の
-    12 点表への最近傍 1 語と固定閾値の低・中・高は、実測で情報量 0 だった（15/15 が neutral）。
-    DB 失敗は空で degrade。
+    ふだんの幅は REST が晩に測り直して `agent_state` に置いたもの（記-al 決定 128〜130、133）。欲求の境目は
+    `InnerStateConfig`（層 3 の設定値・DB > 既定）。数値は計測ログにも書く（ふだんの幅の材料）。DB 失敗は空で degrade。
     """
     try:
         from ..config import InnerStateConfig
         from ..core import inner_state, measure
         from ..drive_register import load_current_drives
-        from ..mood_register import load_current_mood
+        from ..mood_register import load_current_mood, load_current_usual_range
 
         mood = load_current_mood()
         drives = load_current_drives()
+        usual = load_current_usual_range()
         cfg = InnerStateConfig()
-        bands = inner_state.MoodBands(p=cfg.mood_p, pn=cfg.mood_pn, a=cfg.mood_a, dom=cfg.mood_dom)
         p70 = inner_state.DriveP70(
             seeking=cfg.drive_p70_seeking,
             rest=cfg.drive_p70_rest,
@@ -217,7 +215,7 @@ def _pi_ctx(req) -> str:
             esteem=cfg.drive_p70_esteem,
         )
         fired = getattr(req, "fired_axis", "") or ""
-        # 数値は計測ログにだけ（REST 内省が境目を等頻度に合わせ直す材料・記-i）。
+        # 数値は計測ログにも（REST が気分のふだんの幅を測り直す材料・欲求の p70 を合わせ直す材料・記-i）。
         if mood is not None:
             measure.record(
                 "気分",
@@ -235,7 +233,7 @@ def _pi_ctx(req) -> str:
             ESTEEM=f"{drives.esteem:.2f}",
             発火=fired or "-",
         )
-        return inner_state.pi_line(mood, drives, fired=fired, bands=bands, p70=p70)
+        return inner_state.pi_line(mood, drives, fired=fired, usual=usual, p70=p70)
     except Exception as e:  # noqa: BLE001
         logger.debug("PI ctx unavailable: %s", e)
         return ""

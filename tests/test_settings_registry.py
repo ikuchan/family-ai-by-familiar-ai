@@ -11,7 +11,9 @@ from familiar_agent.core import settings
 
 
 def test_every_registered_setting_has_range_step_measure_rule_and_note():
-    assert len(settings.REGISTRY) >= 26  # distill・HL・far_share・timeout・n×2・内部状態 21
+    assert (
+        len(settings.REGISTRY) >= 10
+    )  # distill・HL・far_share・timeout・n×2・欲求の p70 5（気分の境目 16 は撤去・記-al 決定 128）
     for s in settings.REGISTRY:
         assert s.lo < s.hi and s.step > 0, s.field
         assert s.measure_kind, s.field
@@ -33,7 +35,6 @@ def test_the_expected_fields_are_registered():
         "AgentConfig.arbiter_timeout_sec",
         "MemoryConfig.recent_exchanges_arbiter",
         "MemoryConfig.recent_exchanges_main",
-        "InnerStateConfig.mood_p_p70",
         "InnerStateConfig.drive_p70_seeking",
     ):
         assert f in fields, f

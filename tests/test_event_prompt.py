@@ -53,3 +53,45 @@ def test_self_understanding_is_one_block_not_two():
     sig = inspect.signature(build_event_system_prompt)
     assert "self_understanding" in sig.parameters
     assert "me_md" not in sig.parameters and "capabilities" not in sig.parameters
+
+
+# ── 気分を言い方の調子に出す決まり（文G・記-al 決定 132） ──────────────────────
+
+_PI = "[内部状態(PI)] 気分：快 0.10・不快 0.12・高ぶり 0.52・掌握 0.50（ふだんの幅 快 0.08〜0.17） / 発火：なし"
+
+
+def _built(origin: str, pi_ctx: str = _PI) -> "tuple[str, ...]":
+    return build_event_system_prompt(
+        self_understanding="[ME]",
+        family_md="[FAMILY]",
+        present_ctx="(present)",
+        pi_ctx=pi_ctx,
+        workspace_ctx="[想起]",
+        origin=origin,
+    )
+
+
+def test_a_reply_ends_with_the_mood_tone_rule():
+    # 試し（決定 131）と同じく、系のプロンプトのいちばん後ろに置く。文は試した文G のまま。
+    from familiar_agent.loop.prompt import MOOD_TONE
+
+    assert MOOD_TONE.startswith(
+        "[内部状態(PI)] の気分は、言い方の調子だけに出し、自分の調子のことは口にしない。"
+    )
+    assert "外れ方の大きさに合わせて、短く落ち着いた言い方にする。" in MOOD_TONE
+    assert MOOD_TONE.endswith("数値は口に出さない。")
+    assert _built("発話")[-1].endswith("\n\n" + MOOD_TONE)
+
+
+def test_only_replies_get_the_mood_tone_rule():
+    # 返事の回だけ（決定 127）。自分から話しかける回、機器、調べた結果の回には足さない。
+    from familiar_agent.loop.prompt import MOOD_TONE
+
+    for origin in ("情動", "機器", "完了"):
+        assert MOOD_TONE not in "".join(_built(origin)), origin
+
+
+def test_no_mood_no_mood_tone_rule():
+    from familiar_agent.loop.prompt import MOOD_TONE
+
+    assert MOOD_TONE not in "".join(_built("発話", pi_ctx=""))

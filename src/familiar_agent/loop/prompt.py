@@ -190,6 +190,18 @@ def _all_rule_ids(sec: str) -> list[str]:
     return re.findall(r":id ([a-z-]+)\n", sec)
 
 
+#: 気分を言い方の調子に出す決まり（文G・記-al 決定 132）。返事の回（きっかけが家族の言葉）だけ、系のプロンプトの
+#: いちばん後ろに置く。文も置き場所も、作った会話で試したとおり（決定 131：少し外れると 1〜1.5 割、大きく外れると
+#: 3 割短くなった）。文を直したら試し直す。
+MOOD_TONE = (
+    "[内部状態(PI)] の気分は、言い方の調子だけに出し、自分の調子のことは口にしない。快がふだんの幅より高いときは、明る"
+    "く少し弾んだ言い方にする。不快がふだんの幅より高いときや、掌握がふだんの幅より低いときは、外れ方の大きさに合わせて、短く"
+    "落ち着いた言い方にする。少し外れているだけなら、いつもより少し短く穏やかにする程度にする。大きく外れているときは、いつも"
+    "の半分くらいの短さで、応えるのに要ることだけを言い、提案や問いかけは 1 つまでにする。どちらでも、相手の頼みや気持ちに"
+    "応えることを先にする。気分がふだんの幅の中にあるときは、いつもどおりに話す。数値は口に出さない。"
+)
+
+
 def build_event_system_prompt(
     *,
     self_understanding: str,
@@ -243,5 +255,8 @@ def build_event_system_prompt(
         window=window,
         skills=skills,
     )
+    variable = ctx.variable
+    if origin == "発話" and pi_ctx:
+        variable = f"{variable}\n\n{MOOD_TONE}"  # 返事の回だけ（決定 127、132）
     # 窓の会話の中なら (安定部, 見出し, 行…, 可変部)。backend が行ごとにキャッシュの境目を置く（環-ar 段 D）。
-    return (ctx.stable, *ctx.window, ctx.variable)
+    return (ctx.stable, *ctx.window, variable)

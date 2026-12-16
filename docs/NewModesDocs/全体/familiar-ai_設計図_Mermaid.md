@@ -228,7 +228,7 @@ flowchart TD
   DIF -->|1| UI
   GMD -->|2| BOOT
   GMD -->|4| C
-  GMD -->|2| CORE
+  GMD -->|3| CORE
   GMD -->|1| DIF
   GMD -->|1| O
   O -->|2| B
@@ -241,8 +241,10 @@ flowchart TD
   RES -->|20| CORE
   RES -->|1| GMD
   RES -->|1| W
+  REST -->|1| BOOT
   REST -->|9| C
   REST -->|34| CORE
+  REST -->|2| GMD
   REST -->|24| O
   REST -->|13| RES
   SS -->|1| BOOT

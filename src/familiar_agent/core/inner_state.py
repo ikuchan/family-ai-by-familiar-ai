@@ -1,30 +1,23 @@
-"""内部状態（気分・欲求）を主LLM へ渡す言葉（情-f・2026-09-14）。
+"""内部状態（気分・欲求）を主LLM へ渡す言葉（情-f・2026-09-14・記-al 決定 128〜130 で気分を数字に）。
 
-**気分は 4 軸 × 5 段。** 境目はその軸の実測分布の分位（p10／p30／p70／p90）で、等頻度なので
-どの段も実際に出る。以前は 12 点の感情ラベル表（`emotion_pad.LABEL_PAD`）への最近傍 1 語で、
-記-g で測り直した PAD の幅（P 0.10〜0.35・A 0.36〜0.50）は表の座標（P 0.85 など・記-g 前）と
-別のスケールだったため、09-12〜14 の 15 回の更新が 15 回 `neutral` で情報量 0 だった。表と
-`label_from_pad` は GUI と評価器のラベルに残す。プロンプトはここを使う。
+**気分は 4 軸の数字と、家のふだんの幅。** 例：「快 0.10・不快 0.12・高ぶり 0.52・掌握 0.50（ふだんの幅 快 0.08〜0.17・…）」。
+ふだんの幅は、計測ログの 1 週間ぶんの気分の行から、軸ごとに上下 1 割を除いた範囲（p10〜p90）で、REST が晩に
+測り直す（`loop/rest_settings.refresh_usual_range`）。以前の 4 軸 × 5 段の言葉には、境目が重なる軸で平静のすぐ下が
+「とても低い」になる癖があった（家の 247 回のうち 156 回）。主LLM がこの数字で言い方の調子を変えることは、
+作った会話で確かめた（決定 128、131）。数字を声に出さないのは決まりの文（`no-raw-internal-metrics`）が受け持つ。
 
 **欲求は発火した軸を明示し、ほかはその軸の p70 を超えたものだけ弱く添える。** 固定の
 0.5／0.75 では REST（人が居るあいだ放電されず 0.95 に張り付く）が常に「高」、BOND・ESTEEM
 （0.00〜0.08）が常に「低」で、情報が無かった。軸ごとの分位なら、張り付いた軸は自分の p70 を
-超えないので出ない。
-
-境目（`MoodBands`・`DriveP70`）は層 3 の設定値で、REST 内省が等頻度を保つように合わせ直す
-（`設計方針_REST内省_設定値を調整する`）。**生の数値はここから先へ出さない**（規則
-`no-raw-internal-metrics`）。数値は計測ログにだけ書く。
+超えないので出ない。欲求の数字は出さない。境目（`DriveP70`）は層 3 の設定値で、REST 内省が合わせ直す。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-# 段の言葉。上から順に p90 以上／p70 以上／p30 以上／p10 以上／それ未満。
-_LEVELS = ("とても高い", "高い", "ふつう", "低い", "とても低い")
-
-#: 軸の日本語名（プロンプトに出る語）。
-MOOD_AXES = (("p", "うれしさ"), ("pn", "つらさ"), ("a", "高ぶり"), ("dom", "余裕"))
+#: 気分の軸の日本語名（プロンプトに出る語・設計の言葉・決定 120）と、計測ログの列名。
+MOOD_AXES = (("p", "快", "P"), ("pn", "不快", "Pn"), ("a", "高ぶり", "A"), ("dom", "掌握", "Dom"))
 DRIVE_AXES = (
     ("seeking", "SEEKING", "探索したい"),
     ("rest", "REST", "休みたい"),
@@ -40,15 +33,52 @@ _DRIVE_WEAK = {
     "esteem": "認められたさ",
 }
 
+#: 1 週間の気分の行がこれに満たなければ、ふだんの幅は測れない（仮の値・決定 133・家はいま 1 週間で 48 行）。
+USUAL_MIN_ROWS = 20
+#: 軸の幅（p90 − p10）がこれに満たなければ、その軸は測れない（ほとんど動かなかった週・仮の値）。その軸だけ前の幅のまま。
+USUAL_MIN_WIDTH = 0.01
+
 
 @dataclass(frozen=True)
-class MoodBands:
-    """気分 4 軸の境目 (p10, p30, p70, p90)。初期値は 2026-09-14 の実測（記-g 後・30 日・1,646 件）。"""
+class UsualRange:
+    """気分 4 軸のふだんの幅 (p10, p90)。初期値は入れる時点の家の 1 週間ぶん（12-09〜12-16・48 行・決定 133）。"""
 
-    p: tuple[float, float, float, float] = (0.10, 0.10, 0.25, 0.35)
-    pn: tuple[float, float, float, float] = (0.10, 0.10, 0.10, 0.15)
-    a: tuple[float, float, float, float] = (0.36, 0.50, 0.50, 0.50)
-    dom: tuple[float, float, float, float] = (0.50, 0.50, 0.55, 0.60)
+    p: tuple[float, float] = (0.08, 0.17)
+    pn: tuple[float, float] = (0.06, 0.11)
+    a: tuple[float, float] = (0.50, 0.57)
+    dom: tuple[float, float] = (0.45, 0.58)
+
+    def to_json_dict(self) -> dict:
+        return {axis: list(getattr(self, axis)) for axis, _name, _col in MOOD_AXES}
+
+    @classmethod
+    def from_json_dict(cls, d: dict) -> "UsualRange":
+        return cls(**{axis: (float(d[axis][0]), float(d[axis][1])) for axis, _n, _c in MOOD_AXES})
+
+
+def measure_usual(rows, last: UsualRange) -> "UsualRange | None":
+    """計測ログの行から、気分のふだんの幅を測る（決定 129、130、133）。
+
+    行が足りなければ None（呼び手は最後に測れた幅を使い続ける）。幅がほぼ 0 の軸は、その軸だけ `last` の幅のまま
+    （高ぶりは 0.50 に積み上がりやすく、1 軸のせいでほかの軸まで測り直せなくなるのを避ける）。
+    """
+    from .measure import _quantile
+
+    mood = [r for r in rows if r.kind == "気分"]
+    if len(mood) < USUAL_MIN_ROWS:
+        return None
+    got: dict[str, tuple[float, float]] = {}
+    for axis, _name, col in MOOD_AXES:
+        vals = []
+        for r in mood:
+            try:
+                vals.append(float(r.fields[col]))
+            except (KeyError, ValueError):
+                continue
+        lo, hi = round(_quantile(vals, 0.1), 2), round(_quantile(vals, 0.9), 2)
+        flat = len(vals) < USUAL_MIN_ROWS or hi - lo < USUAL_MIN_WIDTH - 1e-9
+        got[axis] = getattr(last, axis) if flat else (lo, hi)
+    return UsualRange(**got)
 
 
 @dataclass(frozen=True)
@@ -62,34 +92,16 @@ class DriveP70:
     esteem: float = 0.07
 
 
-def level(value: float, bands: tuple[float, float, float, float]) -> str:
-    """値を 5 段の言葉に。境目は上の段に入る（p90 以上＝とても高い …）。
-
-    **分位が重なる軸は、その段を空にする。** 実測では A の p30・p70・p90 がすべて 0.50 で
-    （値が 1 点に積み上がっている）、素朴に「p90 以上」とすると積み上がった値そのものが
-    「とても高い」になる。積み上がった値は中央なので「ふつう」。上の段に入るのは、その境目が
-    下の境目より真に大きいときだけ。
-    """
-    p10, p30, p70, p90 = bands
-    if p90 > p70 and value >= p90:
-        return _LEVELS[0]
-    if p70 > p30 and value >= p70:
-        return _LEVELS[1]
-    if value < p10:
-        return _LEVELS[4]
-    if p30 > p10 and value < p30:
-        return _LEVELS[3]
-    return _LEVELS[2]
-
-
-def mood_words(mood, bands: MoodBands) -> str:
-    """気分を「うれしさ 高い・つらさ ふつう・…」に。未測定（None）ならそう言う。"""
+def mood_words(mood, usual: UsualRange) -> str:
+    """気分を「快 0.10・不快 0.12・高ぶり 0.52・掌握 0.50（ふだんの幅 快 0.08〜0.17・…）」に。未測定（None）ならそう言う。"""
     if mood is None:
         return "気分は測れていない"
-    parts = [
-        f"{name} {level(getattr(mood, axis), getattr(bands, axis))}" for axis, name in MOOD_AXES
-    ]
-    return "・".join(parts)
+    now = "・".join(f"{name} {getattr(mood, axis):.2f}" for axis, name, _col in MOOD_AXES)
+    usual_text = "・".join(
+        f"{name} {getattr(usual, axis)[0]:.2f}〜{getattr(usual, axis)[1]:.2f}"
+        for axis, name, _col in MOOD_AXES
+    )
+    return f"{now}（ふだんの幅 {usual_text}）"
 
 
 def drive_words(drives, fired: str, p70: DriveP70) -> str:
@@ -108,6 +120,6 @@ def drive_words(drives, fired: str, p70: DriveP70) -> str:
     return head
 
 
-def pi_line(mood, drives, *, fired: str, bands: MoodBands, p70: DriveP70) -> str:
-    """主LLM へ渡す 1 行。生の数値を含まない。"""
-    return f"[内部状態(PI)] 気分：{mood_words(mood, bands)} / {drive_words(drives, fired, p70)}"
+def pi_line(mood, drives, *, fired: str, usual: UsualRange, p70: DriveP70) -> str:
+    """主LLM へ渡す 1 行。気分は数字とふだんの幅、欲求は言葉。"""
+    return f"[内部状態(PI)] 気分：{mood_words(mood, usual)} / {drive_words(drives, fired, p70)}"

@@ -22,7 +22,6 @@ class Setting:
     note: str  # 根拠（`根拠台帳` の節など）
 
 
-_MOOD_AXES = ("p", "pn", "a", "dom")
 _DRIVE_AXES = ("seeking", "rest", "bond", "safety", "esteem")
 
 REGISTRY: tuple[Setting, ...] = (
@@ -134,19 +133,6 @@ REGISTRY: tuple[Setting, ...] = (
         "申告",
         "機械",
         "直近の窓（主LLM）。規則は軽量LLM と同じ（課題5 D 章）",
-    ),
-    *(
-        Setting(
-            f"InnerStateConfig.mood_{axis}_{q}",
-            0.0,
-            1.0,
-            0.05,
-            "気分",
-            "機械",
-            "気分の言葉の境目＝その軸の実測分位。等頻度を保つように取り直す（課題5 C2 節）",
-        )
-        for axis in _MOOD_AXES
-        for q in ("p10", "p30", "p70", "p90")
     ),
     *(
         Setting(

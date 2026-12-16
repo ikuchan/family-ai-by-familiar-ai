@@ -35,14 +35,16 @@ def test_summaries_carry_their_sample_counts():
 
 
 def test_inner_state_does_not_move_below_the_minimum():
-    few = measure.summarize_inner_state(
-        _rows("気分", rs.MIN_SAMPLES["内部状態"] - 1, P=0.9, Pn=0.0, A=0.9, Dom=0.9)
-    )
+    # 動かすのは欲求の p70 だけ（気分の 5 段の境目は撤去した・記-al 決定 128）。
+    few = measure.summarize_inner_state(_rows("欲求", rs.MIN_SAMPLES["内部状態"] - 1, BOND=0.9))
     assert rs.adjust_inner_state(few) == []
-    enough = measure.summarize_inner_state(
-        _rows("気分", rs.MIN_SAMPLES["内部状態"], P=0.9, Pn=0.0, A=0.9, Dom=0.9)
-    )
+    enough = measure.summarize_inner_state(_rows("欲求", rs.MIN_SAMPLES["内部状態"], BOND=0.9))
     assert rs.adjust_inner_state(enough) != []
+    # 気分の行がいくらあっても、境目の規則は動かさない。
+    mood = measure.summarize_inner_state(
+        _rows("気分", rs.MIN_SAMPLES["内部状態"] * 2, P=0.9, Pn=0.0, A=0.9, Dom=0.9)
+    )
+    assert rs.adjust_inner_state(mood) == []
 
 
 def test_far_share_does_not_move_below_the_minimum():

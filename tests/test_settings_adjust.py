@@ -20,17 +20,17 @@ def _reset():
     co.clear_cache()
 
 
-def test_inner_state_boundaries_follow_the_measured_quantiles_one_step_at_a_time():
+def test_drive_boundaries_follow_the_measured_quantiles_one_step_at_a_time():
     _reset()
     summary = {
-        "件数": {"気分": 50, "欲求": 0},
-        "P": {"p10": 0.10, "p30": 0.12, "p70": 0.40, "p90": 0.50},
+        "件数": {"気分": 0, "欲求": 50},
+        "SAFETY": {"p10": 0.1, "p30": 0.3, "p70": 0.95, "p90": 0.99},
+        "BOND": {"p10": 0.0, "p30": 0.0, "p70": 0.04, "p90": 0.1},
     }
     changes = rs.adjust_inner_state(summary)
-    # p70 は 0.25 → 0.30（刻み 0.05 で 1 段だけ・目標 0.40 に近づく）、p90 は 0.35 → 0.40、p30 は 0.10 → 0.12 に届かず（刻み未満は動かさない）
-    assert ("InnerStateConfig.mood_p_p70", 0.25, 0.30) in changes
-    assert ("InnerStateConfig.mood_p_p90", 0.35, 0.40) in changes
-    assert not any(c[0] == "InnerStateConfig.mood_p_p30" for c in changes)
+    # SAFETY の p70 は 0.75 → 0.80（刻み 0.05 で 1 段だけ・目標 0.95 に近づく）。BOND の 0.03 → 0.04 は刻み未満で動かさない。
+    assert ("InnerStateConfig.drive_p70_safety", 0.75, 0.80) in changes
+    assert not any(c[0] == "InnerStateConfig.drive_p70_bond" for c in changes)
 
 
 def test_far_share_moves_toward_the_referenced_order():

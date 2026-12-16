@@ -1,0 +1,129 @@
+"""気分のふだんの幅（記-al 決定 128〜130、133）。
+
+主LLM へは、気分の数字と、家のふだんの幅を見せる。ふだんの幅は、計測ログの 1 週間ぶんの気分の行から、軸ごとに
+上下 1 割を除いた範囲（p10〜p90）で、REST が晩に測り直す。測れないとき（行が少ない、幅がほぼ 0）は、最後に
+測れた幅を使い続ける。一度も測れていないうちは、入れる時点で家で測った幅を使う。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock
+
+import psycopg2
+
+from familiar_agent import mood_register
+from familiar_agent.core import inner_state
+from familiar_agent.core.inner_state import UsualRange
+from familiar_agent.core.measure import Row
+from familiar_agent.loop import rest_settings
+
+
+def _db_conn():
+    conn = psycopg2.connect(os.environ["DATABASE_URL"])
+    conn.autocommit = True
+    return conn
+
+
+def _mood_rows(n: int, *, flat: bool = False) -> list[Row]:
+    rows = []
+    for i in range(n):
+        k = 0 if flat else i % 11  # 0〜10 を繰り返す（p10 は 1、p90 は 9 の値）
+        rows.append(
+            Row(
+                when=datetime(2026, 12, 10, 12, 0) + timedelta(minutes=i),
+                kind="気分",
+                fields={
+                    "P": f"{0.05 + 0.01 * k:.2f}",
+                    "Pn": f"{0.05 + 0.01 * k:.2f}",
+                    "A": f"{0.45 + 0.01 * k:.2f}",
+                    "Dom": f"{0.40 + 0.02 * k:.2f}",
+                },
+            )
+        )
+    return rows
+
+
+_LAST = UsualRange(p=(0.07, 0.19), pn=(0.05, 0.12), a=(0.48, 0.58), dom=(0.44, 0.60))
+
+
+def test_the_usual_range_is_the_middle_eight_tenths_of_each_axis():
+    got = inner_state.measure_usual(_mood_rows(44), _LAST)
+    assert got == UsualRange(p=(0.06, 0.14), pn=(0.06, 0.14), a=(0.46, 0.54), dom=(0.42, 0.58))
+
+
+def test_too_few_rows_cannot_be_measured():
+    # 1 週間に 20 行に届かなければ測れない（仮の値・決定 133）。いまの家は 1 週間で 48 行。
+    assert inner_state.measure_usual(_mood_rows(inner_state.USUAL_MIN_ROWS - 1), _LAST) is None
+    assert inner_state.measure_usual(_mood_rows(inner_state.USUAL_MIN_ROWS), _LAST) is not None
+
+
+def test_a_flat_axis_keeps_its_last_range_and_the_others_are_measured():
+    # 幅が 0.01 に届かない軸（その週ほとんど動かなかった軸）だけ、最後に測れた幅のまま。ほかの軸は測り直す
+    # （高ぶりは 0.50 に積み上がりやすい・1 軸のせいで 4 軸とも止まらないように）。
+    rows = _mood_rows(44)
+    for r in rows:
+        r.fields["A"] = "0.50"
+    got = inner_state.measure_usual(rows, _LAST)
+    assert got == UsualRange(p=(0.06, 0.14), pn=(0.06, 0.14), a=_LAST.a, dom=(0.42, 0.58))
+    assert inner_state.measure_usual(_mood_rows(40, flat=True), _LAST) == _LAST
+
+
+def test_other_rows_do_not_count():
+    rows = (
+        _mood_rows(inner_state.USUAL_MIN_ROWS - 1)
+        + [Row(when=datetime(2026, 12, 10), kind="欲求", fields={"BOND": "0.5"})] * 5
+    )
+    assert inner_state.measure_usual(rows, _LAST) is None
+
+
+def test_the_first_range_is_the_one_measured_at_home():
+    # 一度も測れていないうちは、入れる時点で家の 1 週間ぶん（48 行）から測った幅（決定 133）。
+    assert UsualRange() == UsualRange(
+        p=(0.08, 0.17), pn=(0.06, 0.11), a=(0.50, 0.57), dom=(0.45, 0.58)
+    )
+
+
+def _run_rest(monkeypatch, week: list[Row]) -> None:
+    monkeypatch.setattr(rest_settings.measure, "read_rows", lambda: [])
+    monkeypatch.setattr(rest_settings.measure, "rotate", lambda: None)
+    monkeypatch.setattr(rest_settings.measure, "read_rows_since", lambda when, base_dir=None: week)
+    monkeypatch.setattr(rest_settings, "adjust_timeout", AsyncMock(return_value=[]))
+    agent = MagicMock()
+    agent.config.prompt_cache_write_ratio = 1.25
+    agent.config.prompt_cache_read_ratio = 0.1
+    asyncio.run(rest_settings.adjust_settings(agent))
+
+
+def test_the_range_is_kept_in_agent_state_and_rest_measures_it_again(monkeypatch):
+    # agent_state の同じ行を読み書きするので、1 つの試験で順に確かめる（並べて走らせると互いに消し合う）。
+    conn = _db_conn()
+    with conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM agent_state WHERE state_key = %s", (mood_register.USUAL_RANGE_KEY,)
+        )
+    # 一度も測れていなければ、初めの幅。
+    assert mood_register.load_usual_range(conn) == UsualRange()
+    # REST が 1 週間ぶんから測り直して置く。
+    _run_rest(monkeypatch, _mood_rows(44))
+    measured = UsualRange(p=(0.06, 0.14), pn=(0.06, 0.14), a=(0.46, 0.54), dom=(0.42, 0.58))
+    assert mood_register.load_usual_range(conn) == measured
+    # 測れない晩（行が少ない）は置き直さず、最後に測れた幅が残る。
+    _run_rest(monkeypatch, _mood_rows(5))
+    assert mood_register.load_usual_range(conn) == measured
+    # 置いた幅は、そのまま読み戻せる。
+    other = UsualRange(p=(0.07, 0.19), pn=(0.05, 0.12), a=(0.48, 0.58), dom=(0.44, 0.60))
+    mood_register.save_usual_range(conn, other)
+    assert mood_register.load_usual_range(conn) == other
+    conn.close()
+
+
+def test_a_failed_read_falls_back_to_the_first_range(monkeypatch):
+    # 読み損ねても気分の 1 行を落とさない（落とすと文G も消える）。初めの幅で続ける。
+    def broken():
+        raise RuntimeError("DB に届かない")
+
+    monkeypatch.setattr("familiar_agent.db.get_db", broken)
+    assert mood_register.load_current_usual_range() == UsualRange()

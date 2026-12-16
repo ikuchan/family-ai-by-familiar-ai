@@ -1062,23 +1062,12 @@ class AgentConfig:
 class InnerStateConfig:
     """内部状態の言葉の境目（情-f・2026-09-14・層 3 の設定値）。
 
-    気分 4 軸の (p10, p30, p70, p90) と欲求 5 軸の p70。初期値は実測（`core/inner_state.py`）。
-    REST 内省が等頻度を保つように合わせ直す（`設計方針_REST内省_設定値を調整する`）。
+    欲求 5 軸の p70。初期値は実測（`core/inner_state.py`）。REST 内省が合わせ直す
+    （`設計方針_REST内省_設定値を調整する`）。気分の 5 段の境目は撤去した（記-al 決定 128。気分は数字と
+    ふだんの幅で見せ、幅は `agent_state` に置く）。
     **`.env` は読まない**（DB > 既定）。
     """
 
-    mood_p: tuple[float, float, float, float] = field(
-        default_factory=lambda: _bands("InnerStateConfig.mood_p", (0.10, 0.10, 0.25, 0.35))
-    )
-    mood_pn: tuple[float, float, float, float] = field(
-        default_factory=lambda: _bands("InnerStateConfig.mood_pn", (0.10, 0.10, 0.10, 0.15))
-    )
-    mood_a: tuple[float, float, float, float] = field(
-        default_factory=lambda: _bands("InnerStateConfig.mood_a", (0.36, 0.50, 0.50, 0.50))
-    )
-    mood_dom: tuple[float, float, float, float] = field(
-        default_factory=lambda: _bands("InnerStateConfig.mood_dom", (0.50, 0.50, 0.55, 0.60))
-    )
     drive_p70_seeking: float = field(
         default_factory=lambda: _resolve_setting("InnerStateConfig.drive_p70_seeking", 0.66)
     )
@@ -1094,14 +1083,6 @@ class InnerStateConfig:
     drive_p70_esteem: float = field(
         default_factory=lambda: _resolve_setting("InnerStateConfig.drive_p70_esteem", 0.07)
     )
-
-
-def _bands(
-    prefix: str, default: tuple[float, float, float, float]
-) -> tuple[float, float, float, float]:
-    """(p10, p30, p70, p90) を 4 つの設定値（`…_p10` など）から組む。"""
-    names = ("p10", "p30", "p70", "p90")
-    return tuple(_resolve_setting(f"{prefix}_{n}", d) for n, d in zip(names, default))  # type: ignore[return-value]
 
 
 @dataclass
