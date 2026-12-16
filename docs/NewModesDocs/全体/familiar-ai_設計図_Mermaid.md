@@ -234,8 +234,8 @@ flowchart TD
   O -->|2| B
   O -->|15| BOOT
   O -->|4| C
-  O -->|16| CORE
-  O -->|7| GMD
+  O -->|18| CORE
+  O -->|8| GMD
   O -->|1| RES
   O -->|6| W
   RES -->|20| CORE
