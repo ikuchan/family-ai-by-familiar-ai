@@ -82,6 +82,9 @@ def test_the_line_names_the_band_the_person_and_the_counts():
         ex.ask_line(b, "パパ")
         == "[期待] 21時〜5時にパパへ問いかけると、最近 5 回中 2 回返事があった。"
     )
+    narrow = ex.AskBand(start=18 * 60 + 5, end=18 * 60 + 40, n=3, m=3)
+    # **反証の側**：狭い区切りを「18時〜18時」にしない
+    assert ex.ask_line(narrow, "ママ").startswith("[期待] 18時5分〜18時40分にママへ")
 
 
 def test_bands_round_trip_through_json():

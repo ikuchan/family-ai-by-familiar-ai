@@ -144,10 +144,15 @@ def band_at(bands: "list[AskBand]", at: datetime) -> "AskBand | None":
     return next((b for b in bands if b.start <= minute < b.end), None)
 
 
+def _clock(minute: int) -> str:
+    h, m = divmod(minute % _DAY, 60)
+    return f"{h}時" if not m else f"{h}時{m}分"
+
+
 def ask_line(band: AskBand, name: str) -> str:
-    """声を書く LLM に渡す期待の 1 行（決定 146）。"""
+    """声を書く LLM に渡す期待の 1 行（決定 146）。区切りは 1 時間より狭いことがあるので、半端な分は分まで書く。"""
     return (
-        f"[期待] {band.start // 60 % 24}時〜{band.end // 60 % 24}時に{name}へ問いかけると、"
+        f"[期待] {_clock(band.start)}〜{_clock(band.end)}に{name}へ問いかけると、"
         f"最近 {band.n} 回中 {band.m} 回返事があった。"
     )
 
