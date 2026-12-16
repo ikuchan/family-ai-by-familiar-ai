@@ -17,7 +17,7 @@ from ..db import under_db_lock
 from . import clock
 
 if TYPE_CHECKING:
-    from ..core.expectation import Expectation
+    from ..core.expectation import Expectation, Fact
 
 
 @dataclass(frozen=True)
@@ -109,6 +109,44 @@ class ExpectationGapStore:
             warmth_sum=float(_get(row, "ws", 2)),
             warmth_n=int(_get(row, "wn", 3)),
         )
+
+    def facts(self) -> "list[Fact]":
+        """反応ごとの、期待を作る材料（古い順・決定 143〜148）。
+
+        声の種類は声の元の記録から、問いかけかは声の文から決める（`core/expectation`）。相手は、声の元になった家族の言葉の
+        話し手（`actor` の面）で、家族の言葉への答えにしか残らない。
+        """
+        from ..core.expectation import Fact, is_question, origin_of
+        from ..person_memory_manager import AGENT_SELF_ID
+
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT g.said_id, g.created_at, g.kind, o.content, p.direction, p.content, "
+                "(SELECT s.person_id FROM situated_memories s WHERE p.direction = '発話' "
+                "AND s.obs_id = p.id AND s.relation_key = 'actor' AND s.person_id <> %s "
+                "ORDER BY s.person_id LIMIT 1) "
+                "FROM expectation_gaps g LEFT JOIN observations o ON o.id = g.said_id "
+                "LEFT JOIN observations p ON p.id = o.parent_id ORDER BY g.created_at",
+                (AGENT_SELF_ID,),
+            )
+            rows = cur.fetchall()
+        self._conn.commit()
+        out = []
+        for r in rows:
+            sid, at, kind, said, pd, pc, who = (
+                tuple(r) if isinstance(r, tuple) else tuple(r.values())
+            )
+            out.append(
+                Fact(
+                    said_id=str(sid),
+                    at=at,
+                    kind=str(kind),
+                    origin=origin_of(pd, pc),
+                    question=is_question(str(said or "")),
+                    person=None if who is None else str(who),
+                )
+            )
+        return out
 
     def unmeasured(self, *, only: "list[str] | None" = None, limit: int = 200) -> "list[GapRow]":
         """まだ夜の差を測っていない行（古い順）。"""

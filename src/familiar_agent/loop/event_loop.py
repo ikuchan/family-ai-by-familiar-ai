@@ -105,6 +105,7 @@ from .actions import (
     _weather_def,
     _football_def,
     _mood_ctx,
+    _ask_ctx,
     _query_label,
     _search_arrived,
     _searches,
@@ -1035,6 +1036,12 @@ class InformationProcessing:
             + self._req.noticed,
             window=window,
             skills=skills,
+            # 返事の回だけ、いまの話し手と時間帯の問いかけへの返事の割合（記-al 決定 145〜148）。
+            ask_ctx=(
+                _ask_ctx(*self._speaker_id_and_name(), datetime.now(clock.local_tz()))
+                if self._req.trigger_kind == "発話"
+                else ""
+            ),
         )
 
     def _researched(self) -> bool:
@@ -6009,6 +6016,18 @@ class InformationProcessing:
         if device is None:
             return None
         return [device[0]] if device[0] else []
+
+    def _speaker_id_and_name(self) -> "tuple[str | None, str]":
+        """いまの話者の人物 id と、同じ id から引いた名前（期待の 1 行で、ある人の割合に別の人の名前を付けないため）。"""
+        device = self._device_speaker()
+        if device is not None:
+            return device[0], device[1]
+        pid = self._agent._pmm.current_speaker_id
+        name = ""
+        if pid:
+            with contextlib.suppress(Exception):
+                name = str(self._agent._pmm.get_person_name(pid) or "")
+        return pid, name
 
     def _speaker_id(self) -> "str | None":
         """いまの求めの話者の人物 id（想起の面）。端末の求めは端末の話者、家の求めは家の話者。"""

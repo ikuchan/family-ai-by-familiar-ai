@@ -56,11 +56,16 @@ async def measure_gaps(
     days, least = int(m.gap_usual_days), int(m.gap_usual_min)
     jev = getattr(agent, "_jev", None)
     if jev is None or not getattr(jev, "available", False):
-        await _keep_todays_baseline(store, days=days, gaps=[])  # 基準値は件数と和だけで作る
+        await _keep_todays_baseline(
+            store, days=days, gaps=[], facts=await _facts(store)
+        )  # 基準値は件数と和だけで作る
         return GapsResult()
     jev = night_client(jev)
     me = agent._me_name()  # その場で見せた文と同じ名前（試した文のまま）
     rows = await asyncio.to_thread(functools.partial(store.unmeasured, only=only, limit=limit))
+    facts = await _facts(store)
+    # 声ごとの期待は、ループの外（別のスレッド）でまとめて作る（材料が多いと、イベントループを止めるため）
+    expects = await asyncio.to_thread(_expectations, rows, facts or [], days)
     measured = waiting = failed = closed = 0
     gaps: "list[ex.Gap]" = []
     for row in rows:
@@ -87,7 +92,8 @@ async def measure_gaps(
             base = await asyncio.to_thread(
                 functools.partial(store.expectation, row.created_at, days=days)
             )
-            gaps.append(ex.compare(kind=row.kind, ni=night.get("ni"), base=base))
+            expected = expects.get(row.said_id)
+            gaps.append(ex.compare(kind=row.kind, ni=night.get("ni"), base=base, expected=expected))
         except Exception:  # noqa: BLE001  比べ損ねても、測るのと今日の基準値は続ける
             logger.warning("rest 反応をその日の期待の基準値と比べられなかった", exc_info=True)
     logger.info(
@@ -97,15 +103,38 @@ async def measure_gaps(
         closed,
         failed,
     )
-    await _keep_todays_baseline(store, days=days, gaps=gaps)
+    await _keep_todays_baseline(store, days=days, gaps=gaps, facts=facts)
     return GapsResult(measured=measured, waiting=waiting, failed=failed, closed=closed)
 
 
 EXPECTATION_KEY = "expectation_baseline"
+#: 人ごとの問いかけの区切り（決定 145〜148）。声の前に読む（`loop/actions._ask_ctx`）。
+BANDS_KEY = "expectation_bands"
 
 
-def _save_baseline(base: "ex.Expectation") -> None:
-    """今日の期待の基準値を `agent_state` に残す（決定 141。マイグレーションは要らない）。"""
+async def _facts(store) -> "list[ex.Fact] | None":
+    """期待を作る材料。読めなければ None（比べは全体の返事の率に任せ、残してある区切りは上書きしない）。"""
+    try:
+        return await asyncio.to_thread(store.facts)
+    except Exception:  # noqa: BLE001
+        logger.warning("rest 期待を作る材料を読めなかった", exc_info=True)
+        return None
+
+
+def _expectations(rows, facts: "list[ex.Fact]", days: int) -> "dict[str, float | None]":
+    """測る行ごとの、その声の期待（`core/expectation.expected_presence`）。"""
+    by_id = {f.said_id: f for f in facts}
+    return {
+        row.said_id: (
+            None
+            if row.said_id not in by_id
+            else ex.expected_presence(by_id[row.said_id], facts, days=days)
+        )
+        for row in rows
+    }
+
+
+def _put_state(key: str, value) -> None:
     import json
     from datetime import datetime, timezone
 
@@ -119,16 +148,24 @@ def _save_baseline(base: "ex.Expectation") -> None:
                 "INSERT INTO agent_state (state_key, value_json, updated_at) VALUES (%s, %s, %s)"
                 " ON CONFLICT (state_key) DO UPDATE SET value_json = EXCLUDED.value_json,"
                 " updated_at = EXCLUDED.updated_at",
-                (
-                    EXPECTATION_KEY,
-                    json.dumps(base.to_json_dict()),
-                    datetime.now(timezone.utc).isoformat(),
-                ),
+                (key, json.dumps(value), datetime.now(timezone.utc).isoformat()),
             )
         conn.commit()
 
 
-async def _keep_todays_baseline(store, *, days: int, gaps: "list[ex.Gap]") -> None:
+def _save_bands(bands: "dict[str, list]") -> None:
+    """人ごとの今日の区切りを `agent_state` に残す（マイグレーションは要らない）。"""
+    _put_state(BANDS_KEY, bands)
+
+
+def _save_baseline(base: "ex.Expectation") -> None:
+    """今日の期待の基準値を `agent_state` に残す（決定 141。マイグレーションは要らない）。"""
+    _put_state(EXPECTATION_KEY, base.to_json_dict())
+
+
+async def _keep_todays_baseline(
+    store, *, days: int, gaps: "list[ex.Gap]", facts: "list[ex.Fact] | None"
+) -> None:
     """今日の基準値を計算して残し、この回に比べた差の件数をログに出す。失敗しても休むは続ける。"""
     from datetime import datetime
 
@@ -142,11 +179,24 @@ async def _keep_todays_baseline(store, *, days: int, gaps: "list[ex.Gap]") -> No
     except Exception:  # noqa: BLE001
         logger.warning("rest 期待の基準値を残せなかった", exc_info=True)
         return
+    bands: dict = {}
+    try:
+        if facts is None:
+            raise RuntimeError(
+                "材料を読めなかった"
+            )  # 空で上書きすると、声の前の 1 行が誰にも出なくなる
+        bands = {
+            who: ex.bands_to_json(ex.ask_bands(points))
+            for who, points in ex.ask_points(facts).items()
+        }
+        await asyncio.to_thread(_save_bands, bands)
+    except Exception:  # noqa: BLE001
+        logger.warning("rest 問いかけの区切りを残せなかった", exc_info=True)
     presence = [g.presence for g in gaps if g.presence is not None]
     content = [g.content for g in gaps if g.content is not None]
     logger.info(
         "rest 期待の基準値と比べた：有無 %d 件（平均の差 %s）・中身 %d 件（平均の差 %s）"
-        "・今日の返事の率 %s（反応 %d 件）・返事の温かさ %s（%d 件）",
+        "・今日の返事の率 %s（反応 %d 件）・返事の温かさ %s（%d 件）・問いかけの区切りのある人 %d",
         len(presence),
         f"{sum(presence) / len(presence):+.2f}" if presence else "なし",
         len(content),
@@ -155,4 +205,5 @@ async def _keep_todays_baseline(store, *, days: int, gaps: "list[ex.Gap]") -> No
         base.reactions,
         "なし" if base.warmth is None else f"{base.warmth:.2f}",
         base.warmth_n,
+        len(bands),
     )

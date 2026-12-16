@@ -283,6 +283,41 @@ def _mood_ctx() -> str:
         return ""
 
 
+def _load_bands() -> dict:
+    """休むが残した、人ごとの問いかけの区切り（`loop/rest_gaps.BANDS_KEY`）。無ければ空。"""
+    import json
+
+    from ..db import get_db
+    from .rest_gaps import BANDS_KEY
+
+    db = get_db()
+    with db.lock:
+        conn = db.conn()
+        with conn.cursor() as cur:
+            cur.execute("SELECT value_json FROM agent_state WHERE state_key = %s", (BANDS_KEY,))
+            row = cur.fetchone()
+        conn.commit()
+    if not row:
+        return {}
+    value = row[0] if isinstance(row, tuple) else row["value_json"]
+    return json.loads(value) if isinstance(value, str) else dict(value or {})
+
+
+def _ask_ctx(person_id: "str | None", name: str, now) -> str:
+    """声の前に声を書く LLM へ渡す、相手と時間帯の期待の 1 行（記-al 決定 145〜148）。相手が分からない、区切りが無い、
+    読めないときは空（文Q も添えない）。名前が入るのでログには出さない。"""
+    if not person_id or not name:
+        return ""
+    try:
+        from ..core.expectation import ask_line, band_at, bands_from_json
+
+        band = band_at(bands_from_json(_load_bands().get(person_id)), now)
+        return ask_line(band, name) if band is not None and band.n else ""
+    except Exception:  # noqa: BLE001
+        logger.warning("問いかけの区切りを読めなかったので、期待の 1 行は渡さない", exc_info=True)
+        return ""
+
+
 def _search_arrived(req) -> bool:
     """この求めに、結果の届いた調べものがあるか（出-dh）。失敗と、使い切って投げなかった器は数えない。"""
     return any(

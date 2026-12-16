@@ -202,6 +202,14 @@ MOOD_TONE = (
 )
 
 
+#: 期待の 1 行に添える決まり（文Q・記-al 決定 146）。返事の回に、相手と時間帯の 1 行があるときだけ、系のプロンプトの
+#: いちばん後ろに置く。作った会話で試したとおり（割合が低いと問いかけで終わる回が 6/8 から 0/8、高いと 8/8）。
+ASK_RULE = (
+    "[期待] の割合が低いときは、相手に答えを求める問いかけで終わらせず、言い切って終える。"
+    "割合が高いときは、いつもどおりでよい。"
+)
+
+
 def build_event_system_prompt(
     *,
     self_understanding: str,
@@ -219,6 +227,7 @@ def build_event_system_prompt(
     family_now: str = "",
     window: "tuple[str, ...]" = (),
     skills: str = "",
+    ask_ctx: str = "",
 ) -> "tuple[str, ...]":
     """案B：静的核 ＋ 自己認識 MI（1枚）＋ FAMILY ＋ 規則 ＋ 自己像 ＋ 日時 ＋ 顔ぶれ ＋ PI ＋ 反復 ＋ W を組む。
 
@@ -258,5 +267,7 @@ def build_event_system_prompt(
     variable = ctx.variable
     if origin == "発話" and pi_ctx:
         variable = f"{variable}\n\n{MOOD_TONE}"  # 返事の回だけ（決定 127、132）
+    if ask_ctx:
+        variable = f"{variable}\n\n{ask_ctx}\n{ASK_RULE}"  # 相手と時間帯の 1 行があるときだけ（決定 145、146）
     # 窓の会話の中なら (安定部, 見出し, 行…, 可変部)。backend が行ごとにキャッシュの境目を置く（環-ar 段 D）。
     return (ctx.stable, *ctx.window, variable)

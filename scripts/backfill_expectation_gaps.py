@@ -13,6 +13,10 @@ Jev の問い（`jev_judges.judge_outcome`）で聞き、書くのはアプリ�
     uv run python scripts/backfill_expectation_gaps.py --check          # 書かずに、近似と記録の食い違いを数える
     uv run python scripts/backfill_expectation_gaps.py --limit 5        # 少し回して数える
     uv run python scripts/backfill_expectation_gaps.py
+    uv run python scripts/backfill_expectation_gaps.py --questions --since 2026-06-01   # 問いかけの声だけを 6 月から
+
+`--questions` は、問いかけの声（「？」で終わる声）だけを埋める（決定 148）。人ごとの問いかけの区切りは直近 30 回で作るので、
+14 日では足りない人の分をさかのぼって埋める。
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 import familiar_agent.config as config  # noqa: E402,F401  .env を読む（DATABASE_URL・鍵）。アプリと同じ読み方にする
 from familiar_agent.backends.jev import JevClient  # noqa: E402
 from familiar_agent.core import jev_judges, parsing, reaction  # noqa: E402
+from familiar_agent.core.expectation import is_question  # noqa: E402
 from familiar_agent.db import get_db  # noqa: E402
 from familiar_agent.loop import rest_gaps  # noqa: E402
 from familiar_agent.store import clock  # noqa: E402
@@ -81,7 +86,7 @@ async def _fill(recs, recorded, store, jev, me: str, conn) -> tuple[int, bool]:
         for o, t in eb.outcomes(
             recs, gap_sec=ARGS.gap, recorded=recorded, guess_until=ARGS.until_guess
         )
-        if o.said_id not in have
+        if o.said_id not in have and (not ARGS.questions or is_question(o.said_text))
     ]
     todo = todo[: ARGS.limit]
     done = 0
@@ -103,6 +108,9 @@ async def _fill(recs, recorded, store, jev, me: str, conn) -> tuple[int, bool]:
                 conn, o.said_id
             )  # 先に印を残す（途中で止まっても、近似の行に印が無いままにならない）
         store.add(o.said_id, kind=o.kind, state=state, judged=good, at=at[o.said_id])
+        if ARGS.questions:
+            # 区切りに要るのは返事の有無だけ。夜の値の待ちの列に入れない（古い行が上限を埋めて、今日の行に届かなくなる）
+            store.set_short(o.said_id, num=0.0, den=0)
         done += 1
     return done, True
 
@@ -142,6 +150,7 @@ def main() -> int:
     )
     ap.add_argument("--limit", type=int, default=100_000, help="Jev に聞く反応の上限")
     ap.add_argument("--check", action="store_true", help="書かずに、近似と記録の食い違いを数える")
+    ap.add_argument("--questions", action="store_true", help="問いかけの声だけを埋める（決定 148）")
     ARGS = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     conn = get_db().conn()
@@ -166,6 +175,9 @@ def main() -> int:
     store = ExpectationGapStore(conn)
     n, whole = asyncio.run(_fill(recs, recorded, store, jev, me, conn))
     print(f"その場の判定を書いた反応：{n} 件")
+    if ARGS.questions:
+        print("問いかけの声だけを埋めたので、夜の値は測りません。")
+        return 0
     if ARGS.limit < 100_000 or not whole:
         # 埋め終わる前に夜の値を測ると、基準の数が足りない行（アプリが書いた今日の行も）が、測れないまま閉じてしまう
         print("埋め終わっていないので、夜の値は測りません。全部を埋めたときに測ります。")
