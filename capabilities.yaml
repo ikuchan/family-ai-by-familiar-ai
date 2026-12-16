@@ -120,8 +120,8 @@ capabilities:
     summary: Read the weather forecast for home from two sources (JMA and Weathernews)
     detail: >
       `get_weather` reads the Japan Meteorological Agency forecast (JSON) and the Weathernews city
-      page at the same time, and returns today's and tomorrow's weather (plus the JMA weekly forecast from the day after
-      tomorrow up to a week ahead), highest and lowest
+      page at the same time, and returns today's and tomorrow's weather, plus both weekly forecasts
+      from the day after tomorrow (JMA up to a week ahead, Weathernews up to two weeks ahead), highest and lowest
       temperatures and chances of rain from each, with the time the JMA forecast was issued.
       Weather is not looked up with search (search snippets can be days old). The place is the
       city in the 「天気のページ」 line of ME.md; when someone speaks from a device that sent its

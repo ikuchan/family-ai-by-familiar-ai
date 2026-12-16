@@ -1,8 +1,8 @@
 """天気予報を気象庁とウェザーニュースから読む（知-bx・2026-12-07・本人の決定 A）。純関数。
 
 12/07 07:24 に、人の問いを検索で調べ、古い抜粋をもとに雨の日を晴れと伝えた。天気は検索に任せず、2 つの予報元を
-機械が読み、今日と明日の天気・気温・降水確率を並べる。明後日から 1 週間先までは、気象庁の週の予報だけを読む
-（知-cb・2026-12-16。週末を聞かれて答えられなかった）。どちらを信じるか・どう言うかは、スキル `skills/天気.md` に書く。
+機械が読み、今日と明日の天気・気温・降水確率を並べる。明後日から先は、2 つの週の予報も読む
+（知-cb・2026-12-16。週末を聞かれて答えられなかった。気象庁は 1 週間先、ウェザーニュースは 2 週間先まで）。どちらを信じるか・どう言うかは、スキル `skills/天気.md` に書く。
 
 - 地点は `ME.md` の「天気のページ」の URL の末尾の数（市区町村のコード）から決める。地名をコードに書かない（git に入る）。
 - 気象庁：予報の JSON（鍵なし）。市区町村のコードから、地域の一覧（`area.json`）で一次細分区域と府県予報区を引く。
@@ -364,8 +364,70 @@ def wn_days(page: str) -> "list[Day]":
     return out
 
 
+#: 週の欄の 1 日ぶん（過ぎた日は class に past が付くので読まない）。天気は絵の番号だけで、言葉は無い。
+_WN_WEEK = re.compile(r'<ul[^>]*class="wxweek_content">(.*?)</ul>', re.S)
+_WN_WEEK_DAY = re.compile(
+    r'<p class="day[^"]*">\s*(\d+)\s*</p>.*?<p class="dow[^"]*">\s*\(([^)<]*)\)', re.S
+)
+_WN_WEEK_ICON = re.compile(r"wxicon/(\d+)\.png")
+_WN_WEEK_NUM = {
+    k: re.compile(rf'<li class="{k}">\s*<p>(-?\d+)<span>') for k in ("high", "low", "rain")
+}
+
+
+def _wn_date(day: int, today: date) -> "date | None":
+    """週の欄の「日」だけから日付を作る。今日の日より小さければ来月。ありえない日（31 日の無い月など）は None。"""
+    year, month = today.year, today.month
+    if day < today.day:
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def wn_week(page: str, today: date) -> "list[Day]":
+    """ウェザーニュースのページの週の欄から、明後日より先の日（知-cb・2026-12-16 本人）。読めなければ空。
+
+    天気は絵の番号だけで、番号は気象庁の天気のコードと同じなので、`JMA_SKY` で言葉にする（今日と明日の欄の言葉と
+    くもり 200・雨時々止む 302 で一致を確かめた）。表に無い番号の日は、天気を空にして気温と雨の確率だけ返す。日付は「日」と曜日しか無いので、
+    今日から月を決め、曜日が合わなければ取り違えと見て落とす。
+    """
+    out: list[Day] = []
+    for block in _WN_WEEK.findall(page or ""):
+        head = _WN_WEEK_DAY.search(block)
+        day = _wn_date(int(head.group(1)), today) if head else None
+        dow = head.group(2) if head else ""
+        # 曜日の欄が曜日（祝日なら「祝」など）でなければ確かめられないので、確かめるのは曜日のときだけ
+        if day is None or (dow in _WEEKDAYS and _WEEKDAYS[day.weekday()] != dow):
+            logger.warning("天気：ウェザーニュースの週の欄で日付を読めず、その日を落とした")
+            continue
+        if (day - today).days < 2:
+            continue
+        icon = _WN_WEEK_ICON.search(block)
+        code = icon.group(1) if icon else ""
+        sky = JMA_SKY.get(code, "")
+        if not sky:
+            # 気象庁に無い番号（ウェザーニュースだけの絵など）。気温と雨の確率は残し、天気だけ空にする
+            logger.warning(
+                "天気：ウェザーニュースの週の欄の天気の絵の番号を言葉にできなかった（番号 %s）",
+                code or "なし",
+            )
+        num = {k: (m.group(1) if (m := r.search(block)) else "") for k, r in _WN_WEEK_NUM.items()}
+        out.append(
+            Day(
+                _week_label(day, today),
+                sky,
+                num["high"],
+                num["low"],
+                (("一日", num["rain"]),) if num["rain"] else (),
+            )
+        )
+    return out
+
+
 def _line(day: Day) -> str:
-    parts = [day.sky]
+    parts = [day.sky] if day.sky else []
     temps = [f"{k}{v}℃" for k, v in (("最高", day.high), ("最低", day.low)) if v]
     if temps:
         parts.append("・".join(temps))

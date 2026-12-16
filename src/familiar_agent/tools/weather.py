@@ -1,8 +1,7 @@
 """天気を取る道具（知-bx・2026-12-07・本人の決定 A・`設計方針_天気`）。
 
-気象庁の予報（JSON）とウェザーニュースのページを同時に読み、今日と明日の天気・気温・降水確率を並べて返す。明後日から
-1 週間先までは気象庁の週の予報を足す（知-cb・2026-12-16）。読むのと
-並べるのは機械（`core/weather_sources`）で、どう言うか（2 つが違うときの言い方）はスキル `skills/天気.md` に書く。
+気象庁の予報（JSON）とウェザーニュースのページを同時に読み、今日と明日の天気・気温・降水確率を並べて返す。明後日から先は
+2 つの週の予報（気象庁は 1 週間先、ウェザーニュースは 2 週間先まで）を足す（知-cb・2026-12-16）。読むのと並べるのは機械（`core/weather_sources`）で、どう言うか（2 つが違うときの言い方）はスキル `skills/天気.md` に書く。
 調停の候補（調べたい意味の動作）と主LLM の道具の両方に載る。結果はその場で返り、何を言うかは次の反復が決める。
 """
 
@@ -32,7 +31,7 @@ TOOL_DEFINITIONS: "list[dict[str, Any]]" = [
         "name": "get_weather",
         "description": (
             "家のあたりの天気予報を、気象庁とウェザーニュースの 2 つから取る（今日と明日の天気・最高と最低の気温・"
-            "降水確率。明後日から 1 週間先までは気象庁の週の予報）。週末や数日先を聞かれたときもこれを使う。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
+            "降水確率。明後日から先は週の予報。気象庁は 1 週間先、ウェザーニュースは 2 週間先まで）。週末や数日先を聞かれたときもこれを使う。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
             "天気・気温・雨・傘を尋ねられたら、検索ではなくこれを使う。"
         ),
         "input_schema": {"type": "object", "properties": {}},
@@ -111,7 +110,10 @@ class WeatherTool:
 
     async def _wn(self, city: str, away: "Town | None" = None) -> "list[ws.Day]":
         try:
-            return ws.wn_days(await self._fetch_text(ws.WN_URL.format(city=city)))
+            page = await self._fetch_text(ws.WN_URL.format(city=city))
+            days = ws.wn_days(page)
+            # 明後日から先は週の欄（知-cb）。今日と明日が読めなければ、週だけでは答えない（気象庁と同じ）
+            return (days + ws.wn_week(page, self._today())) if days else []
         except Exception as e:  # noqa: BLE001
             _warn("ウェザーニュース", e, away is not None)
             return []

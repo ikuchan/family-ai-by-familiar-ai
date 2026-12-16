@@ -466,3 +466,73 @@ def test_an_unknown_week_code_is_dropped_and_logged(caplog):
         days = ws.jma_week(FORECAST_WEEK, ws.Area("099000", "099010"), TODAY)
     assert "12月11日" not in " ".join(d.label for d in days)
     assert "コード 999" in caplog.text
+
+
+# ウェザーニュースの週の欄（2026-12-16 本人「明後日より先が気象庁だけは困る。一つだけならウェザーニュース」）。
+# 天気は絵の番号だけで、番号は気象庁の天気のコードと同じ言葉（今日と明日の欄の言葉と、くもり 200・雨時々止む 302 で一致を確かめた）。
+
+
+def _wk(day, dow, icon, high, low, rain, past=False):
+    cls = "wxweek_content past" if past else "wxweek_content"
+    return (
+        f'<ul id="wx__week{day}" class="{cls}"> <li class="date "> <p class="day">{day}</p> '
+        f'<p class="dow">({dow})</p> </li> <li class="weather"> <figure> '
+        f'<img class="wx__icon" src="//gvs.example/onebox/img/wxicon/{icon}.png" width="152" '
+        f'height="112" alt=""> </figure> </li> <li class="high"> <p>{high}<span>℃</span></p> </li> '
+        f'<li class="low"> <p>{low}<span>℃</span></p> </li> <li class="rain"> <p>{rain}<span>%</span></p> '
+        "</li> </ul> "
+    )
+
+
+WN_WEEK = (
+    _wk(6, "日", "203", "14", "8", "60", past=True)
+    + _wk(7, "月", "200", "13", "11", "40")
+    + _wk(8, "火", "302", "20", "10", "80")
+    + _wk(9, "水", "100", "17", "7", "20")
+    + _wk(10, "木", "315", "5", "1", "90")
+    + _wk(11, "金", "999", "6", "0", "60")
+)
+
+
+def test_wn_week_reads_the_days_after_tomorrow():
+    days = ws.wn_week(PAGE + WN_WEEK, TODAY)
+    assert [d.label for d in days] == ["明後日（12月9日・水）", "12月10日（木）", "12月11日（金）"]
+    assert days[0] == ws.Day("明後日（12月9日・水）", "晴", "17", "7", (("一日", "20"),))
+    assert days[1].sky == "雨後雪"
+
+
+def test_wn_week_crosses_the_month_and_drops_a_wrong_weekday():
+    page = (
+        _wk(30, "水", "200", "8", "1", "10")
+        + _wk(1, "金", "100", "9", "0", "10")
+        + _wk(2, "月", "100", "9", "0", "10")
+    )
+    days = ws.wn_week(page, date(2026, 12, 28))
+    # 1 月 1 日は金曜。2 日は土曜なのに月曜と書いてあるので、日を取り違えていると見て落とす
+    assert [d.label for d in days] == ["明後日（12月30日・水）", "1月1日（金）"]
+
+
+def test_wn_week_keeps_the_temperatures_of_an_unknown_icon_and_logs_it(caplog):
+    with caplog.at_level("WARNING"):
+        days = ws.wn_week(PAGE + WN_WEEK, TODAY)
+    assert days[-1] == ws.Day("12月11日（金）", "", "6", "0", (("一日", "60"),))
+    assert ws._line(days[-1]) == "12月11日（金）：最高6℃・最低0℃、雨の確率 一日 60%"
+    assert "天気の絵の番号を言葉にできなかった" in caplog.text
+
+
+def test_wn_week_reads_a_weekend_with_a_marked_class_and_logs_an_unreadable_day(caplog):
+    sat = _wk(12, "土", "100", "9", "1", "10").replace('class="dow"', 'class="dow sat"')
+    holiday = _wk(14, "祝", "200", "9", "1", "10")
+    broken = _wk(15, "火", "200", "9", "1", "10").replace('class="day"', 'class="d"')
+    with caplog.at_level("WARNING"):
+        days = ws.wn_week(sat + holiday + broken, TODAY)
+    assert [d.label for d in days] == ["12月12日（土）", "12月14日（月）"]
+    assert "日付を読めず" in caplog.text
+
+
+def test_the_tool_returns_the_weathernews_week_too():
+    text, ok = asyncio.run(_tool(forecast=FORECAST_WEEK, page=PAGE + WN_WEEK).call())
+    assert ok
+    wn = text.split("ウェザーニュース", 1)[1]
+    assert "明後日（12月9日・水）：晴、最高17℃・最低7℃、雨の確率 一日 20%" in wn
+    assert "12月10日（木）：雨後雪、最高5℃・最低1℃、雨の確率 一日 90%" in wn
