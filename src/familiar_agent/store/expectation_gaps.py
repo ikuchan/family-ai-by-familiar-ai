@@ -11,9 +11,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
 from ..db import under_db_lock
 from . import clock
+
+if TYPE_CHECKING:
+    from ..core.expectation import Expectation
 
 
 @dataclass(frozen=True)
@@ -77,6 +81,34 @@ class ExpectationGapStore:
             row = cur.fetchone()
         self._conn.commit()
         return float(_get(row, "num", 0)), int(_get(row, "den", 1))
+
+    def expectation(self, at: datetime, *, days: int) -> "Expectation":
+        """`at` の日の前の日までの `days` 日の、期待の基準値の元（決定 141）。
+
+        反応の件数、返事の件数、返事に付いた夜の値（文ニ）の和と件数。夜の値は、その日より前に測ったものだけを数える
+        （Jev が止まって測るのが遅れた行を入れない）。反応も夜の値もその日で区切るので、何日あとに数えても同じになる。
+        """
+        from ..core.expectation import REPLY, Expectation
+
+        end = day_start(at)
+        start = end - timedelta(days=days)
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE kind = %s) AS r, "
+                "COALESCE(SUM((night->>'ni')::real) FILTER (WHERE kind = %s AND night ? 'ni' "
+                "AND night_at < %s), 0) AS ws, "
+                "COUNT(*) FILTER (WHERE kind = %s AND night ? 'ni' AND night_at < %s) AS wn "
+                "FROM expectation_gaps WHERE created_at >= %s AND created_at < %s",
+                (REPLY, REPLY, end, REPLY, end, start, end),
+            )
+            row = cur.fetchone()
+        self._conn.commit()
+        return Expectation(
+            reactions=int(_get(row, "n", 0)),
+            replies=int(_get(row, "r", 1)),
+            warmth_sum=float(_get(row, "ws", 2)),
+            warmth_n=int(_get(row, "wn", 3)),
+        )
 
     def unmeasured(self, *, only: "list[str] | None" = None, limit: int = 200) -> "list[GapRow]":
         """まだ夜の差を測っていない行（古い順）。"""

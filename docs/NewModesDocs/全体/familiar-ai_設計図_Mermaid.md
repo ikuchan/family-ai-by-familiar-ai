@@ -234,18 +234,18 @@ flowchart TD
   O -->|2| B
   O -->|15| BOOT
   O -->|4| C
-  O -->|15| CORE
+  O -->|16| CORE
   O -->|7| GMD
   O -->|1| RES
   O -->|6| W
   RES -->|20| CORE
   RES -->|1| GMD
   RES -->|1| W
-  REST -->|1| BOOT
+  REST -->|2| BOOT
   REST -->|9| C
-  REST -->|34| CORE
+  REST -->|35| CORE
   REST -->|2| GMD
-  REST -->|24| O
+  REST -->|25| O
   REST -->|13| RES
   SS -->|1| BOOT
   SS -->|6| CORE
