@@ -303,7 +303,12 @@ def _to_paju(answer, *, drop_unanswered: bool, gemini_line: float = ADDRESSEE_RO
     line = gemini_line if gemini else ADDRESSEE_ROBOT_MIN
     verdict = TO_PAJU if robot >= line else NOT_TO_PAJU
     logger.info(
-        "Jev 判定 宛先：%s（ロボット宛て %.2f・%s）", verdict, robot, got.get("choice") or "-"
+        "Jev 判定 宛先：%s（ロボット宛て %.2f・線 %.2f・%s・%s）",
+        verdict,
+        robot,
+        line,
+        got.get("choice") or "-",
+        getattr(answer, "model", "") or "-",
     )
     return verdict
 
