@@ -255,12 +255,14 @@ def terms(
 ) -> "tuple[float, float, str] | None":
     """その声の (基準, 実際, 基準の出どころ) を、同じ数え方でそろえて返す（決定 152、153）。
 
-    問いかけの区切りから作るときは、声の前に「返事があった」と見せた割合なので、実際も返事の有無（`went_well`）。
+    問いかけの区切りから作るのは、答え以外の声（話しかけ、先回り）の問いだけ（決定 154：答えは問いで終わっても、Jev の
+    Y で満足を数える）。区切りは声の前に「返事があった」と見せた割合なので、実際も返事の有無（`went_well`）。
     声の種類の率から作るときは、満足でない返事を 0 に数えた率なので、実際も `achieved`。どちらも無ければ全体の返事の率
-    `fallback`（返事の有無で数えた率）と返事の有無。それも無ければ None（比べない）。
+    `fallback`（返事の有無で数えた率）と `achieved`（答えは数が少なくても Jev の Y で数える・決定 154。答え以外では返事の
+    有無と同じ）。それも無ければ None（比べない）。
     """
     end = _day_start(fact.at)
-    if fact.question and fact.person:
+    if fact.question and fact.person and fact.origin != ANSWER:
         before = [f for f in facts if f.at < end]
         band = band_at(ask_bands(ask_points(before).get(fact.person, [])), fact.at)
         if band is not None and band.n:
@@ -272,7 +274,7 @@ def terms(
             return sum(achieved(f) for f in same) / len(same), achieved(fact), ORIGIN
     if fallback is None:
         return None
-    return fallback, 1.0 if went_well(fact.kind) else 0.0, OVERALL
+    return fallback, achieved(fact), OVERALL
 
 
 #: P のふだんの平均を使う最少の件数（反応の率と同じ 20 件・仮）。

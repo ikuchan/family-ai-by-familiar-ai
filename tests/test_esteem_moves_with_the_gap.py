@@ -343,13 +343,16 @@ def test_a_row_closed_without_a_night_value_still_moves_esteem(monkeypatch):
 
 
 def test_a_band_expectation_is_compared_with_reply_presence():
-    """**反証の側**：問いかけの区切り（返事の有無の割合）から期待を作るときは、実際も返事の有無で数える。"""
+    """**反証の側**：答え以外の問いかけの区切り（返事の有無の割合）から期待を作るときは、実際も返事の有無で数える。"""
     hist = []
     for i in range(10):
-        f = _fact("返事", unsat=0.9, question=True, at=_day(2 + i % 3))
+        f = _fact("返事", origin=ex.TALK, unsat=0.9, question=True, at=_day(2 + i % 3))
         hist.append(ex.Fact(**{**f.__dict__, "person": "人A"}))
     now = ex.Fact(
-        **{**_fact("返事", unsat=0.9, question=True, at=_day(0)).__dict__, "person": "人A"}
+        **{
+            **_fact("返事", origin=ex.TALK, unsat=0.9, question=True, at=_day(0)).__dict__,
+            "person": "人A",
+        }
     )
     base, actual, source = ex.terms(now, hist + [now], fallback=None)
     assert base == 1.0 and actual == 1.0 and source == ex.BAND
@@ -372,7 +375,9 @@ def test_the_prediction_is_added_only_to_the_origin_rate():
     hist = [
         ex.Fact(
             **{
-                **_fact("満足", predicted=0.2, question=True, at=_day(2 + i % 3)).__dict__,
+                **_fact(
+                    "満足", origin=ex.TALK, predicted=0.2, question=True, at=_day(2 + i % 3)
+                ).__dict__,
                 "person": "人A",
             }
         )
@@ -380,7 +385,10 @@ def test_the_prediction_is_added_only_to_the_origin_rate():
     ]
     hist = [ex.Fact(**{**f.__dict__, "kind": "返事"}) for f in hist]
     now = ex.Fact(
-        **{**_fact("返事", predicted=0.9, question=True, at=_day(0)).__dict__, "person": "人A"}
+        **{
+            **_fact("返事", origin=ex.TALK, predicted=0.9, question=True, at=_day(0)).__dict__,
+            "person": "人A",
+        }
     )
     base, actual, exp = rest_gaps._terms(now, hist + [now], fallback=None, days=14)
     assert base == 1.0 and exp == 1.0
@@ -491,3 +499,25 @@ def test_a_failed_compare_leaves_the_row_open(monkeypatch):
     r = asyncio.run(rest_gaps.measure_gaps(agent, store=store))
     store.set_short.assert_not_called()
     assert r.failed == 1
+
+
+def test_an_answer_ending_in_a_question_is_counted_by_jev():
+    """問いで終わる答えも、区切りでなく Jev の Y で満足を数える（決定 154・本人「Jev の判定で数える」）。"""
+    hist = [
+        ex.Fact(**{**_fact("返事", unsat=0.1, question=True, at=_day(2)).__dict__, "person": "人A"})
+        for _ in range(10)
+    ]
+    now = ex.Fact(
+        **{**_fact("返事", unsat=0.9, question=True, at=_day(0)).__dict__, "person": "人A"}
+    )
+    base, actual, source = ex.terms(now, hist + [now], fallback=None)
+    assert base == 1.0 and actual == 0.0 and source == ex.ORIGIN
+
+
+def test_an_answer_with_few_answers_is_still_counted_by_jev():
+    """**反証の側**：答えが 14 日で 10 件に足りず全体の返事の率に落ちても、答えの実際は Jev の Y で数える（決定 154・見直し）。"""
+    now = _fact("返事", unsat=0.9, question=True, at=_day(0))
+    base, actual, source = ex.terms(now, [now], fallback=0.7)
+    assert (base, actual, source) == (0.7, 0.0, ex.OVERALL)
+    talk = _fact("返事", origin=ex.TALK, unsat=0.9, at=_day(0))
+    assert ex.terms(talk, [talk], fallback=0.7)[1] == 1.0

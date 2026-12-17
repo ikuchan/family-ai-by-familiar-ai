@@ -175,14 +175,18 @@ def test_the_origin_of_a_voice_comes_from_what_started_it():
 
 
 def test_a_question_is_expected_from_its_persons_band():
-    """問いかけは、その人のその時間帯の区切りの割合を期待にする（その日より前の問いかけだけで区切る）。"""
+    """答え以外の問いかけは、その人のその時間帯の区切りの割合を期待にする（その日より前の問いかけだけで区切る）。
+    答えは問いで終わっても、区切りでなく声の種類の率（Jev の Y で満足を数えた率）を期待にする（決定 154）。"""
     day = datetime(2026, 12, 10, 21, 0, tzinfo=JST)
     hist = [
         _f(day - timedelta(days=1 + i), q=True, who="P", kind="返事" if i < 2 else "返事なし")
         for i in range(5)
     ]
-    today = _f(day, q=True, who="P", kind="返事なし")
+    hist += [_f(day - timedelta(days=1, minutes=i), kind="返事") for i in range(10)]
+    today = _f(day, origin="話しかけ", q=True, who="P", kind="返事なし")
     assert abs(ex.expected_presence(today, hist + [today]) - 0.4) < 1e-9
+    answer = _f(day, q=True, who="P", kind="返事なし")
+    assert abs(ex.expected_presence(answer, hist + [answer]) - 12 / 15) < 1e-9
 
 
 def test_a_statement_is_expected_from_its_origins_rate():
