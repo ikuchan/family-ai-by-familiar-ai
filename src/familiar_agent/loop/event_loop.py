@@ -6210,12 +6210,14 @@ class InformationProcessing:
                     asked, addressee=True, timer=True, recent="", drop_unanswered=True
                 )
             else:
+                # 窓の中の名前の無い声は `_between_family` と同じ場面なので、Gemini の線も同じ（環-bi B1・見直しの指摘）。
                 got = await self._ask_entrance(
                     trigger,
                     addressee=True,
                     timer=True,
                     recent=self._recent_for_judges(self._wake_window().session),
                     drop_unanswered=True,
+                    gemini_line=jev_judges.ADDRESSEE_ROBOT_MIN_GEMINI,
                 )
             passes = got.to_paju == jev_judges.TO_PAJU and bool(got.timer_question)
         if passes:
@@ -6276,6 +6278,7 @@ class InformationProcessing:
         timer: bool,
         recent: str = "",
         drop_unanswered: bool = False,
+        gemini_line: float = jev_judges.ADDRESSEE_ROBOT_MIN,
     ) -> "jev_judges.EntranceVerdict":
         """入口の Jev を 1 回で聞く（`jev_judges.judge_entrance`）。材料は宛先の判定と同じ（`_ask_addressee`）。"""
         agent = self._agent
@@ -6295,6 +6298,7 @@ class InformationProcessing:
             timer=timer,
             min_conf=float(getattr(agent.config, "jev_confidence_min", 0.6)),
             drop_unanswered=drop_unanswered,
+            gemini_line=gemini_line,
         )
         logger.info("event-loop 入口で Jev に聞いた（%.2f 秒）", time.monotonic() - started)
         return got
@@ -6755,8 +6759,11 @@ class InformationProcessing:
             )
             return False
         # 窓の会話かは、門で受けたときの番号で見る。判定するまでに窓が切れても、窓の会話で判定する。
+        # Gemini が答えたときの線 0.10 は、ここ（窓の中の名前の無い声）でだけ測った（環-bi B1）。
         verdict = await self._ask_addressee(
-            trigger, recent=self._recent_for_judges(trigger.window_session)
+            trigger,
+            recent=self._recent_for_judges(trigger.window_session),
+            gemini_line=jev_judges.ADDRESSEE_ROBOT_MIN_GEMINI,
         )
         return verdict == jev_judges.NOT_TO_PAJU
 
@@ -6874,7 +6881,12 @@ class InformationProcessing:
         return verdict == jev_judges.TO_PAJU
 
     async def _ask_addressee(
-        self, trigger: "Trigger", *, recent: str, drop_unanswered: bool = False
+        self,
+        trigger: "Trigger",
+        *,
+        recent: str,
+        drop_unanswered: bool = False,
+        gemini_line: float = jev_judges.ADDRESSEE_ROBOT_MIN,
     ) -> str:
         """宛先の判定（`jev_judges.judge_addressee`）に、顔ぶれ・呼び名・声の似かたを添えて聞く。"""
         agent = self._agent
@@ -6890,6 +6902,7 @@ class InformationProcessing:
             names=list(getattr(agent.config, "agent_names", None) or []),
             voice=self._voice_line(trigger.voice),
             drop_unanswered=drop_unanswered,
+            gemini_line=gemini_line,
         )
 
     def _voice_line(self, voice: Any) -> str:

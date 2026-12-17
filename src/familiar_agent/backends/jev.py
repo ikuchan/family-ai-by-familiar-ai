@@ -12,6 +12,7 @@ Jev は文章を書かず、判断だけを型で返す。`state`（文）と `q
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import os
 import time
@@ -103,6 +104,12 @@ class JevClient:
     @property
     def available(self) -> bool:
         return bool(self._api_key)
+
+    def with_timeout(self, seconds: float) -> "JevClient":
+        """待つ秒だけを変えた写し（元の口は変えない・夜の問いと、Gemini から倒したとき）。"""
+        other = copy.copy(self)
+        other.timeout = float(seconds)
+        return other
 
     async def ask(self, state: "str | dict | list", questions: "dict[str, dict]") -> JevAnswer:
         """質問の組を送り、答えを返す。失敗は例外にせず `ok=False` で返す。"""

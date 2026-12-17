@@ -238,7 +238,7 @@ flowchart TD
   O -->|8| GMD
   O -->|1| RES
   O -->|6| W
-  RES -->|20| CORE
+  RES -->|21| CORE
   RES -->|1| GMD
   RES -->|1| W
   REST -->|2| BOOT
@@ -246,7 +246,7 @@ flowchart TD
   REST -->|35| CORE
   REST -->|2| GMD
   REST -->|25| O
-  REST -->|13| RES
+  REST -->|14| RES
   SS -->|1| BOOT
   SS -->|6| CORE
   TIF -->|1| AIF

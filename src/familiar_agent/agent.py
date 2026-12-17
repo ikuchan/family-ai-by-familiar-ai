@@ -188,10 +188,11 @@ class EmbodiedAgent:
         self._device_link_config = link if getattr(link, "enabled", False) else None
         self.backend = create_backend(config)
         self._utility_backend = create_utility_backend(config) or self.backend
-        # 判定は Jev（出-au 段 5）。鍵（`JEV_API_KEY`）が無ければ呼ばず、判定ごとの倒し先へ倒す。
-        from .backends.jev import JevClient
+        # 判定の口（出-au 段 5・環-bi）。`judge_model` が "gemini" なら Gemini Decision 2 に聞き、聞けなければ Jev。
+        # 名前は `_jev` のまま（判定の側は `available` と `ask` だけを使う）。鍵が無ければ呼ばず、判定ごとの倒し先へ倒す。
+        from .backends.judge import make_judge
 
-        self._jev = JevClient.from_env(timeout=config.jev_timeout_sec)
+        self._jev = make_judge(config)
         self._scene_backend = create_scene_backend(config) or self._utility_backend
         self._background_tasks: set[asyncio.Task[None]] = set()
         #: パジュの状態図（`loop/paju_state.PajuState`）。黙っている依頼の持ち主で、ループが作るときに置く（環-aw 第 2 段

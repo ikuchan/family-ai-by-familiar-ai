@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import functools
 import logging
 from dataclasses import dataclass
@@ -37,12 +36,11 @@ class GapsResult:
 def night_client(jev):
     """夜に使う呼び手。待ち時間だけ長くした写し（元の呼び手は話す前の検査が使うので変えない）。"""
     from ..backends.jev import JevClient
+    from ..backends.judge import JudgeClient
 
-    if not isinstance(jev, JevClient):
+    if not isinstance(jev, (JevClient, JudgeClient)):
         return jev
-    night = copy.copy(jev)
-    night.timeout = float(MemoryConfig().gap_night_timeout_sec)
-    return night
+    return jev.with_timeout(float(MemoryConfig().gap_night_timeout_sec))
 
 
 async def measure_gaps(

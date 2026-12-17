@@ -1874,6 +1874,18 @@ _PROMISE_QUESTION = (
     "〔次の試合は土曜、明日は雨など〕を伝えるだけなら、いいえ）"
 )
 
+#: Gemini Decision 2 に聞くときの問い（問い C・環-bi）。軽い書き手は何もできないので、「いま調べてみるね」も、これからする
+#: ことと同じく嘘になる。それを「この一言のあと何もしない」と材料に書いて聞く。作った言葉で gemini-decision-2 は決まった
+#: 18 文×2 回の外れ 0・書き手の文の拾いすぎ 0/18、完了の道（調べた結果を受けて返す）の 8 文×2 回も外れ 0（前の問いでは
+#: 「うまく調べられませんでした。もう一度調べましょうか？」を 0.09 と読んで 2 回外した）。jev は「しりとり、りんごでいい？」を
+#: 拾いすぎるので、jev にはこの問いを使わない。ふだん Gemini に聞く口でも、倒れて Jev が答えた回はこの問いのまま読む（拾いすぎ
+#: の害は主LLM を余分に呼ぶだけ）。情動の道は試していないので、そこでは使わない。
+_PROMISE_QUESTION_GEMINI = (
+    "`reply` は、ロボットが家族の言葉 `utterance` に返そうとしている一言。ロボットはこの一言を言ったあと何もしない"
+    "（調べものも動いていない）。この一言は、ロボットが調べる・確かめる・やる・知らせることを、これからする・いましている・"
+    "してあげようかと申し出ている、と言っているか（もう済んだことや、分かったことを伝えるだけなら、いいえ）"
+)
+
 
 async def _promises(arbiter: "Arbiter", inp: ArbiterInput, text: str) -> bool:
     """書いた軽い返事が先のことを約束しているか（出-dl）。Jev が使えない・失敗・答えが無いときは偽（文をそのまま言う）。"""
@@ -1884,6 +1896,9 @@ async def _promises(arbiter: "Arbiter", inp: ArbiterInput, text: str) -> bool:
     # 家族の言葉への問いは、発話の道でまだ何も返っていない回だけ（起点が家族の言葉の回）。ほかは前の問い（環-bi・見直しの指摘）。
     replying = inp.origin == "発話" and not inp.returned and not inp.tool_return
     question = _PROMISE_QUESTION if replying else _PROMISE_QUESTION_AFTER
+    # 問い C は発話の道（返す回と、調べた結果を受けて返す回）だけ。情動の道は試していないので前の問い（見直しの指摘）。
+    if getattr(arbiter._jev, "primary", "jev") == "gemini" and inp.origin == "発話":
+        question = _PROMISE_QUESTION_GEMINI
     answer = await _ask(arbiter._jev, state, {"promise": noul(question)})
     if not getattr(answer, "ok", False):
         return False
