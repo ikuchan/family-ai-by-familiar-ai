@@ -25,6 +25,8 @@ os.environ["DATABASE_URL"] = f"{_PG_HOST}/{_DB_NAME}"
 # 本物の `.env` を読ませない（環-aj・2026-10-11）。`config.py` の import が読んでいて、`STT_SAVE_AUDIO` が漏れ、
 # テストの音が本物の録音の置き場を最新 20 本ぶん押し出していた。`familiar_agent` の import より前に立てる。
 os.environ["FAMILIAR_SKIP_DOTENV"] = "1"
+# 録音を残す期限（環-bi A3・`STTConfig.save_audio_until`）を試験では切る。残っていると本物の置き場へ書く。
+os.environ["STT_SAVE_AUDIO_UNTIL"] = ""
 
 import psycopg2  # noqa: E402
 import pytest  # noqa: E402

@@ -83,3 +83,63 @@ def test_a_save_failure_does_not_stop_the_transcript(tmp_path, caplog):
     _write(engine)
     assert engine.on_committed.get_nowait() == "ジュ音楽をかけて"
     assert "残せなかった" in caplog.text
+
+
+def test_segments_are_saved_until_the_date(monkeypatch, tmp_path):
+    """期限の日まで、録音を残す（環-bi A3・2026-12-17 本人「3 日、最大 500 件残す」）。"""
+    cfg = _cfg(tmp_path, on=False, keep=500)
+    cfg.save_audio_until = "2999-12-31"
+    engine = _engine(vad_says=[], cfg=cfg)
+    _write(engine)
+    assert len(list((tmp_path / "a3").glob("*.wav"))) == 1
+    assert not list(tmp_path.glob("*.wav"))  # 調べるための録音とは分ける
+
+
+def test_segments_are_not_saved_after_the_date(tmp_path):
+    """**反証の側**：期限を過ぎたら、何もしなくても止まる。"""
+    cfg = _cfg(tmp_path, on=False)
+    cfg.save_audio_until = "2000-01-01"
+    engine = _engine(vad_says=[], cfg=cfg)
+    _write(engine)
+    assert not list(tmp_path.rglob("*.wav"))
+
+
+def test_the_collection_keeps_500(monkeypatch):
+    monkeypatch.delenv("STT_SAVE_AUDIO_UNTIL", raising=False)
+    cfg = STTConfig()
+    assert (cfg.save_audio_until, cfg.save_audio_collect_max, cfg.save_audio_max) == (
+        "2026-12-20",
+        500,
+        20,
+    )
+
+
+def test_a_malformed_date_does_not_keep_recording(tmp_path):
+    """**反証の側**：日付として読めない期限は、文字の並びで先の日に見えても残さない（見直しの指摘）。"""
+    cfg = _cfg(tmp_path, on=False)
+    cfg.save_audio_until = "いつか"
+    engine = _engine(vad_says=[], cfg=cfg)
+    _write(engine)
+    assert not list(tmp_path.rglob("*.wav"))
+
+
+def test_collecting_keeps_more_than_the_usual_twenty(tmp_path):
+    cfg = _cfg(tmp_path, on=False, keep=1)
+    cfg.save_audio_until = "2999-12-31"
+    cfg.save_audio_collect_max = 3
+    engine = _engine(vad_says=[], cfg=cfg)
+    for _ in range(4):
+        _write(engine)
+    assert len(list((tmp_path / "a3").glob("*.wav"))) == 3
+
+
+def test_the_text_is_delivered_before_the_recording_is_saved(tmp_path):
+    """書き起こしは、録音を書くより先に渡す（見直しの指摘）。"""
+    cfg = _cfg(tmp_path)
+    engine = _engine(vad_says=[], cfg=cfg)
+    seen = []
+    q = asyncio.Queue()
+    engine.on_committed = q
+    engine._save_segment = lambda *a, **k: seen.append(q.qsize())
+    _write(engine)
+    assert seen == [1]

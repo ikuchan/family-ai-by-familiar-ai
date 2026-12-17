@@ -19,6 +19,7 @@ ElevenLabs の WebSocket（`realtime_stt.py`）はサーバー側で VAD を持�
 
 from __future__ import annotations
 
+from datetime import date
 import asyncio
 import collections
 import logging
@@ -230,18 +231,38 @@ class LocalSttEngine:
             logger.exception("STT: 書き起こしに失敗した: %s", e)
             text = ""
         voice = await embedding if embedding is not None else None
-        if getattr(self._cfg, "save_audio", False):
-            self._save_segment(audio, text)
-        if not text:
-            return
+        no_speech, logprob = getattr(self, "_last_measures", (None, None))
         queue = self.on_committed
-        if queue is not None:
-            no_speech, logprob = getattr(self, "_last_measures", (None, None))
+        if text and queue is not None:
             queue.put_nowait(
                 VoiceText(text, at=started_at, voice=voice, no_speech=no_speech, logprob=logprob)
             )
+        # 渡したあとで残す（書き起こしを待たせない・見直しの指摘）。集めるかは、ここで一度だけ決める。
+        collecting = self._collecting()
+        if collecting or getattr(self._cfg, "save_audio", False):
+            await asyncio.to_thread(
+                self._save_segment, audio, text, collecting, (no_speech, logprob)
+            )
 
-    def _save_segment(self, audio: bytes, text: str) -> None:
+    def _collecting(self) -> bool:
+        """録音を集める期限の日までか（環-bi A3）。期限で止まるのは残すことだけで、集めた録音は自動では消さない（比べ終えて
+        から手で消す・課題8 環-bi）。日付として読めなければ集めない（見直しの指摘）。"""
+        until = getattr(self._cfg, "save_audio_until", "")
+        if not isinstance(until, str) or not until:
+            return False
+        try:
+            return date.today() <= date.fromisoformat(until)
+        except ValueError:
+            logger.warning("STT: 録音を残す期限が日付として読めないので、集めない")
+            return False
+
+    def _save_segment(
+        self,
+        audio: bytes,
+        text: str,
+        collecting: bool = False,
+        measures: "tuple[float | None, float | None]" = (None, None),
+    ) -> None:
         """区切りの音と記録を残す（知-z-は・`STT_SAVE_AUDIO=1` のときだけ）。失敗しても書き起こしは止めない。
 
         名前が書き起こしから落ちる理由を、実際の声で調べるため。文が空（捨てた・落ちた）でも残す。最新
@@ -256,12 +277,16 @@ class LocalSttEngine:
             import soundfile as sf
 
             folder = Path(os.path.expanduser(str(self._cfg.save_audio_dir)))
+            if collecting:
+                folder = (
+                    folder / "a3"
+                )  # 集めた録音は分けて置く（調べるための録音と混ぜない・環-bi A3）
             folder.mkdir(parents=True, exist_ok=True)
             stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             base = folder / f"seg_{stamp}"
             samples = np.frombuffer(audio, dtype=np.int16)
             sf.write(str(base.with_suffix(".wav")), samples, _RATE, subtype="PCM_16")
-            no_speech, logprob = getattr(self, "_last_measures", (None, None))
+            no_speech, logprob = measures
             record = {
                 "at": stamp,
                 "text": text,
@@ -273,6 +298,8 @@ class LocalSttEngine:
                 json.dumps(record, ensure_ascii=False), encoding="utf-8"
             )
             keep = int(getattr(self._cfg, "save_audio_max", 20))
+            if collecting:
+                keep = int(getattr(self._cfg, "save_audio_collect_max", 500))
             for old in sorted(folder.glob("seg_*.wav"))[:-keep]:
                 old.unlink(missing_ok=True)
                 old.with_suffix(".json").unlink(missing_ok=True)

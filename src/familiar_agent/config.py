@@ -726,7 +726,15 @@ class STTConfig:
             "STT_SAVE_AUDIO_DIR", "~/.cache/familiar-ai/stt_audio"
         )
     )
+    # この日まで、save_audio が切れていても録音を残す（環-bi A3・2026-12-17 本人「3 日、最大 500 件残す」）。名前を呼んだかを
+    # Gemini が録音から見分けられるか、書き起こしと比べるため。`save_audio_dir` の下の a3 に分けて置く。過ぎたら何もしなくても
+    # 止まる。集めた録音は自動では消さず、比べ終えたら手で消す（課題8 環-bi）。
+    save_audio_until: str = field(
+        default_factory=lambda: os.environ.get("STT_SAVE_AUDIO_UNTIL", "2026-12-20")
+    )
     save_audio_max: int = 20
+    # 期限のあいだに a3 へ残す件数（環-bi A3）。調べるときの save_audio は、ふだんの 20 件のまま。
+    save_audio_collect_max: int = 500
     # この日まで、名前に似た語がある捨てた声を調停の記録に残す（呼んでも起きなかった声を本人が分けるため・2026-12-06 本人の
     # 選択 3「数日」）。過ぎたら何もしなくても止まる。
     name_like_record_until: str = "2026-12-13"
