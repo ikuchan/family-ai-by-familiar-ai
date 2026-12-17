@@ -179,3 +179,17 @@ def test_asking_the_time_is_answered_not_asked_back():
         "probabilities": {"ask_back": 0.4, "set_timer": 0.5, "reply_full": 0.1},
     }
     assert um.guess_action(_a("time", 0.96), timer) == "set_timer"
+
+
+def test_the_current_time_and_date_are_something_paju_knows():
+    """「いま何時？」「今日何曜日？」は [いま] で答えられる（環-bi・2026-12-17）。
+
+    置き場が無いと Gemini は「調べる問い」と読み、調べる問いの動作に「その場で答える」が無いので黙った。Jev も「今日って
+    何日？」を調べに行った。answerable の説明に [いま] の時刻・日付を書く。
+    """
+    desc = um.MEANINGS["answerable"][1]
+    assert "[いま]" in desc and "時刻" in desc and "日付" in desc
+    qs = um.fanout_questions(
+        music=False, camera=False, family=["パパ"], speaker="パパ", silenced=False
+    )
+    assert "[いま]" in qs["meaning"]["criteria"]["answerable"]
