@@ -36,8 +36,4 @@
 - 口のログは、件数と字数だけを標準エラーに出す。
 - 2 つ目の口が起動したとき（ほかの cl が同じ口を起動したときなど）は、待ち受けをせず、cl の側は止めない。
 
-cl への読み込ませ方は、どの設定にも登録せず、cl を起動するときに口の定義を渡す。ObsidianMemo の設定に置くと、cl2・cl3 も口を起動し、先に起動したものがソケットを取るため。
-
-```bash
-claude --mcp-config <口の定義の JSON> --dangerously-load-development-channels server:paju-channel
-```
+cl への読み込ませ方は、どの設定にも登録せず、cl を起動するときに口の定義を渡す。ObsidianMemo の設定に置くと、cl2・cl3 も口を起動し、先に起動したものがソケットを取るため。起動は `scripts/cl-with-channel.sh` で行う（cl の作業場所で実行し、直前の会話の続きから始まる。`--new` で新しい会話）。
