@@ -48,9 +48,26 @@ def test_a_greeting_nobody_answers_is_a_failure():
     assert got == [rx.Outcome(rx.NO_REPLY, "s1", "いま話していい？")]
 
 
-def test_silence_after_an_answer_counts_for_nothing():
-    """**反証の側**：家族の頼みに答えたあとの無言は、用が済んだだけ。"""
-    assert rx.outcomes([_family("f1", "晴れる？"), _paju("s1")]) == []
+def test_silence_after_an_answer_is_satisfaction():
+    """言い切りの答えのあとの無言は、家族が満足して黙った（決定 150）。"""
+    assert rx.outcomes([_family("f1", "晴れる？"), _paju("s1")]) == [
+        rx.Outcome(rx.SATISFIED, "s1", "晴れだよ")
+    ]
+
+
+def test_silence_after_an_answer_that_asks_back_counts_for_nothing():
+    """**反証の側**：問いかけで終えた答えに、一度も返事が無いまま閉じたら、これまでどおり数えない。"""
+    assert rx.outcomes([_family("f1", "晴れる？"), _paju("s1", "晴れだよ。お出かけ？")]) == []
+
+
+def test_a_last_statement_answer_after_replies_is_satisfaction_not_a_fade():
+    turns = [
+        _family("f1", "晴れる？"),
+        _paju("s1", "晴れだよ"),
+        _family("f2", "何度？"),
+        _paju("s2", "18度だよ"),
+    ]
+    assert [o.kind for o in rx.outcomes(turns)] == [rx.REPLY, rx.SATISFIED]
 
 
 def test_silence_after_a_reply_is_a_fade():
@@ -67,7 +84,8 @@ def test_silence_after_a_reply_is_a_fade():
 
 
 def test_a_greeting_answered_then_left_hanging_fades_not_fails():
-    """返事が 1 回でもあれば、最後の声への無言は失敗でなく途切れ。"""
+    """返事が 1 回でもあれば、最後の声への無言は失敗でなく途切れ。パジュから始めた会話（遊びなど）の言い切りの声も
+    途切れで、満足にはしない（満足は、家族の問いへの答え・決定 150）。"""
     turns = [
         _paju("s1", "しりとりしない？", asks=True),
         _family("f1", "いいよ"),
@@ -219,3 +237,24 @@ def test_a_new_window_settles_the_old_talk(monkeypatch):
 
     _drain(ip, swap)
     ip._settle_reactions.assert_awaited_once_with([_paju("s1", "しりとりしない？", asks=True)])
+
+
+def test_satisfaction_writes_no_note_and_links_nothing(monkeypatch):
+    """満足は独白を書かない（「会話が途切れた」を思い出して沈まない・決定 150）。付け直しへは渡す（行を残すため）。"""
+    turns = [_family("f1", "晴れる？"), _paju("s1")]
+    ip, oif = _settle(monkeypatch, turns)
+    ip._write_said.assert_not_awaited()
+    oif.link.assert_not_called()
+    ip._reappraise.assert_awaited_once_with(turns, rx.outcomes(turns))
+
+
+def test_a_game_started_later_in_the_window_still_fades():
+    """**反証の側**：家族のあいさつで始まっても、パジュから誘った遊びの言い切りの声は満足にしない。"""
+    turns = [
+        _family("f1", "おはよう"),
+        _paju("s1", "おはよう"),
+        _paju("s2", "しりとりしよう？", asks=True),
+        _family("f2", "いいよ"),
+        _paju("s3", "りんご"),
+    ]
+    assert rx.outcomes(turns)[-1].kind == rx.FADED

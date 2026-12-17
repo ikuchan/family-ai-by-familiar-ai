@@ -220,3 +220,56 @@ def test_the_feeling_and_the_weight_land_in_the_db():
     assert row["v"]
     assert row["label"] != "neutral"  # W に載る札も作り直す
     assert mem.set_emotion(str(uuid.uuid4()), 0.1, 0.1, 0.1) is None  # 行が無ければ書かない
+
+
+def test_satisfaction_keeps_a_row_and_moves_neither_the_voice_nor_the_mood(monkeypatch):
+    """満足は Jev に聞かず、反応の行だけ残す。声の感情も重みも気分も動かさない（決定 150）。"""
+    ip = _closed_ip(monkeypatch, named=False)
+    gaps = MagicMock()
+    monkeypatch.setattr("familiar_agent.store.expectation_gaps.open_store", lambda: gaps)
+    ip._agent._jev = object()
+    oif = ip._agent._oif = MagicMock()
+    judge = AsyncMock(return_value=((0.0, 0.75, 0.25), "important", 0.07))
+    monkeypatch.setattr(jev_judges, "judge_outcome", judge)
+    nudge = MagicMock()
+    monkeypatch.setattr("familiar_agent.mood_register.nudge_current_mood", nudge)
+    turns = [
+        wt.Turn(paju=False, obs_id="f1", text="晴れる？"),
+        wt.Turn(paju=True, obs_id="s1", text="晴れだよ"),
+    ]
+    asyncio.run(ip._reappraise(turns, rx.outcomes(turns)))
+    judge.assert_not_awaited()
+    oif.set_emotion.assert_not_called()
+    oif.set_groundedness.assert_not_called()
+    nudge.assert_not_called()
+    kw = gaps.add.call_args.kwargs
+    assert kw["kind"] == rx.SATISFIED and kw["judged"] is None
+    assert "それ以上何も言わずに" in kw["state"]
+
+
+def test_satisfaction_is_kept_even_without_jev(monkeypatch):
+    """満足の行は Jev に頼らないので、Jev が無くても残す（結び目も無いので、ここで書かないと消える）。"""
+    ip = _closed_ip(monkeypatch, named=False)
+    gaps = MagicMock()
+    monkeypatch.setattr("familiar_agent.store.expectation_gaps.open_store", lambda: gaps)
+    ip._agent._jev = None
+    turns = [
+        wt.Turn(paju=False, obs_id="f1", text="晴れる？"),
+        wt.Turn(paju=True, obs_id="s1", text="晴れだよ"),
+    ]
+    asyncio.run(ip._reappraise(turns, rx.outcomes(turns)))
+    assert gaps.add.call_args.kwargs["kind"] == rx.SATISFIED
+
+
+def test_without_jev_every_reaction_keeps_its_row(monkeypatch):
+    """Jev が無くても、満足だけでなく全部の反応の行を残す（満足だけ残すと率が偏る）。気分は動かさない。"""
+    ip = _closed_ip(monkeypatch, named=False)
+    gaps = MagicMock()
+    monkeypatch.setattr("familiar_agent.store.expectation_gaps.open_store", lambda: gaps)
+    ip._agent._jev = None
+    nudge = MagicMock()
+    monkeypatch.setattr("familiar_agent.mood_register.nudge_current_mood", nudge)
+    turns = [wt.Turn(paju=True, obs_id="s1", text="いま話していい？", asks=True)]
+    asyncio.run(ip._reappraise(turns, rx.outcomes(turns)))
+    assert gaps.add.call_args.kwargs["kind"] == rx.NO_REPLY
+    nudge.assert_not_called()

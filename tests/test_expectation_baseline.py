@@ -148,3 +148,24 @@ def test_a_failed_baseline_read_does_not_stop_the_pass(monkeypatch):
     r = asyncio.run(rest_gaps.measure_gaps(_agent(_FULL), store=s, only=[a, b]))
     assert r.measured == 2
     assert "base" in kept
+
+
+def test_satisfaction_counts_as_going_well():
+    """満足は返事と同じ「うまくいった」（決定 150）。中身の差は返事だけ。"""
+    base = ex.Expectation(reactions=20, replies=13, warmth_sum=6.0, warmth_n=12)
+    g = ex.compare(kind="満足", ni=0.9, base=base)
+    assert abs(g.presence - 0.35) < 1e-9 and g.content is None
+
+
+def test_the_baseline_counts_satisfaction_as_a_reply():
+    s = _store()
+    tag = str(uuid.uuid4())
+    base_day = 900 + (uuid.UUID(tag).int % 200) * 20
+    for i in range(10):
+        _add(s, judged=0.8, at=_day(base_day + 1 + i % 13))
+    for i in range(6):
+        _add(s, judged=None, at=_day(base_day + 1 + i % 13), kind="満足")
+    for i in range(4):
+        _add(s, judged=0.1, at=_day(base_day + 1 + i % 13), kind="返事なし")
+    got = s.expectation(_day(base_day), days=14)
+    assert (got.reactions, got.replies) == (20, 16)

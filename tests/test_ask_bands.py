@@ -318,3 +318,11 @@ def test_a_failed_read_keeps_the_saved_bands(monkeypatch):
     agent._jev = None
     asyncio.run(rest_gaps.measure_gaps(agent, store=store))
     assert saved == []
+
+
+def test_the_origin_rate_counts_satisfaction_as_going_well():
+    day = _at(20)
+    facts = [_f(day - timedelta(days=1, minutes=i)) for i in range(6)]
+    facts += [_f(day - timedelta(days=2, minutes=i), kind="満足") for i in range(4)]
+    facts += [_f(day - timedelta(days=3, minutes=i), kind="途切れ") for i in range(5)]
+    assert ex.expected_presence(_f(day), facts) == 10 / 15

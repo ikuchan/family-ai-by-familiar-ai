@@ -16,11 +16,10 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .reaction import REPLY
+from .reaction import REPLY, SATISFIED, is_question  # noqa: F401  is_question は ex.is_question として使う
 
 #: 返事の率を使う最少の反応の件数（第 1 段の 1 行と同じ・`MemoryConfig.gap_usual_min`）。
 MIN_REACTIONS = 20
@@ -63,14 +62,19 @@ class Gap:
     content: "float | None"
 
 
+def went_well(kind: str) -> bool:
+    """返事の有無の側で「うまくいった」反応か。返事と、言い切りの答えに家族が黙った満足（決定 150）。"""
+    return kind in (REPLY, SATISFIED)
+
+
 def compare(
     *, kind: str, ni: "float | None", base: Expectation, expected: "float | None" = None
 ) -> Gap:
-    """有無の差（返事なら 1、なければ 0 から、その声の期待〔`expected_presence`〕を引く。無ければ全体の返事の率）と、
+    """有無の差（うまくいった〔返事・満足〕なら 1、でなければ 0 から、その声の期待〔`expected_presence`〕を引く。無ければ全体の返事の率）と、
     中身の差（返事の夜の値から返事の温かさを引く）。"""
     replied = kind == REPLY
     rate, warmth = (base.reply_rate if expected is None else expected), base.warmth
-    presence = None if rate is None else (1.0 if replied else 0.0) - rate
+    presence = None if rate is None else (1.0 if went_well(kind) else 0.0) - rate
     content = None if not replied or ni is None or warmth is None else ni - warmth
     return Gap(presence=presence, content=content)
 
@@ -81,13 +85,6 @@ ASK_BANDS = 6
 #: 1 日の数え始め（朝 5 時・分）。夜中をまたぐ時間帯を 1 つの区切りにするため。
 _DAY_START = 5 * 60
 _DAY = 24 * 60
-
-
-def is_question(text: str) -> bool:
-    """声が問いかけで終わるか（最後の文に「？」がある・決定 147）。`say("…")` の書式なら中の文で見る。"""
-    found = re.findall(r'say\("(.*?)"\)', text or "")
-    body = (found[-1] if found else text or "").strip()
-    return bool(re.search(r"[？?][^。！!？?]*$", body))
 
 
 @dataclass(frozen=True)
@@ -200,7 +197,7 @@ def ask_points(facts: "list[Fact]") -> "dict[str, list[tuple[datetime, bool]]]":
     out: dict[str, list[tuple[datetime, bool]]] = {}
     for f in sorted(facts, key=lambda f: f.at):
         if f.question and f.person:
-            out.setdefault(f.person, []).append((f.at, f.kind == REPLY))
+            out.setdefault(f.person, []).append((f.at, went_well(f.kind)))
     return out
 
 
@@ -226,5 +223,5 @@ def expected_presence(fact: Fact, facts: "list[Fact]", *, days: int = 14) -> "fl
         start = end - timedelta(days=days)
         same = [f for f in facts if f.origin == fact.origin and start <= f.at < end]
         if len(same) >= MIN_ORIGIN:
-            return sum(f.kind == REPLY for f in same) / len(same)
+            return sum(went_well(f.kind) for f in same) / len(same)
     return None

@@ -86,17 +86,22 @@ async def _fill(recs, recorded, store, jev, me: str, conn) -> tuple[int, bool]:
         for o, t in eb.outcomes(
             recs, gap_sec=ARGS.gap, recorded=recorded, guess_until=ARGS.until_guess
         )
-        if o.said_id not in have and (not ARGS.questions or is_question(o.said_text))
+        if o.said_id not in have
+        and (not ARGS.questions or is_question(o.said_text))
+        and (not ARGS.satisfied or o.kind == reaction.SATISFIED)
     ]
     todo = todo[: ARGS.limit]
     done = 0
     for o, turns in todo:
         talk = reaction.talk_text(turns, me)
         outcome = reaction.outcome_text(o)
-        emo, _keep, good = await jev_judges.judge_outcome(
-            jev, talk=talk, outcome=outcome, min_conf=0.6, me=me
-        )
-        if emo is None and good is None:
+        if o.kind == reaction.SATISFIED:
+            emo, good = None, None  # アプリと同じく Jev に聞かない（決定 150）
+        else:
+            emo, _keep, good = await jev_judges.judge_outcome(
+                jev, talk=talk, outcome=outcome, min_conf=0.6, me=me
+            )
+        if o.kind != reaction.SATISFIED and emo is None and good is None:
             # 外の障害（Jev が使えない、時間切れ、残高切れ）。行を書かずにやめ、次に回したときに聞き直す
             print(
                 "Jev が答えなかったので、ここでやめます（書いていない声は次に回したときに聞きます）。"
@@ -151,14 +156,30 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=100_000, help="Jev に聞く反応の上限")
     ap.add_argument("--check", action="store_true", help="書かずに、近似と記録の食い違いを数える")
     ap.add_argument("--questions", action="store_true", help="問いかけの声だけを埋める（決定 148）")
+    ap.add_argument(
+        "--satisfied",
+        action="store_true",
+        help="満足だけを、結び目が書かれ始めた後も近似で埋める（決定 150・満足は結び目を持たない）",
+    )
     ARGS = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     conn = get_db().conn()
     since = _at(ARGS.since)
     until = _at(ARGS.until) if ARGS.until else datetime.now(timezone.utc)
+    if ARGS.satisfied:
+        # アプリが最後に反応を書いた時刻までにする（それより後の声は、アプリがまだ結んでいないことがある。先に近似の
+        # 満足を書くと、あとでアプリが書く本当の反応が重なって捨てられる）
+        with conn.cursor() as cur:
+            cur.execute("SELECT max(created_at) FROM expectation_gaps")
+            last = cur.fetchone()
+        conn.commit()
+        last_at = last[0] if isinstance(last, tuple) else (last or {}).get("max")
+        if last_at is not None:
+            until = min(until, last_at)
     recs = eb.read_records(conn, since=since, until=until)
     recorded = eb.read_recorded(conn)
-    ARGS.until_guess = eb.first_recorded(conn)  # 結び目のある日からは近似で作らない
+    # 結び目のある日からは近似で作らない。満足は結び目を持たないので、満足だけを埋めるときは締め切らない
+    ARGS.until_guess = None if ARGS.satisfied else eb.first_recorded(conn)
     if ARGS.check:
         _check(recs, recorded)
         return 0
@@ -175,8 +196,10 @@ def main() -> int:
     store = ExpectationGapStore(conn)
     n, whole = asyncio.run(_fill(recs, recorded, store, jev, me, conn))
     print(f"その場の判定を書いた反応：{n} 件")
-    if ARGS.questions:
-        print("問いかけの声だけを埋めたので、夜の値は測りません。")
+    if ARGS.questions or ARGS.satisfied:
+        print(
+            "問いかけの声か満足だけを埋めたので、ここでは夜の値は測りません（次の休むが閉じます）。"
+        )
         return 0
     if ARGS.limit < 100_000 or not whole:
         # 埋め終わる前に夜の値を測ると、基準の数が足りない行（アプリが書いた今日の行も）が、測れないまま閉じてしまう

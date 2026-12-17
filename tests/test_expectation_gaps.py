@@ -289,3 +289,32 @@ def test_the_night_waits_longer_than_the_check_before_speaking():
     jev = JevClient.from_env(timeout=2.0)
     longer = rest_gaps.night_client(jev)
     assert longer.timeout > 2.0 and jev.timeout == 2.0
+
+
+def test_satisfaction_is_closed_at_night_without_asking_jev(monkeypatch):
+    """満足は返事の中身が無いので、夜に Jev へ聞かずに閉じる（有無の差は比べる・決定 150）。"""
+    import asyncio
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock, MagicMock
+
+    from familiar_agent.core import jev_judges
+    from familiar_agent.loop import rest_gaps
+    from familiar_agent.store.expectation_gaps import GapRow
+
+    night = AsyncMock(return_value={"ni": 0.5, "ho": 0.5, "he": 0.5})
+    monkeypatch.setattr(jev_judges, "judge_night_gap", night)
+    monkeypatch.setattr(rest_gaps, "night_client", lambda jev: jev)
+    monkeypatch.setattr(rest_gaps, "_keep_todays_baseline", AsyncMock())
+    store = MagicMock()
+    store.unmeasured.return_value = [
+        GapRow("s1", "満足", "[会話の終わり]", None, datetime.now(timezone.utc))
+    ]
+    store.facts.return_value = []
+    store.usual.return_value = (10.0, 20)
+    agent = MagicMock()
+    agent._jev.available = True
+    agent._me_name.return_value = "パジュ"
+    asyncio.run(rest_gaps.measure_gaps(agent, store=store))
+    night.assert_not_awaited()
+    store.set_short.assert_called_once()
+    store.set_night.assert_not_called()

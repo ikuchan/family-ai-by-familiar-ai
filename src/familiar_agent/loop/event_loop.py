@@ -3539,6 +3539,8 @@ class InformationProcessing:
         oif = self._agent._oif
         done = 0
         for o in got:
+            if o.kind == reaction.SATISFIED:
+                continue  # 満足は結ばず、独白も書かない（思い出して沈まないように・決定 150）
             other = o.reply_id
             if not other:
                 # 求めの子にしない（窓が閉じたあとの、いまの求めとは別のこと）。
@@ -3561,10 +3563,11 @@ class InformationProcessing:
         await self._note_feedback(turns, got)
         kinds = [o.kind for o in got]
         logger.info(
-            "event-loop 窓が閉じたので反応を結んだ：返事 %d・返事なし %d・途切れ %d（結べたのは %d）",
+            "event-loop 窓が閉じたので反応を結んだ：返事 %d・返事なし %d・途切れ %d・満足 %d（結べたのは %d）",
             kinds.count(reaction.REPLY),
             kinds.count(reaction.NO_REPLY),
             kinds.count(reaction.FADED),
+            kinds.count(reaction.SATISFIED),
             done,
         )
         await self._reappraise(turns, got)
@@ -3583,10 +3586,10 @@ class InformationProcessing:
         """
         agent = self._agent
         jev = getattr(agent, "_jev", None)
-        if jev is None:
-            return
         me = self._me()
         talk = reaction.talk_text(turns, me)
+        # Jev が無くても反応の行は全部残す（満足は結び目が無く、ここで書かないと消える。満足だけ残すと率が偏る）。
+        # 気分と声の記憶は、Jev の答えが無ければ動かさない
         min_conf = float(getattr(agent.config, "jev_confidence_min", 0.6))
         pads = []
         moved = {"important": 0, "useless": 0}
@@ -3595,9 +3598,13 @@ class InformationProcessing:
         for o in got:
             try:
                 outcome = reaction.outcome_text(o)
-                emo, keep, good = await jev_judges.judge_outcome(
-                    jev, talk=talk, outcome=outcome, min_conf=min_conf, me=me
-                )
+                if o.kind == reaction.SATISFIED or jev is None:
+                    # 満足は Jev に聞かず、気分も声の記憶も動かさない。反応の行だけ残す（決定 150）
+                    emo, keep, good = None, None, None
+                else:
+                    emo, keep, good = await jev_judges.judge_outcome(
+                        jev, talk=talk, outcome=outcome, min_conf=min_conf, me=me
+                    )
                 state = jev_judges.outcome_state(talk=talk, outcome=outcome, me=me)
                 try:
                     await asyncio.to_thread(

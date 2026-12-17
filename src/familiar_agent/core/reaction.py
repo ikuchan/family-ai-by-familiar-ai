@@ -8,13 +8,18 @@
 - **途切れ**（`FADED`）：家族の返事が 1 回以上あったあと、最後の声に返事が無いまま窓が閉じた。パジュは寂しがる
   （本人「反応があった直後に黙って窓が閉じたら少し寂しがるような反応を作りたい」）。
 
-家族の頼みへの答えに家族が黙るのは、用が済んだだけなので数えない。ただし、答えに家族が返事をして会話が続いたあと
-最後の声に黙ったなら、頼みへの答えでも途切れとする（決定 (3)：返事が 1 回以上あったあと黙って閉じたら寂しがる）。記録の無い声（確認の問い・深く調べるかの問い）は、
+- **満足**（`SATISFIED`）：家族の言葉から始まった会話で、家族の言葉への言い切りの答えが最後の声で、それに返事が無い
+  まま窓が閉じた（その前の返事の有無によらない）。パジュから始めた会話（遊びなど）の言い切りの声は満足にしない。家族はその答えに満足して黙ったと見る。気分は動かさず、自尊では返事と同じ「うまくいった」に数える
+  （`設計方針_自尊と期待` の決定 150・本人「むしろ聞き手が満足したということで、自尊が上がってほしい」）。
+
+問いかけで終えた答えに一度も返事が無いまま閉じたのは数えない。返事が 1 回以上あったあと、問いかけで終えた最後の声に
+黙ったなら途切れとする（決定 (3)：返事が 1 回以上あったあと黙って閉じたら寂しがる）。記録の無い声（確認の問い・深く調べるかの問い）は、
 次の言葉を前の声への返事にしないための区切りにだけ使う。
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -26,6 +31,7 @@ if TYPE_CHECKING:
 REPLY = "返事"
 NO_REPLY = "返事なし"
 FADED = "途切れ"
+SATISFIED = "満足"
 #: 関係「反応」で、パジュの声の役割。もう一方の項の役割は反応の種類（返事・返事なし・途切れ）。
 ROLE_SAID = "声"
 
@@ -46,6 +52,13 @@ class Outcome:
     reply_text: str = ""
 
 
+def is_question(text: str) -> bool:
+    """声が問いかけで終わるか（最後の文に「？」がある・決定 147）。`say("…")` の書式なら中の文で見る。"""
+    found = re.findall(r'say\("(.*?)"\)', text or "")
+    body = (found[-1] if found else text or "").strip()
+    return bool(re.search(r"[？?][^。！!？?]*$", body))
+
+
 def outcomes(turns: "Sequence[Turn]") -> list[Outcome]:
     """窓の会話の声と言葉の順から、パジュの声ごとの反応を返す（古い順）。"""
     got: list[Outcome] = []
@@ -58,7 +71,11 @@ def outcomes(turns: "Sequence[Turn]") -> list[Outcome]:
                 )
     last = turns[-1] if turns else None
     if last is not None and last.paju and last.obs_id:
-        if got:
+        # 家族の問いから始まり、パジュから話しかけた声の無い会話（パジュから始めた遊びなどは除く）
+        family_started = not turns[0].paju and not any(t.paju and t.asks for t in turns)
+        if family_started and not last.asks and not is_question(last.text):
+            got.append(Outcome(SATISFIED, last.obs_id, last.text))
+        elif got:
             got.append(Outcome(FADED, last.obs_id, last.text))
         elif last.asks:
             got.append(Outcome(NO_REPLY, last.obs_id, last.text))
@@ -98,4 +115,6 @@ def outcome_text(o: Outcome) -> str:
         return f"「{said}」に、家族が「{short(o.reply_text)}」と返事をした"
     if o.kind == NO_REPLY:
         return f"「{said}」と話しかけたが、誰も返事をしなかった"
+    if o.kind == SATISFIED:
+        return f"「{said}」と答え、家族はそれ以上何も言わずに会話が終わった"
     return f"「{said}」と言ったあと、誰も答えないまま会話が終わった"

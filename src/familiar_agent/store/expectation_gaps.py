@@ -88,18 +88,18 @@ class ExpectationGapStore:
         反応の件数、返事の件数、返事に付いた夜の値（文ニ）の和と件数。夜の値は、その日より前に測ったものだけを数える
         （Jev が止まって測るのが遅れた行を入れない）。反応も夜の値もその日で区切るので、何日あとに数えても同じになる。
         """
-        from ..core.expectation import REPLY, Expectation
+        from ..core.expectation import REPLY, SATISFIED, Expectation
 
         end = day_start(at)
         start = end - timedelta(days=days)
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE kind = %s) AS r, "
+                "SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE kind IN (%s, %s)) AS r, "
                 "COALESCE(SUM((night->>'ni')::real) FILTER (WHERE kind = %s AND night ? 'ni' "
                 "AND night_at < %s), 0) AS ws, "
                 "COUNT(*) FILTER (WHERE kind = %s AND night ? 'ni' AND night_at < %s) AS wn "
                 "FROM expectation_gaps WHERE created_at >= %s AND created_at < %s",
-                (REPLY, REPLY, end, REPLY, end, start, end),
+                (REPLY, SATISFIED, REPLY, end, REPLY, end, start, end),
             )
             row = cur.fetchone()
         self._conn.commit()

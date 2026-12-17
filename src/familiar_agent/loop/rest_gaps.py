@@ -68,7 +68,24 @@ async def measure_gaps(
     expects = await asyncio.to_thread(_expectations, rows, facts or [], days)
     measured = waiting = failed = closed = 0
     gaps: "list[ex.Gap]" = []
+
+    async def compare(row, ni) -> None:
+        try:
+            base = await asyncio.to_thread(
+                functools.partial(store.expectation, row.created_at, days=days)
+            )
+            expected = expects.get(row.said_id)
+            gaps.append(ex.compare(kind=row.kind, ni=ni, base=base, expected=expected))
+        except Exception:  # noqa: BLE001  比べ損ねても、測るのと今日の基準値は続ける
+            logger.warning("rest 反応をその日の期待の基準値と比べられなかった", exc_info=True)
+
     for row in rows:
+        if row.kind == ex.SATISFIED:
+            # 満足は返事の中身が無いので、Jev に聞かずに閉じる。有無の差だけ比べる（決定 150）
+            await asyncio.to_thread(store.set_short, row.said_id, num=0.0, den=0)
+            closed += 1
+            await compare(row, None)
+            continue
         num, den = await asyncio.to_thread(store.usual, row.created_at, days=days)
         if den < least:
             await asyncio.to_thread(store.set_short, row.said_id, num=num, den=den)
@@ -88,14 +105,7 @@ async def measure_gaps(
             continue
         await asyncio.to_thread(store.set_night, row.said_id, num=num, den=den, night=night)
         measured += 1
-        try:
-            base = await asyncio.to_thread(
-                functools.partial(store.expectation, row.created_at, days=days)
-            )
-            expected = expects.get(row.said_id)
-            gaps.append(ex.compare(kind=row.kind, ni=night.get("ni"), base=base, expected=expected))
-        except Exception:  # noqa: BLE001  比べ損ねても、測るのと今日の基準値は続ける
-            logger.warning("rest 反応をその日の期待の基準値と比べられなかった", exc_info=True)
+        await compare(row, night.get("ni"))
     logger.info(
         "rest 期待との差：測った %d・1 行が足りない %d・そろわず閉じた %d・答えなし %d",
         measured,

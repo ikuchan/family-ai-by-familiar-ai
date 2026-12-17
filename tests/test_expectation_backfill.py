@@ -27,18 +27,23 @@ def test_records_more_than_60_seconds_apart_are_separate_talks():
 
 
 def test_outcomes_follow_the_apps_rule():
-    """返事・返事なし・途切れは、アプリと同じ `reaction.outcomes` で読む。"""
+    """返事・返事なし・満足は、アプリと同じ `reaction.outcomes` で読む。"""
     recs = [
         _r(0, paju=False),
         _r(5, paju=True),
         _r(20, paju=False),
-        _r(25, paju=True),  # 返事のあと黙った
+        _r(25, paju=True),  # 返事のあと、言い切りの答えに黙った（満足・決定 150）
         _r(300, paju=True, asks=True),  # 自分から話しかけて返事なし
         _r(600, paju=False),
-        _r(605, paju=True),  # 頼みへの答えに黙った（数えない）
+        _r(605, paju=True),  # 頼みへの答えに黙った（満足）
     ]
     got = {o.said_id: o.kind for o, _turns in eb.outcomes(recs, gap_sec=60)}
-    assert got == {"r5": reaction.REPLY, "r25": reaction.FADED, "r300": reaction.NO_REPLY}
+    assert got == {
+        "r5": reaction.REPLY,
+        "r25": reaction.SATISFIED,
+        "r300": reaction.NO_REPLY,
+        "r605": reaction.SATISFIED,
+    }
 
 
 def test_a_recorded_reaction_wins_over_the_guess():
@@ -145,3 +150,68 @@ def test_after_the_records_begin_only_recorded_reactions_count():
         ("r5", reaction.REPLY),
         ("r30", reaction.FADED),
     ]
+
+
+def test_satisfaction_is_written_without_asking_jev(monkeypatch):
+    """満足はアプリと同じく Jev に聞かず、判定は空で書く（決定 150）。"""
+    import asyncio
+    import importlib.util
+    import sys
+    from pathlib import Path
+    from unittest.mock import AsyncMock, MagicMock
+
+    from familiar_agent.core import jev_judges
+
+    spec = importlib.util.spec_from_file_location(
+        "bf", Path(__file__).parent.parent / "scripts" / "backfill_expectation_gaps.py"
+    )
+    bf = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "argv", ["bf"])
+    spec.loader.exec_module(bf)
+    import argparse
+
+    bf.ARGS = argparse.Namespace(
+        gap=60.0, until_guess=None, questions=False, satisfied=False, limit=100_000
+    )
+    monkeypatch.setattr(bf.eb, "known", lambda conn: set())
+    judge = AsyncMock(return_value=(None, None, None))
+    monkeypatch.setattr(jev_judges, "judge_outcome", judge)
+    monkeypatch.setattr(bf, "_remember", lambda conn, sid: None)
+    store = MagicMock()
+    recs = [_r(0, paju=False), _r(5, paju=True)]
+    done, whole = asyncio.run(bf._fill(recs, {}, store, object(), "パジュ", MagicMock()))
+    judge.assert_not_awaited()
+    assert (done, whole) == (1, True)
+    assert (
+        store.add.call_args.kwargs["kind"] == "満足"
+        and store.add.call_args.kwargs["judged"] is None
+    )
+
+
+def test_the_satisfied_option_fills_only_satisfaction_even_after_the_records_began(monkeypatch):
+    """`--satisfied`：結び目が書かれ始めた後でも、満足だけを近似で埋める（満足は結び目を持たないため）。"""
+    import argparse
+    import asyncio
+    import importlib.util
+    import sys
+    from pathlib import Path
+    from unittest.mock import AsyncMock, MagicMock
+
+    from familiar_agent.core import jev_judges
+
+    spec = importlib.util.spec_from_file_location(
+        "bf", Path(__file__).parent.parent / "scripts" / "backfill_expectation_gaps.py"
+    )
+    bf = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "argv", ["bf"])
+    spec.loader.exec_module(bf)
+    bf.ARGS = argparse.Namespace(
+        gap=60.0, until_guess=None, questions=False, satisfied=True, limit=100_000
+    )
+    monkeypatch.setattr(bf.eb, "known", lambda conn: set())
+    monkeypatch.setattr(bf, "_remember", lambda conn, sid: None)
+    monkeypatch.setattr(jev_judges, "judge_outcome", AsyncMock(return_value=(None, None, None)))
+    store = MagicMock()
+    recs = [_r(0, paju=False), _r(5, paju=True), _r(20, paju=False), _r(25, paju=True)]
+    done, _ = asyncio.run(bf._fill(recs, {}, store, object(), "パジュ", MagicMock()))
+    assert done == 1 and store.add.call_args.args[0] == "r25"
