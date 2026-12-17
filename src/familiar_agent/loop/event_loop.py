@@ -1430,6 +1430,7 @@ class InformationProcessing:
                 confirm_ttl_sec=self._agent.config.confirm_ttl_sec,
                 heard_ttl_sec=HEARD_CHECK_TTL_SEC,
                 on_speech_ended=lambda played: get_shared_voice_guard().after_speech(played=played),
+                on_speech_began=lambda: get_shared_voice_guard().before_speech(),
                 on_window_owner=self._tell_window_owner,
             )
             # 自分の声の見張り（マイクの門）は、声が出ているかをこの状態図の話しているから読む（環-aw 第 5 段）。
@@ -5619,6 +5620,16 @@ class InformationProcessing:
                 )
                 self._keep_name_like(trigger, "考えているあいだ")
                 return self._swallowed(trigger)
+            if self._own_voice_overlap(trigger):
+                # パジュが声を出していたあいだに始まった、家族でない声は、自分の声を拾ったものとして捨てる。書き起こしが届くのは
+                # 耳が開いてからなので、考えているあいだの門を通る（出-ev・実機 12/16 17:46・2026-12-17 本人の決定）。
+                logger.info(
+                    "event-loop 話しているあいだに始まった家族でない声なので捨てた（%d 字・話し終える %.1f 秒前から）",
+                    len(trigger.query or ""),
+                    get_shared_voice_guard().spoke_until - self._arrival(trigger),
+                )
+                self._keep_name_like(trigger, "話しているあいだに始まった家族でない声")
+                return self._swallowed(trigger)
         if trigger.kind == "会話入力":
             if trigger.source == "voice" and is_name_repeat(trigger.query, names):
                 # 名前だけの繰り返しは想定外（2026-10-07 本人の決定）。窓が開いていても、値に関わらず捨てる。
@@ -6748,6 +6759,30 @@ class InformationProcessing:
             trigger, recent=self._recent_for_judges(trigger.window_session)
         )
         return verdict == jev_judges.NOT_TO_PAJU
+
+    def _own_voice_overlap(self, trigger: "Trigger") -> bool:
+        """声の録音が、聞かずに鳴らしたパジュの声が鳴っている最中に始まり、どの家族の声とも分からないか（出-ev）。
+        聞きながら話した声（調べながらのひとこと・合間の返事・環-bd 段 3）に重ねた声は見ない。
+
+        家族の声（付け替えの閾値 0.35 以上・`_voice_unknown` の逆）なら、話し終わりに重ねた返事として捨てない（出-et）。
+        家族の声か比べられない声（声の特徴が無い短い声・登録した声が無い）と、確認の問いへの答えも捨てない。
+        """
+        if trigger.kind != "会話入力" or trigger.source != "voice" or not trigger.arrived:
+            return False
+        if trigger.voice is None or not get_shared_voice_guard().own_voice_at(trigger.arrived):
+            return False  # 声の特徴の無い短い声（1.5 秒未満）は、家族の声か比べられないので捨てない
+        try:
+            if self._confirming():
+                return False  # 確認の問いを言い終える前に始めた答えも受ける（決定ト）
+            scores = self._voice_scores(trigger.voice)
+            switch = float(self._agent.config.recognition.voice_switch_threshold)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "event-loop 自分の声と重なったかを決められず、聞くほうへ倒す", exc_info=True
+            )
+            return False
+        # 比べる家族の声が 1 つも無ければ、家族でないとは言えない。点数は 1 回だけ読む（`_voice_unknown` と同じ境目）。
+        return bool(scores) and not any(v >= switch for v in scores.values())
 
     def _first_after_paju(self, trigger: "Trigger") -> bool:
         """その声の窓の会話で、返事を求めるパジュの声（自分から話しかけた声・先回りの知らせ）が最後の声で、そのあとに判定へ

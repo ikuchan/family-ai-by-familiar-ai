@@ -151,9 +151,15 @@ class LocalSttEngine:
 
     def _begin_speech(self) -> None:
         self._speaking = True
+        now = time.monotonic()
         if not self._held:
             # 持ち越しに続けて話したなら、最初の断片の話し始めのまま（ひと続きの言葉・出-bb）
-            self._started_at = time.monotonic()
+            self._started_at = now
+        elif self._held_from_own_voice(now):
+            # 持ち越した断片がパジュの声の最中に始まり、いまの話し始めが話し終えたあとなら、断片はパジュの声として捨て、
+            # 話し始めはいまにする（出-ev・見直しの指摘）。つなぐと、パジュの音が言葉の頭に混ざる。
+            self._held.clear()
+            self._started_at = now
         # 持ち越している短い区間があれば、その続きとして溜める（文脈を繋ぐ）。その後ろに話し始める前の音（知-z-は）。
         self._segment = bytearray(self._held)
         for pre in self._preroll:
@@ -166,6 +172,17 @@ class LocalSttEngine:
                 self.on_speech_start()
             except Exception:  # noqa: BLE001
                 logger.debug("STT: 発話の始まりを知らせられなかった")
+
+    def _held_from_own_voice(self, now: float) -> bool:
+        """持ち越した断片が、聞かずに鳴らしたパジュの声の最中に始まり、いまはもう話し終えたあとか（出-ev）。"""
+        from ..voice_guard import get_shared_voice_guard
+
+        guard = get_shared_voice_guard()
+        return (
+            self._started_at is not None
+            and guard.own_voice_at(self._started_at)
+            and not guard.own_voice_at(now)
+        )
 
     async def _commit(self, *, force: bool = False) -> None:
         """区間の終わり。長ければ書き起こし、短ければ次の発話まで持ち越す。
@@ -192,6 +209,11 @@ class LocalSttEngine:
         audio = bytes(self._held)
         self._held.clear()
         self._held_since = None
+        if audio and self._held_from_own_voice(time.monotonic()):
+            # パジュの声の最中に始まった断片は、単独でも配らない（出-ev・見直しの指摘。声の特徴が無いので門で比べられない）
+            logger.debug("STT: 持ち越しはパジュの声と重なっていたので捨てる")
+            self._started_at = None
+            return
         if audio:
             logger.debug("STT: 次の発話が来ないので持ち越しを配る")
             await self._write(audio)

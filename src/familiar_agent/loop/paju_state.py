@@ -191,6 +191,7 @@ class PajuState(StateChart):
         confirm_ttl_sec: float = 300.0,
         heard_ttl_sec: float = 30.0,
         on_speech_ended: "Callable[[bool], None] | None" = None,
+        on_speech_began: "Callable[[], None] | None" = None,
         on_window_owner: "Callable[[str | None], None] | None" = None,
     ) -> None:
         #: 考えているの子に入ったときに呼ぶ口（子の名前を渡す）。ループが電子音を鳴らす（決定テ）。
@@ -199,6 +200,8 @@ class PajuState(StateChart):
         self._on_idle = on_idle
         #: 声の話しているを出たときに呼ぶ口（鳴ったかを渡す）。ループが自分の声の見張りの 1.2 秒を数えさせる（第 5 段）。
         self._on_speech_ended = on_speech_ended
+        #: 声の話しているに入ったときに呼ぶ口。ループが自分の声の鳴り始めを覚えさせる（出-ev）。
+        self._on_speech_began = on_speech_began
         #: 窓を開けた・延ばした・切れたあとに、いまの窓の持ち主（閉じていれば None）を渡す口（端-b 段 1-は）。ループが
         #: 端末へ知らせる。変わったかは受け手が見る（ここは印を持たない）。
         self._on_window_owner = on_window_owner
@@ -625,8 +628,14 @@ class PajuState(StateChart):
             self._release_window()
 
     def on_enter_speaking(self) -> None:
-        """話し始めた。窓が開いていれば、話し終えるまで閉じない。閉じていれば触らない（声で窓を開けない）。"""
+        """話し始めた。窓が開いていれば、話し終えるまで閉じない。閉じていれば触らない（声で窓を開けない）。
+        自分の声の見張りにも知らせる（出-ev・事象ではなく、ただの呼び出し）。"""
         self._hold_window()
+        if self._on_speech_began is not None:
+            try:
+                self._on_speech_began()
+            except Exception:  # noqa: BLE001
+                logger.warning("状態図 話し始めたことを見張りへ知らせられなかった", exc_info=True)
 
     def on_exit_speaking(self, played: bool = False) -> None:
         """話し終えた（`played` は鳴ったか）。求めが保つときでなければ、いまから 10 秒にして数え直す。見張りにも知らせる

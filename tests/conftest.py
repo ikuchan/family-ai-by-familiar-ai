@@ -183,6 +183,16 @@ def _forget_credit_cache() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _fresh_voice_guard(monkeypatch):
+    """声の番人（プロセスで 1 つ）を試験ごとに作り直す。前の試験が鳴らした声の、話し終えた時刻（`spoke_until`）が
+    次の試験の声の門に効かないように（出-ev・見直しの指摘）。"""
+    from familiar_agent import voice_guard
+
+    monkeypatch.setattr(voice_guard, "_SHARED_VOICE_GUARD", None)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _measure_log_in_tmp(tmp_path, monkeypatch):
     """計測ログ（`rest_logs/measure.log`）を試験ごとの一時 dir に向ける。
 

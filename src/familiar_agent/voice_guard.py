@@ -80,6 +80,13 @@ class VoiceLoopGuard:
         #: 聞いていた声の、話し終えてからの 1.2 秒の終わり（このあいだも切れ端の跳ね返りを捨てる）。
         self._heard_echo_until = 0.0
         self._suppressed_until = 0.0
+        #: 鳴った声を最後に話し終えた時刻（出-ev）。
+        self._spoke_until = 0.0
+        #: いま鳴らしている声の鳴り始め（状態図の声が話しているに入った時刻・出-ev）。話し終えたら消す。
+        self._voice_from: float | None = None
+        #: 最近鳴った声の（鳴り始め, 話し終え）。聞きながら話した声（環-bd 段 3）は入れない。この中に始まった録音は、
+        #: パジュの声と重なっている（出-ev）。
+        self._own_voices: deque[tuple[float, float]] = deque(maxlen=8)
         self._recent_tts_fingerprints: deque[tuple[str, float]] = deque()
         self._loop_fingerprint = ""
         self._loop_counter = 0
@@ -117,6 +124,19 @@ class VoiceLoopGuard:
         """Current watchdog counter for repeated self-echo candidates."""
         return self._loop_counter
 
+    @property
+    def spoke_until(self) -> float:
+        """鳴った声を最後に話し終えた時刻（`time.monotonic()` の秒・出-ev）。まだ話していなければ 0。"""
+        return self._spoke_until
+
+    def before_speech(self) -> None:
+        """話し始めた（状態図の話しているに入る動作から・出-ev）。どの出口（家の機器・端末・カメラ）の声でも呼ばれる。"""
+        self._voice_from = _guard_now()
+
+    def own_voice_at(self, at: float) -> bool:
+        """`at`（`time.monotonic()` の秒）に、聞かずに鳴らしたパジュの声が鳴っていたか（出-ev）。"""
+        return any(start <= at < end for start, end in self._own_voices)
+
     def remember(self, text: str) -> None:
         """言った文の印を覚える（声の担い手が、言い始めと、鳴った言い終わりに呼ぶ）。"""
         normalized = _normalize_voice_text(text)
@@ -131,7 +151,11 @@ class VoiceLoopGuard:
         now = _guard_now()
         heard = self._hear_voice and self._voice_home
         self._hear_voice = self._voice_home = False
+        start, self._voice_from = self._voice_from, None
         if played:
+            self._spoke_until = now
+            if start is not None and not heard:
+                self._own_voices.append((start, now))
             self._suppressed_until = max(
                 self._suppressed_until, now + self._suppression_window_secs
             )
