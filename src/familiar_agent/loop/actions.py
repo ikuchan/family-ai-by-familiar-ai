@@ -270,6 +270,14 @@ def _search_in_flight(req) -> bool:
     )
 
 
+def _esteem_low() -> bool:
+    """自尊が「低い」か（記-al 決定 123）。読めなければ高いとして扱う（`load_current_esteem`）。"""
+    from ..core import expectation
+    from ..mood_register import load_current_esteem
+
+    return expectation.esteem_band(load_current_esteem()) == "低い"
+
+
 def _mood_ctx() -> str:
     """いまの気分の数字と家のふだんの幅の 1 行（`core/inner_state.mood_words`・記-al 決定 139）。読めなければ空で、
     調停は沈んで黙るかを聞かない。"""

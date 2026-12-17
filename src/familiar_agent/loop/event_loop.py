@@ -105,6 +105,7 @@ from .actions import (
     _weather_def,
     _football_def,
     _mood_ctx,
+    _esteem_low,
     _ask_ctx,
     _query_label,
     _search_arrived,
@@ -4827,6 +4828,7 @@ class InformationProcessing:
                 getattr(self._req, "fired_axis", "") or ""
             ),  # 情動を軸で決める（出-ay 段 4-3）
             self_talk_note=self._self_talk_note(),  # 出-ee
+            esteem_low=_esteem_low(),  # 記-al 決定 123
             timer_active=timer_active,  # 操作の言葉の守り（出-aa）
             timer_ctx=timer_frame,  # 軽く返す文にも残りの時間を（ウの 3）
             current_speaker=self._current_speaker_name(),

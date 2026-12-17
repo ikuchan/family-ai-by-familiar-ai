@@ -218,7 +218,7 @@ def _put_state(key: str, value) -> None:
 
 
 #: 自尊の値（決定 153）。欲求の esteem（`drive_register`）とは別のもの。
-ESTEEM_KEY = "self_esteem"
+ESTEEM_KEY = ex.ESTEEM_KEY
 
 
 def _load_esteem() -> float:

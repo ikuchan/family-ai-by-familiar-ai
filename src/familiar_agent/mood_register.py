@@ -157,16 +157,22 @@ def compute_n_pad(
     ).clipped()
 
 
-def nudge_toward(mood: MoodPAD, n_pad: MoodPAD) -> MoodPAD:
+def nudge_toward(mood: MoodPAD, n_pad: MoodPAD, *, risk: float = 0.0) -> MoodPAD:
     """W トーン N_PAD で mood を動かす（課題5・mood-a・未接続）。
 
     高ぶりが高いほど強く引かれる：A_M←max(A_M,A_N)／X_M←X_M+A_N(X_N−X_M)（X＝p,pn,dom）。
     push でなく漸近なので Dom の意味も壊れない。接続は mood-c。
+
+    `risk`（自尊の段ごとの慎重さ・`expectation.RISK_AVERSION`・記-al 決定 90、91）：快を上げる引きを (1−risk) 倍、
+    不快を上げる引きを (1+risk) 倍にする（不快は寄せる先を越えないよう 1 で止める）。下げる引き、高ぶり、掌握は変えない。
+    risk 0 は今のパジュと同じ。
     """
     a_n = n_pad.a
+    up_p = a_n * (1.0 - risk) if n_pad.p > mood.p else a_n
+    up_pn = min(1.0, a_n * (1.0 + risk)) if n_pad.pn > mood.pn else a_n
     return MoodPAD(
-        p=mood.p + a_n * (n_pad.p - mood.p),
-        pn=mood.pn + a_n * (n_pad.pn - mood.pn),
+        p=mood.p + up_p * (n_pad.p - mood.p),
+        pn=mood.pn + up_pn * (n_pad.pn - mood.pn),
         a=max(mood.a, a_n),
         dom=mood.dom + a_n * (n_pad.dom - mood.dom),
     ).clipped()
@@ -220,6 +226,7 @@ def decay_and_nudge(
     self_weight: float = SELF_KNOWLEDGE_MI_WEIGHT,
     current: "MoodPAD | None" = None,
     current_share: float = 0.0,
+    risk: float = 0.0,
 ) -> MoodPAD:
     """mood を経過ぶん平静へ減衰させてから W トーン N_PAD へ nudge する（mood-c・純）。
 
@@ -237,6 +244,7 @@ def decay_and_nudge(
             current=current,
             current_share=current_share,
         ),
+        risk=risk,
     )
 
 
@@ -252,9 +260,15 @@ def nudge_current_mood(
     from .config import MemoryConfig
     from .db import get_db
 
+    from .core import expectation
+
     mem_cfg = MemoryConfig()
     self_weight = mem_cfg.self_mi_weight
     share = mem_cfg.turn_emotion_share
+    band = expectation.esteem_band(load_current_esteem())  # ロックの外で読む
+    # 慎重さは出来事のある回（思い出した記録かその回の感情がある）だけに効かせる。何も無い回の寄せる先は自己認識の点
+    # （平静の側）なので、効かせると沈んだあとの戻りが遅くなる（決定 89「何も起きていない日はふだんどおり」・見直し）。
+    risk = expectation.RISK_AVERSION[band] if (items or current is not None) else 0.0
     db = get_db()
     with db.lock:
         conn = db.conn()
@@ -267,14 +281,14 @@ def nudge_current_mood(
         n_pad = compute_n_pad(
             items, self_pad=self_pad, self_weight=self_weight, current=current, current_share=share
         )
-        new_mood = nudge_toward(decay_to_rest(mood, elapsed), n_pad)
+        new_mood = nudge_toward(decay_to_rest(mood, elapsed), n_pad, risk=risk)
         save_mood(conn, new_mood)
         conn.commit()
     # 観測（情-t・振れ幅を数える）：ターンごとの気分の移り変わりを 1 行で。INFO に残す（家は --debug なしで動かす
     # ので、DEBUG だと残らず、10/18 から振れ幅を数えられなかった）。1 回の返事につき 1 行。
     logger.info(
         "気分を動かした：(快,不快,高ぶり,支配)=(%.2f,%.2f,%.2f,%.2f)→(%.2f,%.2f,%.2f,%.2f) "
-        "寄せる先=(%.2f,%.2f,%.2f,%.2f) 記録 %d 件 その回の感情 %s 前から %.0f 秒",
+        "寄せる先=(%.2f,%.2f,%.2f,%.2f) 記録 %d 件 その回の感情 %s 前から %.0f 秒 自尊 %s",
         mood.p,
         mood.pn,
         mood.a,
@@ -290,8 +304,41 @@ def nudge_current_mood(
         len(items),
         "あり" if current is not None else "なし",
         elapsed,
+        band,
     )
     return new_mood
+
+
+def load_current_esteem() -> float:
+    """自己接続で、いまの自尊の値を読むだけ（書かない・記-al 決定 153）。
+
+    無い、読めない、値がおかしいときは上限（「高い」・今のパジュと同じ・決定 118）で続ける。自尊を書くのは休む
+    （`loop/rest_gaps`）だけ。
+    """
+    from .core import expectation
+    from .db import get_db
+
+    try:
+        db = get_db()
+        with db.lock:
+            conn = db.conn()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT value_json FROM agent_state WHERE state_key = %s",
+                    (expectation.ESTEEM_KEY,),
+                )
+                row = cur.fetchone()
+        if not row:
+            return expectation.ESTEEM_TOP
+        raw = row[0] if isinstance(row, tuple) else row["value_json"]
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        value = float(data["value"]) if isinstance(data, dict) else expectation.ESTEEM_TOP
+        if value != value:  # NaN
+            return expectation.ESTEEM_TOP
+        return min(expectation.ESTEEM_TOP, max(0.0, value))
+    except Exception:  # noqa: BLE001  読めなければ今のパジュのまま
+        logger.warning("自尊を読めなかったので、高いとして続ける", exc_info=True)
+        return expectation.ESTEEM_TOP
 
 
 def save_mood(conn, mood: MoodPAD) -> None:

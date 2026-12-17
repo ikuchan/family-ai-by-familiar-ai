@@ -228,7 +228,7 @@ flowchart TD
   DIF -->|1| UI
   GMD -->|2| BOOT
   GMD -->|4| C
-  GMD -->|3| CORE
+  GMD -->|4| CORE
   GMD -->|1| DIF
   GMD -->|1| O
   O -->|2| B

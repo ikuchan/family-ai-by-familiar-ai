@@ -588,6 +588,9 @@ class ArbiterInput:
     fired_axis: str = ""
     #: 「前に自分から話しかけたのは N 分前。」（`core/self_talk.note`・出-ee）。bond の求めだけ。Jev の [いま湧いたこと] の頭に載せる。
     self_talk_note: str = ""
+    #: 自尊が「低い」か（`expectation.esteem_band`・記-al 決定 123）。低いときだけ、作業状態の頭に自尊の行を置き、
+    #: bond の求めと結果の問いに整理ヘの文を足す。高い、ふつうのときは今のまま（決定 118、123）。
+    esteem_low: bool = False
     #: いまの音楽の様子を読む口（非同期・出-bf）。「いま何の曲？」に答えるときだけ呼ぶ。無ければ読めなかったとして答える。
     music_status: "Callable[[], Awaitable[dict | None]] | None" = None
     #: 音楽が鳴っているか（知-bq）。鳴っているあいだは、曲名の無い play_music（止まっていた続きをかける）を使わない。
@@ -647,6 +650,28 @@ _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
     "esteem": ("talk_light", "talk_full", "search_deferred"),
 }
 #: 情動の 2 回目だけの説明（完了の `_COMPLETION_TEXT` より先に引く）。jev-1.14.0 で言い方を 3 通り比べて選んだ（出-ee）。
+#: 自尊が低いときに作業状態の頭に置く行（記-al 決定 123・12 月 16 日に試した形のまま）。
+_ESTEEM_LOW_LINE = "[内部状態(PI)] 自尊 低い\n\n"
+#: 自尊が低いときに bond の求めと結果の問いに足す文（整理ヘ・決定 121〜123・12 月 16 日に試した文のまま。jev-1.14.0、
+#: 各 5 回：自尊「低い」と組むと 黙る 0.52〜0.71、しっかり話す 0.00〜0.11、結果のあと短く返す 0.66〜0.72）。
+#: 「とても高いとき」の句は、低いときにしか足さないので効かない。
+_ESTEEM_LOW_NOTE = (
+    "[内部状態(PI)] の自尊が高いか、書かれていないなら、この文は無視する。自尊がふつうのときは少し、低いときはもっと、"
+    "うまくいく見込みを低く見て、うまくいかないことを避けたくなる。自分から話しかけて相手の機嫌を損ねることにも迷いが出て、"
+    "黙るほうを選ぶ割合が上がる。頼まれたことには、知っていることが少ないほど、手間をかける動作（調べに行く、調べ直す、"
+    "考えて返す）を控えめに選ぶ。ただし控えめなときでも、ときどきはしっかり話しかけたり、考えて返したりする。"
+    "自尊がとても高いときは、その逆に、手間をかける動作やしっかり話しかけることを選ぶ割合が上がる。"
+    "どの場合も、選ばないのではなく、選ぶ割合を変える。"
+)
+
+
+def _with_esteem(question: dict, low: bool) -> dict:
+    """自尊が低いときだけ、問いの指示に整理ヘの文を足す（決定 123）。低くなければ問いをそのまま返す。"""
+    if not low:
+        return question
+    return {**question, "instructions": f"{question['instructions']}\n{_ESTEEM_LOW_NOTE}"}
+
+
 _AFFECT_TEXT: "dict[str, str]" = {
     "silent": "黙る（前に自分から話しかけてから、まだ間がない）",
     "get_weather": "天気予報（気象庁とウェザーニュース）を見る",
@@ -790,12 +815,14 @@ class Arbiter:
         notes = (_CAPPED_NOTE if inp.capped else "") + (
             _THINKING_NOTE.format(round=inp.thinking_round) if inp.thinking_round > 1 else ""
         )
+        # 自尊が低いときの行（決定 123）。W の外に置くので、W を削っても残る（12 月 16 日に試した置き方：作業状態の頭）。
+        esteem = _ESTEEM_LOW_LINE if inp.esteem_low else ""
         return (
             f"[いま起きたこと]\n{_JEV_LEAD[path]}\n{notes}\n"
             f"[いま]\n{inp.now_ctx or '（分からない）'}\n\n"
             f"[いま誰が居るか]\n{inp.present_ctx or '（分からない）'}\n\n"
             f"{heading}\n{self_talk}{inp.utterance}\n\n"
-            f"[いまの作業状態]\n{inp.workspace_ctx or _NO_WORKSPACE}"
+            f"[いまの作業状態]\n{esteem}{inp.workspace_ctx or _NO_WORKSPACE}"
         )
 
     async def decide(
@@ -1016,9 +1043,12 @@ class Arbiter:
             if state is None:
                 return _FALLBACK
             questions = {
-                "action": choice(
-                    f"自分の動作の結果が届いた（{kind}）。パジュは次にどうするか",
-                    {a: _COMPLETION_TEXT.get(a, _action_note(a) or a) for a in actions},
+                "action": _with_esteem(
+                    choice(
+                        f"自分の動作の結果が届いた（{kind}）。パジュは次にどうするか",
+                        {a: _COMPLETION_TEXT.get(a, _action_note(a) or a) for a in actions},
+                    ),
+                    inp.esteem_low,
                 )
             }
             answer = await _ask(self._jev, state, questions)
@@ -1090,12 +1120,15 @@ class Arbiter:
             final = unanswered
         elif state is not None:
             questions = {
-                "action": choice(
-                    f"自分の内から求めが起きた（{inp.fired_axis}）。パジュは次にどうするか",
-                    {
-                        a: _AFFECT_TEXT.get(a) or _COMPLETION_TEXT.get(a, _action_note(a) or a)
-                        for a in actions
-                    },
+                "action": _with_esteem(
+                    choice(
+                        f"自分の内から求めが起きた（{inp.fired_axis}）。パジュは次にどうするか",
+                        {
+                            a: _AFFECT_TEXT.get(a) or _COMPLETION_TEXT.get(a, _action_note(a) or a)
+                            for a in actions
+                        },
+                    ),
+                    inp.esteem_low and inp.fired_axis == "bond",
                 )
             }
             answer = await _ask(self._jev, state, questions)

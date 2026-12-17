@@ -297,6 +297,22 @@ def esteem_expectation(fact: Fact, facts: "list[Fact]", *, base: float, days: in
 #: 自尊の重さ（1 反応あたり 差 × この値・決定 153 の試算・仮）、上限（始めの値）。
 ESTEEM_WEIGHT = 0.015
 ESTEEM_TOP = 0.85
+#: 自尊を残す `agent_state` の鍵（決定 153）。
+ESTEEM_KEY = "self_esteem"
+#: 自尊の段の境目（仮・本人の確認待ち・2026-12-17）。試算（返事なしが毎日続くと、3 日は「高い」、7 日でたいてい「ふつう」・
+#: 決定 92）で使った境目。「低い」は、ふつうの暮らしに戻らないまま数週間続いたときに届く。
+ESTEEM_HIGH = 0.6
+ESTEEM_LOW = 0.35
+#: 自尊の段ごとの慎重さ r（決定 90、91・仮・本人の確認待ち・2026-12-17）。出来事が快を上げる引きを (1−r) 倍、不快を上げる
+#: 引きを (1+r) 倍にする。「高い」は今のパジュと同じ（決定 118）。
+RISK_AVERSION = {"高い": 0.0, "ふつう": 0.15, "低い": 0.3}
+
+
+def esteem_band(value: float) -> str:
+    """自尊の値を段（高い、ふつう、低い）にする（決定 91、123）。"""
+    if value >= ESTEEM_HIGH:
+        return "高い"
+    return "ふつう" if value >= ESTEEM_LOW else "低い"
 
 
 def esteem_step(esteem: float, *, actual: float, expected: float) -> float:
