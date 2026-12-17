@@ -50,6 +50,8 @@ class Outcome:
     said_text: str
     reply_id: str = ""
     reply_text: str = ""
+    #: 声の会話の行が持っていた見込み P（決定 151・`Turn.predicted`）。
+    predicted: "float | None" = None
 
 
 def is_question(text: str) -> bool:
@@ -67,18 +69,25 @@ def outcomes(turns: "Sequence[Turn]") -> list[Outcome]:
             nxt = turns[i + 1]
             if not nxt.paju and nxt.obs_id:
                 got.append(
-                    Outcome(REPLY, t.obs_id, t.text, reply_id=nxt.obs_id, reply_text=nxt.text)
+                    Outcome(
+                        REPLY,
+                        t.obs_id,
+                        t.text,
+                        reply_id=nxt.obs_id,
+                        reply_text=nxt.text,
+                        predicted=t.predicted,
+                    )
                 )
     last = turns[-1] if turns else None
     if last is not None and last.paju and last.obs_id:
         # 家族の問いから始まり、パジュから話しかけた声の無い会話（パジュから始めた遊びなどは除く）
         family_started = not turns[0].paju and not any(t.paju and t.asks for t in turns)
         if family_started and not last.asks and not is_question(last.text):
-            got.append(Outcome(SATISFIED, last.obs_id, last.text))
+            got.append(Outcome(SATISFIED, last.obs_id, last.text, predicted=last.predicted))
         elif got:
-            got.append(Outcome(FADED, last.obs_id, last.text))
+            got.append(Outcome(FADED, last.obs_id, last.text, predicted=last.predicted))
         elif last.asks:
-            got.append(Outcome(NO_REPLY, last.obs_id, last.text))
+            got.append(Outcome(NO_REPLY, last.obs_id, last.text, predicted=last.predicted))
     return got
 
 

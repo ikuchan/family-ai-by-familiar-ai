@@ -55,13 +55,17 @@ class ExpectationGapStore:
         state: str,
         judged: "float | None",
         at: "datetime | None" = None,
+        predicted: "float | None" = None,
+        unsatisfied: "float | None" = None,
     ) -> None:
-        """その場の判定を書く。同じ声は 2 度書かない（反応は声に 1 つ）。"""
+        """その場の判定を書く。同じ声は 2 度書かない（反応は声に 1 つ）。見込み P と Y は決定 151（085）。"""
         with self._conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO expectation_gaps (said_id, kind, state, judged, created_at) "
-                "VALUES (%s, %s, %s, %s, COALESCE(%s, now())) ON CONFLICT (said_id) DO NOTHING",
-                (said_id, kind, state, judged, at),
+                "INSERT INTO expectation_gaps "
+                "(said_id, kind, state, judged, created_at, predicted, unsatisfied) "
+                "VALUES (%s, %s, %s, %s, COALESCE(%s, now()), %s, %s) "
+                "ON CONFLICT (said_id) DO NOTHING",
+                (said_id, kind, state, judged, at, predicted, unsatisfied),
             )
         self._conn.commit()
 
@@ -122,6 +126,7 @@ class ExpectationGapStore:
         with self._conn.cursor() as cur:
             cur.execute(
                 "SELECT g.said_id, g.created_at, g.kind, o.content, p.direction, p.content, "
+                "g.predicted, g.unsatisfied, "
                 "(SELECT s.person_id FROM situated_memories s WHERE p.direction = '発話' "
                 "AND s.obs_id = p.id AND s.relation_key = 'actor' AND s.person_id <> %s "
                 "ORDER BY s.person_id LIMIT 1) "
@@ -133,7 +138,7 @@ class ExpectationGapStore:
         self._conn.commit()
         out = []
         for r in rows:
-            sid, at, kind, said, pd, pc, who = (
+            sid, at, kind, said, pd, pc, pred, unsat, who = (
                 tuple(r) if isinstance(r, tuple) else tuple(r.values())
             )
             out.append(
@@ -144,6 +149,8 @@ class ExpectationGapStore:
                     origin=origin_of(pd, pc),
                     question=is_question(str(said or "")),
                     person=None if who is None else str(who),
+                    predicted=None if pred is None else float(pred),
+                    unsatisfied=None if unsat is None else float(unsat),
                 )
             )
         return out
@@ -182,6 +189,15 @@ class ExpectationGapStore:
                 "UPDATE expectation_gaps SET usual_num = %s, usual_den = %s, night = %s::jsonb, "
                 "night_at = now() WHERE said_id = %s",
                 (num, den, json.dumps(night), said_id),
+            )
+        self._conn.commit()
+
+    def set_unsatisfied(self, said_id: str, unsatisfied: float) -> None:
+        """あとから Y だけを書く（埋める道具・夜の値や測った時刻には触らない）。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "UPDATE expectation_gaps SET unsatisfied = %s WHERE said_id = %s",
+                (unsatisfied, said_id),
             )
         self._conn.commit()
 

@@ -174,7 +174,7 @@ def test_satisfaction_is_written_without_asking_jev(monkeypatch):
         gap=60.0, until_guess=None, questions=False, satisfied=False, limit=100_000
     )
     monkeypatch.setattr(bf.eb, "known", lambda conn: set())
-    judge = AsyncMock(return_value=(None, None, None))
+    judge = AsyncMock(return_value=(None, None, None, None))
     monkeypatch.setattr(jev_judges, "judge_outcome", judge)
     monkeypatch.setattr(bf, "_remember", lambda conn, sid: None)
     store = MagicMock()
@@ -210,8 +210,72 @@ def test_the_satisfied_option_fills_only_satisfaction_even_after_the_records_beg
     )
     monkeypatch.setattr(bf.eb, "known", lambda conn: set())
     monkeypatch.setattr(bf, "_remember", lambda conn, sid: None)
-    monkeypatch.setattr(jev_judges, "judge_outcome", AsyncMock(return_value=(None, None, None)))
+    monkeypatch.setattr(
+        jev_judges, "judge_outcome", AsyncMock(return_value=(None, None, None, None))
+    )
     store = MagicMock()
     recs = [_r(0, paju=False), _r(5, paju=True), _r(20, paju=False), _r(25, paju=True)]
     done, _ = asyncio.run(bf._fill(recs, {}, store, object(), "パジュ", MagicMock()))
     assert done == 1 and store.add.call_args.args[0] == "r25"
+
+
+def test_the_unsatisfied_option_writes_only_y_and_never_reopens_a_row(monkeypatch):
+    """`--unsatisfied`：答えへの返事で Y の無い行に Y だけを書く。夜の値と測った時刻には触らない（決定 151、153）。
+    Jev が答えなければそこでやめる（次に回したときに聞く）。"""
+    import asyncio
+    import importlib.util
+    import sys
+    from pathlib import Path
+    from unittest.mock import AsyncMock, MagicMock
+
+    from familiar_agent.core import jev_judges
+
+    spec = importlib.util.spec_from_file_location(
+        "bf", Path(__file__).parent.parent / "scripts" / "backfill_expectation_gaps.py"
+    )
+    bf = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "argv", ["bf"])
+    spec.loader.exec_module(bf)
+    conn = MagicMock()
+    cur = conn.cursor.return_value.__enter__.return_value
+    cur.fetchall.return_value = [("s1", "文1"), ("s2", "文2"), ("s3", "文3")]
+    judge = AsyncMock(side_effect=[(True, 0.8), (True, None), (False, None)])
+    monkeypatch.setattr(jev_judges, "judge_unsatisfied", judge)
+    store = MagicMock()
+    done, whole = asyncio.run(bf._fill_unsatisfied(conn, store, object(), "パジュ", 10))
+    assert (done, whole) == (1, False)
+    assert [c.args for c in store.set_unsatisfied.call_args_list] == [("s1", 0.8), ("s2", -1.0)]
+    store.set_short.assert_not_called() and store.set_night.assert_not_called()
+    sql = cur.execute.call_args.args[0]
+    assert "unsatisfied IS NULL" in sql and "'発話'" in sql
+
+
+def test_the_backfill_asks_y_for_replies_to_answers(monkeypatch):
+    """埋める道具も、アプリと同じく答えへの返事にだけ Y を聞き、表に書く（決定 151）。"""
+    import argparse
+    import asyncio
+    import importlib.util
+    import sys
+    from pathlib import Path
+    from unittest.mock import AsyncMock, MagicMock
+
+    from familiar_agent.core import jev_judges
+
+    spec = importlib.util.spec_from_file_location(
+        "bf", Path(__file__).parent.parent / "scripts" / "backfill_expectation_gaps.py"
+    )
+    bf = importlib.util.module_from_spec(spec)
+    monkeypatch.setattr(sys, "argv", ["bf"])
+    spec.loader.exec_module(bf)
+    bf.ARGS = argparse.Namespace(
+        gap=60.0, until_guess=None, questions=False, satisfied=False, limit=100_000
+    )
+    monkeypatch.setattr(bf.eb, "known", lambda conn: set())
+    monkeypatch.setattr(bf, "_remember", lambda conn, sid: None)
+    judge = AsyncMock(return_value=(None, None, 0.5, 0.8))
+    monkeypatch.setattr(jev_judges, "judge_outcome", judge)
+    store = MagicMock()
+    recs = [_r(0, paju=False), _r(5, paju=True), _r(10, paju=False)]
+    asyncio.run(bf._fill(recs, {}, store, object(), "パジュ", MagicMock()))
+    assert judge.await_args.kwargs["ask_unsat"] is True
+    assert store.add.call_args.kwargs["unsatisfied"] == 0.8

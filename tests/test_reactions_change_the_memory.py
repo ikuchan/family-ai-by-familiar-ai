@@ -49,7 +49,7 @@ _SCORES = {
 
 def test_one_question_gives_the_feeling_and_the_worth():
     got = _outcome(_client({**_SCORES, "keep": {"choice": "important", "confidence": 0.8}}))
-    assert got == ((0.0, 0.75, 0.25), "important", None)
+    assert got == ((0.0, 0.75, 0.25), "important", None, None)
 
 
 def test_the_same_call_asks_whether_the_reaction_was_welcome():
@@ -62,7 +62,7 @@ def test_the_same_call_asks_whether_the_reaction_was_welcome():
             c, talk="パジュ：晴れだよ", outcome="家族が返事をした", min_conf=0.6, me="パジュ"
         )
     )
-    assert got == ((0.0, 0.75, 0.25), "ordinary", 0.88)
+    assert got == ((0.0, 0.75, 0.25), "ordinary", 0.88, None)
     questions = c.ask.await_args.args[1]
     assert questions["good"] == {
         "type": "noul",
@@ -86,11 +86,11 @@ def test_the_welcome_question_leaves_the_feeling_questions_as_they_were():
 def test_an_unsure_worth_moves_nothing():
     """**反証の側**：確信度の低い値打ちは使わない（間違った「大事」は根づきを誤って動かす）。感情は使う。"""
     got = _outcome(_client({**_SCORES, "keep": {"choice": "important", "confidence": 0.3}}))
-    assert got == ((0.0, 0.75, 0.25), None, None)
+    assert got == ((0.0, 0.75, 0.25), None, None, None)
 
 
 def test_a_failed_jev_changes_nothing():
-    assert _outcome(_client(ok=False)) == (None, None, None)
+    assert _outcome(_client(ok=False)) == (None, None, None, None)
 
 
 def test_a_long_voice_keeps_the_reaction_visible():
@@ -138,7 +138,7 @@ def _reappraise(monkeypatch, judged, gaps=None):
 
 
 def test_a_failure_rewrites_the_voice_and_moves_the_mood(monkeypatch):
-    oif, nudge, pad = _reappraise(monkeypatch, ((0.0, 0.75, 0.25), "important", None))
+    oif, nudge, pad = _reappraise(monkeypatch, ((0.0, 0.75, 0.25), "important", None, None))
     oif.set_emotion.assert_called_once_with("s1", 0.0, 0.75, 0.25)
     oif.set_groundedness.assert_called_once_with("s1", 1, by=True)
     nudge.assert_called_once_with([(pad, 1.0)])
@@ -147,7 +147,7 @@ def test_a_failure_rewrites_the_voice_and_moves_the_mood(monkeypatch):
 def test_the_judgment_is_kept_and_moves_nothing_else(monkeypatch):
     """その場の判定は表に残すだけ（`設計方針_自尊と期待` の第 1 段）。声の記憶の感情と気分の寄せは、判定が無いときと同じ。"""
     gaps = MagicMock()
-    oif, nudge, pad = _reappraise(monkeypatch, ((0.0, 0.75, 0.25), "important", 0.07), gaps)
+    oif, nudge, pad = _reappraise(monkeypatch, ((0.0, 0.75, 0.25), "important", 0.07, None), gaps)
     gaps.add.assert_called_once()
     args, kw = gaps.add.call_args
     assert args == ("s1",)
@@ -160,19 +160,19 @@ def test_the_judgment_is_kept_and_moves_nothing_else(monkeypatch):
 def test_no_answer_from_jev_still_keeps_the_reaction(monkeypatch):
     """Jev が答えなくても、反応の行は書く（判定は空・夜の 1 行の分母には入らない）。"""
     gaps = MagicMock()
-    _reappraise(monkeypatch, (None, None, None), gaps)
+    _reappraise(monkeypatch, (None, None, None, None), gaps)
     gaps.add.assert_called_once()
     assert gaps.add.call_args.kwargs["judged"] is None
 
 
 def test_a_worthless_voice_is_weighed_down(monkeypatch):
-    oif, _, _ = _reappraise(monkeypatch, ((0.5, 0.0, 0.5), "useless", None))
+    oif, _, _ = _reappraise(monkeypatch, ((0.5, 0.0, 0.5), "useless", None, None))
     oif.set_groundedness.assert_called_once_with("s1", -1, by=True)
 
 
 def test_no_answer_from_jev_leaves_the_memory_and_the_mood(monkeypatch):
     """**反証の側**：Jev が答えなければ、感情も重みも気分も動かさない（気分で埋めない・050）。"""
-    oif, nudge, _ = _reappraise(monkeypatch, (None, None, None))
+    oif, nudge, _ = _reappraise(monkeypatch, (None, None, None, None))
     oif.set_emotion.assert_not_called()
     oif.set_groundedness.assert_not_called()
     nudge.assert_not_called()
@@ -229,7 +229,7 @@ def test_satisfaction_keeps_a_row_and_moves_neither_the_voice_nor_the_mood(monke
     monkeypatch.setattr("familiar_agent.store.expectation_gaps.open_store", lambda: gaps)
     ip._agent._jev = object()
     oif = ip._agent._oif = MagicMock()
-    judge = AsyncMock(return_value=((0.0, 0.75, 0.25), "important", 0.07))
+    judge = AsyncMock(return_value=((0.0, 0.75, 0.25), "important", 0.07, None))
     monkeypatch.setattr(jev_judges, "judge_outcome", judge)
     nudge = MagicMock()
     monkeypatch.setattr("familiar_agent.mood_register.nudge_current_mood", nudge)

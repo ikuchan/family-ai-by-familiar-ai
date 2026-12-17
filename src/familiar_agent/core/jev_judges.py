@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -855,14 +856,23 @@ OUTCOME_KEEP_CRITERIA = {
 
 
 async def judge_outcome(
-    client, *, talk: str, outcome: str, min_conf: float, me: "str | None" = None
-) -> "tuple[tuple[float, float, float] | None, str | None, float | None]":
+    client,
+    *,
+    talk: str,
+    outcome: str,
+    min_conf: float,
+    me: "str | None" = None,
+    ask_unsat: bool = False,
+) -> "tuple[tuple[float, float, float] | None, str | None, float | None, float | None]":
     """パジュの声 1 つへの反応を見て、その声の記憶の感情と、覚えておく値打ちを 1 回で聞く（記-al 段 2・2026-12-13 本人の決定）。
 
     本人「その時話したことの感情評価を変えてほしい」「感情と同じく、重要さも変える」。渡すのは会話の終わり（`talk`）と、
     どの声にどんな反応だったか（`outcome`）。会話の終わりを見せるのは、「ありがとう」で自然に終わった会話まで沈ませないため。
-    返りは ((快, 不快, 掌握) か None, 値打ち〔`OUTCOME_KEEP_CRITERIA` の鍵〕か None, 判定か None)。高ぶりは聞かない（機械値のまま）。
-    Jev が使えない・失敗なら (None, None, None)。値打ちは確信度が低ければ None（間違った「大事」は根づきを誤って動かす）。
+    返りは ((快, 不快, 掌握) か None, 値打ち〔`OUTCOME_KEEP_CRITERIA` の鍵〕か None, 判定か None, Y か None)。高ぶりは聞かない
+    （機械値のまま）。Jev が使えない・失敗なら全部 None。
+
+    `ask_unsat`（家族の言葉への答えに返事があったとき）なら、同じ呼び出しで問い Y（`UNSATISFIED_QUESTION`・返事が答えに
+    満足していないことを表す確率）も聞く（決定 151。12 月 17 日に、この呼び出しの形で作った返事 20 個の見分けが 1.00）。値打ちは確信度が低ければ None（間違った「大事」は根づきを誤って動かす）。
 
     判定は、反応がパジュの声を快く受け止めたものだった確率（`設計方針_自尊と期待` の決定 105・第 1 段）。問いの文は 12 月 15 日に
     試したまま変えない（足しても快・不快・掌握の答えは変わらなかった）。第 1 段は測って残すだけで、判定は声の記憶の感情にも
@@ -878,16 +888,64 @@ async def judge_outcome(
         ),
         "good": noul(f"この{me}の声への反応は、{me}の声を快く受け止めた反応か"),
     }
+    if ask_unsat:
+        questions["unsat"] = noul(UNSATISFIED_QUESTION.format(me=me))
     answer = await _ask(client, state, questions)
     ok = getattr(answer, "ok", False)
     keep = picked(answer, "keep", min_conf) if ok else None
-    good = None
-    if ok:
-        try:
-            good = float((answer.answers.get("good") or {})["noul"])
-        except (KeyError, TypeError, ValueError):
-            good = None
-    return _emotion_from(answer), (keep if keep in OUTCOME_KEEP_CRITERIA else None), good
+    good = _noul_of(answer, "good") if ok else None
+    unsat = _noul_of(answer, "unsat") if ok and ask_unsat else None
+    return _emotion_from(answer), (keep if keep in OUTCOME_KEEP_CRITERIA else None), good, unsat
+
+
+def _noul_of(answer, key: str) -> "float | None":
+    try:
+        return float((answer.answers.get(key) or {})["noul"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+#: 問い Y（決定 151・12 月 17 日に試したまま変えない）。
+UNSATISFIED_QUESTION = "家族の返事は、{me}の直前の答えに満足していないこと（聞き直し、訂正、不満、同じことをもう一度頼む）を表しているか"
+
+
+async def judge_unsatisfied(
+    client, *, state: str, me: "str | None" = None
+) -> "tuple[bool, float | None]":
+    """その場で見せた文（`outcome_state`）のまま、問い Y だけを聞く（過去の行に埋める道具が使う・決定 151、153）。
+
+    返りは (Jev が答えたか, Y)。答えたが Y を読めない行と、答えなかった（外の障害）を分ける。
+    """
+    me = me or _fallback_me()
+    answer = await _ask(client, state, {"unsat": noul(UNSATISFIED_QUESTION.format(me=me))})
+    if not getattr(answer, "ok", False):
+        return False, None
+    return True, _noul_of(answer, "unsat")
+
+
+#: 問い P（決定 151・12 月 17 日に試したまま変えない。ふだんの割合は見せない）。
+PREDICTION_QUESTION = "この答えで、家族は聞きたかったことに満足しそうか"
+#: P に見せる W の字数の上限（会話の終わりは `outcome_state` と同じ 1200 字）。
+_PREDICTION_W_MAX = 1500
+
+
+async def judge_answer_prediction(
+    client, *, w: str, talk: str, me: "str | None" = None
+) -> "float | None":
+    """家族の言葉への答えが声になったとき、W と答えまでの会話の終わりを見せて、満足してもらえる見込み P を聞く（決定 151）。
+
+    試し（12 月 17 日）は過去の声に W が残っていないので会話の終わりだけで見せた。本番は本人の決定どおり W も見せる。
+    Jev が使えない・失敗なら None（期待は基準のまま）。
+    """
+    del me  # 問いの文に名前は入らない（試したまま）
+    state = json.dumps(
+        {
+            "思い出したこと（W）": w[-_PREDICTION_W_MAX:],
+            "会話の終わり（この答えまで）": talk[-1200:],
+        },
+        ensure_ascii=False,
+    )
+    return _noul_of(await _ask(client, state, {"P": noul(PREDICTION_QUESTION)}), "P")
 
 
 #: 気分の見立ての選択肢（`observations` の読み手が使う 5 つ）。

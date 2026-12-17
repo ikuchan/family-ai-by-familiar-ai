@@ -3595,21 +3595,35 @@ class InformationProcessing:
         moved = {"important": 0, "useless": 0}
         from ..store.expectation_gaps import open_store
 
+        # 家族の言葉への答え（返事を求めない声）。その返事にだけ Y を聞く（決定 151。試したのは答えへの返事だけ）
+        answers = {t.obs_id for t in turns if t.paju and not t.asks}
         for o in got:
             try:
                 outcome = reaction.outcome_text(o)
+                unsat = None
                 if o.kind == reaction.SATISFIED or jev is None:
                     # 満足は Jev に聞かず、気分も声の記憶も動かさない。反応の行だけ残す（決定 150）
                     emo, keep, good = None, None, None
                 else:
-                    emo, keep, good = await jev_judges.judge_outcome(
-                        jev, talk=talk, outcome=outcome, min_conf=min_conf, me=me
+                    emo, keep, good, unsat = await jev_judges.judge_outcome(
+                        jev,
+                        talk=talk,
+                        outcome=outcome,
+                        min_conf=min_conf,
+                        me=me,
+                        ask_unsat=o.kind == reaction.REPLY and o.said_id in answers,
                     )
                 state = jev_judges.outcome_state(talk=talk, outcome=outcome, me=me)
                 try:
                     await asyncio.to_thread(
                         functools.partial(
-                            open_store().add, o.said_id, kind=o.kind, state=state, judged=good
+                            open_store().add,
+                            o.said_id,
+                            kind=o.kind,
+                            state=state,
+                            judged=good,
+                            predicted=o.predicted,
+                            unsatisfied=unsat,
                         )
                     )
                 except Exception:  # noqa: BLE001
@@ -7873,7 +7887,9 @@ class InformationProcessing:
             )
         return None
 
-    async def _record_said(self, text: str, *, aborted: bool = False) -> "str | None":
+    async def _record_said(
+        self, text: str, *, aborted: bool = False, memories: "list[Recalled] | None" = None
+    ) -> "str | None":
         """声になった答えを「自分が答えた」として O に書き、窓の会話とこの求めの記録に足す（返りは書いた id）。
 
         閉じるとき（`_finish`）と、調べながら話した途中の声（`_say_on_the_way`・環-bd 段 1）の 1 か所。途中の声も次の反復の
@@ -7908,10 +7924,42 @@ class InformationProcessing:
             return answer_id
         if talk is not None and turn is not None and answer_id:
             talk.fill(turn, str(answer_id))
+            if not turn.asks and memories is not None:
+                # 家族の言葉への答え：満足してもらえる見込みを背景で聞く（決定 151・声は遅らせない）
+                self._spawn_prediction(talk, str(answer_id), memories)
         # 書くあいだに次の求めが始まっていたら、その求めのやりとりに足さない。
         if self._req.request_id == request_id:
             self._note_record(answer_id, "答え")
         return answer_id
+
+    def _spawn_prediction(self, talk, answer_id: str, memories: "list[Recalled]") -> None:
+        """答え（`answer_id`）が声になったら、Jev に W と答えまでの会話の終わりを見せて見込み P を聞き、窓の会話の
+        その声の行に埋める（決定 151）。窓が閉じると反応と一緒に表へ書かれる。間に合わなければ空のまま（期待は基準のまま）。
+        仕事は最終版の列に置く（求めの取り消しに巻き込まれない・`_spawn_about` と同じ）。"""
+        jev = getattr(self._agent, "_jev", None)
+        if jev is None or not getattr(jev, "available", False):
+            return
+        me = self._me()
+        w = "\n".join(f"- {reaction.short(r.mi.content)}" for r in memories[:12])
+
+        async def _run() -> None:
+            try:
+                turns = list(talk.turns)
+                upto = next((i for i, t in enumerate(turns) if t.obs_id == answer_id), None)
+                if upto is None:
+                    return
+                p = await jev_judges.judge_answer_prediction(
+                    jev, w=w, talk=reaction.talk_text(turns[: upto + 1], me), me=me
+                )
+                if p is not None:
+                    talk.predict(answer_id, p)
+            except Exception:  # noqa: BLE001
+                logger.warning("答えの見込みを聞けなかった（期待は基準のまま）", exc_info=True)
+
+        with contextlib.suppress(RuntimeError):  # 走っている loop が無ければ聞かない
+            writes = self.__dict__.setdefault("_final_writes", set())
+            writes.add(task := asyncio.get_running_loop().create_task(_run()))
+            task.add_done_callback(writes.discard)
 
     def _lookup_returned(self) -> bool:
         """この求めで、外へ調べた結果が 1 つ以上届いているか（失敗と、思い出す・見るなどの返りは数えない・環-bd 段 1）。"""
@@ -7943,7 +7991,7 @@ class InformationProcessing:
         if outcome != "発話":
             return
         aborted = gen != self._request_generation
-        await self._record_said(spoken or text, aborted=aborted)
+        await self._record_said(spoken or text, aborted=aborted, memories=decision.memories)
         if aborted:
             return
         self._req.said_on_the_way.append(spoken or text)  # 合間の反応にすぐ応じる印（段 2）
@@ -8020,7 +8068,7 @@ class InformationProcessing:
         who_id, who_name = self._addressee() if wanted else (None, "")
         answer_id = None
         if spoken:
-            answer_id = await self._record_said(text, aborted=aborted)
+            answer_id = await self._record_said(text, aborted=aborted, memories=memories)
         elif text:
             content = unsaid.content(who_name, text) if wanted else f"考えたが言わなかった：{text}"
             perspective = (

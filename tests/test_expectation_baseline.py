@@ -125,7 +125,8 @@ def test_night_values_written_later_do_not_change_a_past_baseline():
 
 
 def test_a_failed_baseline_read_does_not_stop_the_pass(monkeypatch):
-    """**反証の側**：反応ごとの基準値を読み損ねても、測るのは続け、今日の基準値も残す（見直しの指摘）。"""
+    """**反証の側**：反応ごとの基準値を読み損ねても、今日の基準値は残す。読み損ねた行は閉じずに、その回をやめ、次の回で
+    測る（閉じると自尊に数えられないまま残る・決定 153 とコード規約の待ちの列の終わりの形）。"""
     from familiar_agent.loop import rest_gaps
 
     kept = {}
@@ -146,8 +147,10 @@ def test_a_failed_baseline_read_does_not_stop_the_pass(monkeypatch):
 
     monkeypatch.setattr(s, "expectation", flaky)
     r = asyncio.run(rest_gaps.measure_gaps(_agent(_FULL), store=s, only=[a, b]))
-    assert r.measured == 2
+    assert (r.measured, r.failed) == (0, 1)
     assert "base" in kept
+    r = asyncio.run(rest_gaps.measure_gaps(_agent(_FULL), store=s, only=[a, b]))
+    assert r.measured == 2
 
 
 def test_satisfaction_counts_as_going_well():

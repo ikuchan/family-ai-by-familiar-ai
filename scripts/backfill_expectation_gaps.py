@@ -15,6 +15,11 @@ Jev の問い（`jev_judges.judge_outcome`）で聞き、書くのはアプリ�
     uv run python scripts/backfill_expectation_gaps.py
     uv run python scripts/backfill_expectation_gaps.py --questions --since 2026-06-01   # 問いかけの声だけを 6 月から
 
+    uv run python scripts/backfill_expectation_gaps.py --unsatisfied --limit 5   # 答えへの返事に Y だけを埋める
+
+`--unsatisfied` は、表にある答えへの返事のうち Y の無い行に、その場で見せた文のまま Y だけを聞いて書く（決定 151、153。
+基準と実際を同じ数え方にするため）。夜の値と測った時刻には触らず、夜の値も測らない（閉じた行を開き直さない）。
+
 `--questions` は、問いかけの声（「？」で終わる声）だけを埋める（決定 148）。人ごとの問いかけの区切りは直近 30 回で作るので、
 14 日では足りない人の分をさかのぼって埋める。
 """
@@ -44,6 +49,8 @@ from familiar_agent.store.expectation_gaps import ExpectationGapStore  # noqa: E
 from familiar_agent.store.ruri_backfill import app_is_running  # noqa: E402
 
 KEY = "expectation_backfill"
+#: Y を読めなかった返事に書く印（決定 151。`unsatisfied` は確率なので、負の値は読めなかった印）。
+UNREADABLE = -1.0
 
 
 def _at(text: str) -> datetime:
@@ -95,11 +102,19 @@ async def _fill(recs, recorded, store, jev, me: str, conn) -> tuple[int, bool]:
     for o, turns in todo:
         talk = reaction.talk_text(turns, me)
         outcome = reaction.outcome_text(o)
+        unsat = None
         if o.kind == reaction.SATISFIED:
             emo, good = None, None  # アプリと同じく Jev に聞かない（決定 150）
         else:
-            emo, _keep, good = await jev_judges.judge_outcome(
-                jev, talk=talk, outcome=outcome, min_conf=0.6, me=me
+            # アプリと同じく、答え（返事を求めない声）への返事にだけ Y を聞く（決定 151）
+            answer = any(t.paju and not t.asks and t.obs_id == o.said_id for t in turns)
+            emo, _keep, good, unsat = await jev_judges.judge_outcome(
+                jev,
+                talk=talk,
+                outcome=outcome,
+                min_conf=0.6,
+                me=me,
+                ask_unsat=o.kind == reaction.REPLY and answer,
             )
         if o.kind != reaction.SATISFIED and emo is None and good is None:
             # 外の障害（Jev が使えない、時間切れ、残高切れ）。行を書かずにやめ、次に回したときに聞き直す
@@ -112,7 +127,9 @@ async def _fill(recs, recorded, store, jev, me: str, conn) -> tuple[int, bool]:
             _remember(
                 conn, o.said_id
             )  # 先に印を残す（途中で止まっても、近似の行に印が無いままにならない）
-        store.add(o.said_id, kind=o.kind, state=state, judged=good, at=at[o.said_id])
+        store.add(
+            o.said_id, kind=o.kind, state=state, judged=good, at=at[o.said_id], unsatisfied=unsat
+        )
         if ARGS.questions:
             # 区切りに要るのは返事の有無だけ。夜の値の待ちの列に入れない（古い行が上限を埋めて、今日の行に届かなくなる）
             store.set_short(o.said_id, num=0.0, den=0)
@@ -140,6 +157,40 @@ def _remember(conn, said_id: str) -> None:
     conn.commit()
 
 
+async def _fill_unsatisfied(conn, store, jev, me: str, limit: int) -> "tuple[int, bool]":
+    """答えへの返事で Y の無い行に Y を書く（古い順・`limit` 件まで）。Jev が答えなければそこでやめる。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT g.said_id, g.state FROM expectation_gaps g "
+            "JOIN observations o ON o.id = g.said_id JOIN observations p ON p.id = o.parent_id "
+            "WHERE g.kind = %s AND g.unsatisfied IS NULL AND p.direction = '発話' "
+            "ORDER BY g.created_at LIMIT %s",
+            (reaction.REPLY, limit),
+        )
+        rows = [tuple(r) if isinstance(r, tuple) else tuple(r.values()) for r in cur.fetchall()]
+    conn.commit()
+    done = 0
+    skipped = 0
+    for sid, state in rows:
+        ok, y = await jev_judges.judge_unsatisfied(jev, state=str(state), me=me)
+        if not ok:
+            print(
+                "Jev が答えなかったので、ここでやめます（書いていない行は次に回したときに聞きます）。"
+            )
+            return done, False
+        if y is None:
+            # 答えたが Y を読めない：読めなかった印（−1）を書いて閉じる（残すと、古い行が上限を埋めて毎回同じ行で
+            # 止まる）。印は 0.5 に届かないので、実際は返事の有無で数える（`expectation.achieved`）
+            store.set_unsatisfied(str(sid), UNREADABLE)
+            skipped += 1
+            continue
+        store.set_unsatisfied(str(sid), y)
+        done += 1
+    if skipped:
+        print(f"Y を読めず、読めなかった印を書いた返事：{skipped} 件")
+    return done, True
+
+
 def main() -> int:
     global ARGS
     ap = argparse.ArgumentParser(description=__doc__)
@@ -156,6 +207,11 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=100_000, help="Jev に聞く反応の上限")
     ap.add_argument("--check", action="store_true", help="書かずに、近似と記録の食い違いを数える")
     ap.add_argument("--questions", action="store_true", help="問いかけの声だけを埋める（決定 148）")
+    ap.add_argument(
+        "--unsatisfied",
+        action="store_true",
+        help="答えへの返事に Y だけを埋める（決定 151、153・夜の値は開き直さない）",
+    )
     ap.add_argument(
         "--satisfied",
         action="store_true",
@@ -194,6 +250,10 @@ def main() -> int:
         return 2
     me = parsing.me_name(parsing.parse_me_names(parsing.read_me_md()))
     store = ExpectationGapStore(conn)
+    if ARGS.unsatisfied:
+        n, whole = asyncio.run(_fill_unsatisfied(conn, store, jev, me, ARGS.limit))
+        print(f"Y を書いた返事：{n} 件（{'全部' if whole else '途中まで'}）")
+        return 0
     n, whole = asyncio.run(_fill(recs, recorded, store, jev, me, conn))
     print(f"その場の判定を書いた反応：{n} 件")
     if ARGS.questions or ARGS.satisfied:

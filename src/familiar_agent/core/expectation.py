@@ -68,13 +68,20 @@ def went_well(kind: str) -> bool:
 
 
 def compare(
-    *, kind: str, ni: "float | None", base: Expectation, expected: "float | None" = None
+    *,
+    kind: str,
+    ni: "float | None",
+    base: Expectation,
+    expected: "float | None" = None,
+    actual: "float | None" = None,
 ) -> Gap:
     """有無の差（うまくいった〔返事・満足〕なら 1、でなければ 0 から、その声の期待〔`expected_presence`〕を引く。無ければ全体の返事の率）と、
     中身の差（返事の夜の値から返事の温かさを引く）。"""
     replied = kind == REPLY
     rate, warmth = (base.reply_rate if expected is None else expected), base.warmth
-    presence = None if rate is None else (1.0 if went_well(kind) else 0.0) - rate
+    if actual is None:
+        actual = 1.0 if went_well(kind) else 0.0
+    presence = None if rate is None else actual - rate
     content = None if not replied or ni is None or warmth is None else ni - warmth
     return Gap(presence=presence, content=content)
 
@@ -190,6 +197,28 @@ class Fact:
     origin: "str | None"
     question: bool
     person: "str | None"
+    #: 答えが声になったときの、Jev の見込み P（決定 151）。答え以外と、間に合わなかった声は None。
+    predicted: "float | None" = None
+    #: 答えへの返事を Jev が「満足していない」と読んだ確率 Y（決定 151）。返事でない反応、答え以外の声は None。
+    #: 負の値は、埋める道具が Y を読めなかった印（返事の有無で数える）。
+    unsatisfied: "float | None" = None
+
+
+#: 満足でない返事と読む Y の境目（試しの合否と同じ 0.5・決定 151 の試し）。
+UNSATISFIED_AT = 0.5
+
+
+def achieved(fact: Fact) -> float:
+    """自尊に数える実際（決定 151〜153）。答えへの返事で Y が満足でないなら 0、それ以外は返事の有無の側
+    （`went_well`）。Y の無い返事は返事として数える。基準（声の種類の率）も同じ数え方にする。"""
+    if (
+        fact.kind == REPLY
+        and fact.origin == ANSWER
+        and fact.unsatisfied is not None
+        and fact.unsatisfied >= UNSATISFIED_AT
+    ):
+        return 0.0
+    return 1.0 if went_well(fact.kind) else 0.0
 
 
 def ask_points(facts: "list[Fact]") -> "dict[str, list[tuple[datetime, bool]]]":
@@ -211,17 +240,63 @@ def expected_presence(fact: Fact, facts: "list[Fact]", *, days: int = 14) -> "fl
     """その声に返事が来る期待（決定 143〜148）。その声の日より前の反応だけで作る。
 
     問いかけで相手が分かれば、その人の問いかけの区切りの、その時間帯の割合。そうでなければ、声の種類の直近 `days` 日の
-    返事の率（`MIN_ORIGIN` 件から）。どちらも無ければ None（呼び手は全体の返事の率を使う）。
+    率（`MIN_ORIGIN` 件から・満足でない返事は 0）。どちらも無ければ None（呼び手は全体の返事の率を使う）。`terms` の基準の側。
+    """
+    got = terms(fact, facts, fallback=None, days=days)
+    return None if got is None else got[0]
+
+
+#: `terms` の基準の出どころ。見込み P の差を足すのは声の種類の率（満足の側で数えた率）のときだけ。
+BAND, ORIGIN, OVERALL = "区切り", "種類", "全体"
+
+
+def terms(
+    fact: Fact, facts: "list[Fact]", *, fallback: "float | None", days: int = 14
+) -> "tuple[float, float, str] | None":
+    """その声の (基準, 実際, 基準の出どころ) を、同じ数え方でそろえて返す（決定 152、153）。
+
+    問いかけの区切りから作るときは、声の前に「返事があった」と見せた割合なので、実際も返事の有無（`went_well`）。
+    声の種類の率から作るときは、満足でない返事を 0 に数えた率なので、実際も `achieved`。どちらも無ければ全体の返事の率
+    `fallback`（返事の有無で数えた率）と返事の有無。それも無ければ None（比べない）。
     """
     end = _day_start(fact.at)
     if fact.question and fact.person:
         before = [f for f in facts if f.at < end]
         band = band_at(ask_bands(ask_points(before).get(fact.person, [])), fact.at)
         if band is not None and band.n:
-            return band.m / band.n
+            return band.m / band.n, 1.0 if went_well(fact.kind) else 0.0, BAND
     if fact.origin is not None:
         start = end - timedelta(days=days)
         same = [f for f in facts if f.origin == fact.origin and start <= f.at < end]
         if len(same) >= MIN_ORIGIN:
-            return sum(went_well(f.kind) for f in same) / len(same)
-    return None
+            return sum(achieved(f) for f in same) / len(same), achieved(fact), ORIGIN
+    if fallback is None:
+        return None
+    return fallback, 1.0 if went_well(fact.kind) else 0.0, OVERALL
+
+
+#: P のふだんの平均を使う最少の件数（反応の率と同じ 20 件・仮）。
+MIN_PREDICTED = 20
+
+
+def esteem_expectation(fact: Fact, facts: "list[Fact]", *, base: float, days: int = 14) -> float:
+    """自尊に使う期待（決定 152）。基準 `base` に、その声の P と、その声の日より前の `days` 日の P の平均との差を足し、
+    0〜1 に収める。P が無い声、ふだんの P が `MIN_PREDICTED` 件に満たないときは基準のまま。"""
+    if fact.predicted is None:
+        return base
+    end = _day_start(fact.at)
+    start = end - timedelta(days=days)
+    ps = [f.predicted for f in facts if f.predicted is not None and start <= f.at < end]
+    if len(ps) < MIN_PREDICTED:
+        return base
+    return min(1.0, max(0.0, base + fact.predicted - sum(ps) / len(ps)))
+
+
+#: 自尊の重さ（1 反応あたり 差 × この値・決定 153 の試算・仮）、上限（始めの値）。
+ESTEEM_WEIGHT = 0.015
+ESTEEM_TOP = 0.85
+
+
+def esteem_step(esteem: float, *, actual: float, expected: float) -> float:
+    """自尊を 1 反応ぶん動かす（決定 153）。差（実際 − 期待）× 重さ。境目は置かない。0〜上限に収める。"""
+    return min(ESTEEM_TOP, max(0.0, esteem + ESTEEM_WEIGHT * (actual - expected)))

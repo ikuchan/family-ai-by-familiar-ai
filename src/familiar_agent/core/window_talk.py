@@ -50,6 +50,8 @@ class Turn:
     text: str
     asks: bool = False
     talking: bool = False
+    #: 家族の言葉への答えなら、声になったあと Jev が出す「満足してもらえる見込み」（決定 151）。背景で埋まる。
+    predicted: "float | None" = None
 
 
 @dataclass
@@ -98,6 +100,13 @@ class WindowTalk:
         for i, t in enumerate(self.turns):
             if t is turn:
                 self.turns[i] = replace(t, obs_id=obs_id)
+                return
+
+    def predict(self, obs_id: str, predicted: float) -> None:
+        """声（`obs_id`）の行に、背景で出た見込み P を埋める（決定 151）。会話がもう結ばれていれば何もしない。"""
+        for i, t in enumerate(self.turns):
+            if t.paju and t.obs_id == obs_id:
+                self.turns[i] = replace(t, predicted=predicted)
                 return
 
     def said_by(self, me: str) -> bool:
