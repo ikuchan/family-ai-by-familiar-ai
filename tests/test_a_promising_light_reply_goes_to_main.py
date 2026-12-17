@@ -232,13 +232,20 @@ def test_a_reply_after_a_search_without_a_promise_is_kept(monkeypatch):
     assert (d.branch, d.text) == ("light", FUTURE_FACT)
 
 
-def test_the_question_says_future_facts_are_not_promises():
-    """約束の問いは、調べて分かった先の予定を約束でないと書く（出-en・jev-1.14.0 で試した）。やるかどうかの問いかけは
-    外さない（**反証の側**・見直しの指摘：外すと、発話の道で「もう一度調べてみて」に調べずに聞き返す）。"""
+def test_the_question_asks_whether_the_reply_puts_off_what_is_needed():
+    """約束の問いは、応えるのに要ることを先へ送っているかを聞く（環-bi・2026-12-17 本人「AもBもやってください」の案B）。
+
+    申し出る問い（「調べましょうか？」）は、名指しで先送りに数える。前の問いは Jev が申し出を約束と読み違えることに頼っていた
+    （Gemini は約束でないと読む）。調べて分かったことを伝えるだけ（次の試合は土曜など）は先送りでない（出-en）。
+    """
     from familiar_agent.loop.arbiter import _PROMISE_QUESTION
 
-    assert "先の予定" in _PROMISE_QUESTION
-    assert "問いかけ" not in _PROMISE_QUESTION
+    assert "先へ送っているか" in _PROMISE_QUESTION
+    assert "申し出る" in _PROMISE_QUESTION
+    assert "調べて分かったこと" in _PROMISE_QUESTION
+    # 見直しの指摘：待たせるだけの一言（11/03 の「…少々お待ち」）と、先の予定の例（出-en）は名指しで残す。
+    assert "待たせる" in _PROMISE_QUESTION
+    assert "次の試合は土曜" in _PROMISE_QUESTION
 
 
 def test_a_reply_after_a_search_while_another_is_running_is_not_asked(monkeypatch):
@@ -303,3 +310,36 @@ def test_a_search_asked_again_that_promises_goes_to_the_main_llm():
     jev = _jev_says(0.96)
     d = _completion(jev, [("search_deferred", False, f"{ALREADY_TRIED}。前の結果")])
     assert d.branch == "full" and _asked_promise(jev)
+
+
+def _question_sent(i: "ArbiterInput") -> str:
+    from familiar_agent.loop.arbiter import _promises
+
+    jev = _jev_says(0.1)
+    arbiter = Arbiter(jev=jev, writer=writer_says({"text": "x"}), timeout=2.0)
+    asyncio.run(_promises(arbiter, i, "分かったよ"))
+    return jev.ask.call_args.args[1]["promise"]["instructions"]
+
+
+def test_a_reply_to_family_words_is_asked_whether_it_puts_things_off():
+    """発話の道で何も返っていない回は、家族の言葉への問い（環-bi 案B）。"""
+    from familiar_agent.loop.arbiter import _PROMISE_QUESTION
+
+    i = ArbiterInput(utterance="もう一度調べてみて", workspace_ctx="", origin="発話")
+    assert _question_sent(i) == _PROMISE_QUESTION
+
+
+def test_after_a_result_or_from_inside_the_old_question_is_kept():
+    """**反証の側**（見直しの指摘）：完了の道と情動の道は、起点が家族の言葉とは限らないので、そこで試した前の問い（出-en）を使う。"""
+    from familiar_agent.loop.arbiter import _PROMISE_QUESTION_AFTER
+
+    done = ArbiterInput(
+        utterance="次の試合は？",
+        workspace_ctx="",
+        origin="発話",
+        returned=[("search_deferred", False, "結果")],
+    )
+    inside = ArbiterInput(utterance="湧いたこと", workspace_ctx="", origin="情動")
+    assert _question_sent(done) == _PROMISE_QUESTION_AFTER
+    assert _question_sent(inside) == _PROMISE_QUESTION_AFTER
+    assert "先の予定" in _PROMISE_QUESTION_AFTER
