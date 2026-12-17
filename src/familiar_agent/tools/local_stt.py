@@ -156,9 +156,9 @@ class LocalSttEngine:
             # 持ち越しに続けて話したなら、最初の断片の話し始めのまま（ひと続きの言葉・出-bb）
             self._started_at = now
         elif self._held_from_own_voice(now):
-            # 持ち越した断片がパジュの声の最中に始まり、いまの話し始めが話し終えたあとなら、断片はパジュの声として捨て、
-            # 話し始めはいまにする（出-ev・見直しの指摘）。つなぐと、パジュの音が言葉の頭に混ざる。
-            self._held.clear()
+            # 持ち越した断片がパジュの声の最中に始まり、いまの話し始めが話し終えたあとなら、話し始めはいまにする（出-ev）。
+            # 断片の音は捨てずにつなぐ。確認の問いの言い終わりに重ねた短い「はい」も断片になるので、ここで捨てると決定トを
+            # 崩す（相談役の指摘）。捨てるかは、声の特徴を見られるループの門（`_own_voice_overlap`）が決める。
             self._started_at = now
         # 持ち越している短い区間があれば、その続きとして溜める（文脈を繋ぐ）。その後ろに話し始める前の音（知-z-は）。
         self._segment = bytearray(self._held)
@@ -209,11 +209,6 @@ class LocalSttEngine:
         audio = bytes(self._held)
         self._held.clear()
         self._held_since = None
-        if audio and self._held_from_own_voice(time.monotonic()):
-            # パジュの声の最中に始まった断片は、単独でも配らない（出-ev・見直しの指摘。声の特徴が無いので門で比べられない）
-            logger.debug("STT: 持ち越しはパジュの声と重なっていたので捨てる")
-            self._started_at = None
-            return
         if audio:
             logger.debug("STT: 次の発話が来ないので持ち越しを配る")
             await self._write(audio)

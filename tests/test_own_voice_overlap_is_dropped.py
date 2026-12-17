@@ -138,8 +138,8 @@ def test_a_held_fragment_from_paju_voice_does_not_date_the_next_words(monkeypatc
     assert s._held_from_own_voice(time.monotonic()) is False
 
 
-def test_a_held_own_voice_fragment_is_dropped_not_joined(monkeypatch):
-    """パジュの声の最中に始まった持ち越しの断片は、次の言葉の頭につながず捨てる（見直しの指摘）。"""
+def test_a_held_own_voice_fragment_is_joined_but_redated(monkeypatch):
+    """パジュの声の最中に始まった持ち越しの断片は、捨てずにつなぎ、話し始めは次の言葉のものにする（相談役の指摘・決定ト）。"""
     from familiar_agent.tools.local_stt import LocalSttEngine
 
     g = _guard(ended_ago=1.0)
@@ -152,7 +152,7 @@ def test_a_held_own_voice_fragment_is_dropped_not_joined(monkeypatch):
     s.on_speech_start = None
     before = time.monotonic()
     s._begin_speech()
-    assert bytes(s._segment) == b""
+    assert bytes(s._segment) == b"own"
     assert s._started_at >= before
 
 
@@ -191,8 +191,9 @@ def test_the_chart_tells_the_guard_when_speech_begins():
     assert seen == [1]
 
 
-def test_a_held_own_voice_fragment_is_not_flushed_alone(monkeypatch):
-    """パジュの声の最中に始まった断片は、次の言葉が来ずに単独で出すときも配らない（見直しの指摘）。"""
+def test_a_short_answer_over_a_confirmation_is_still_delivered(monkeypatch):
+    """**反証の側**：確認の問いの言い終わりに重ねた短い「はい」は、次の言葉が来ずに単独で出しても配る（決定ト・相談役の指摘）。
+    声の特徴が無いので、ループの門でも捨てない。"""
     import asyncio
 
     from familiar_agent.tools.local_stt import LocalSttEngine
@@ -200,7 +201,7 @@ def test_a_held_own_voice_fragment_is_not_flushed_alone(monkeypatch):
     g = _guard(ended_ago=4.0)
     monkeypatch.setattr("familiar_agent.voice_guard._SHARED_VOICE_GUARD", g)
     s = LocalSttEngine.__new__(LocalSttEngine)
-    s._held = bytearray(b"own")
+    s._held = bytearray(b"hai")
     s._held_since = time.monotonic()
     s._started_at = g.spoke_until - 0.5
     written = []
@@ -210,7 +211,7 @@ def test_a_held_own_voice_fragment_is_not_flushed_alone(monkeypatch):
 
     s._write = write
     asyncio.run(s._flush_held())
-    assert written == []
+    assert written == [b"hai"]
 
 
 def test_a_failing_chart_read_falls_back_to_hearing(monkeypatch):
