@@ -6723,6 +6723,8 @@ class InformationProcessing:
         送るのはその言葉・直前のやりとり（窓の会話の全部・`_recent_for_judges`）・顔ぶれ・ME.md の呼び名・声の似かた。ロボット宛ての確率が
         `jev_judges.ADDRESSEE_ROBOT_MIN` 未満なら宛てでない（真）。Jev が使えないときは受ける（偽）。
         """
+        # 判定に来た家族の声は、続柄で捨てても「最初の声」を使う。家族と分からない声（パジュ自身の声の終わり・テレビ）は使わない。
+        first = self._first_after_paju(trigger)
         called = self._called_family(trigger)
         if called:
             # 家族の話の途中で家族を続柄で呼んでからの頼みは、聞かずに宛てでない。jev-1.14.0 は「ママ、いま何時？」をパジュ宛てと
@@ -6733,11 +6735,33 @@ class InformationProcessing:
                 len(trigger.query or ""),
             )
             return True
+        if first:
+            # 自分から話しかけた声（と先回りの知らせ）の直後の最初の声が家族の声なら、聞かずに返事として受ける。返すか黙るかは
+            # 調停が決める。家族の声と分からない声（パジュ自身の声の終わり・テレビ）は、いまどおり聞く。Jev は話しかけへの返事を 0.10〜0.26 と読み、受けなかった（出-et・実機 12/16・2026-12-17 本人の決定）。
+            logger.info(
+                "event-loop 話しかけた直後の最初の声なので、返事として受ける（%d 字）",
+                len(trigger.query or ""),
+            )
+            return False
         # 窓の会話かは、門で受けたときの番号で見る。判定するまでに窓が切れても、窓の会話で判定する。
         verdict = await self._ask_addressee(
             trigger, recent=self._recent_for_judges(trigger.window_session)
         )
         return verdict == jev_judges.NOT_TO_PAJU
+
+    def _first_after_paju(self, trigger: "Trigger") -> bool:
+        """その声の窓の会話で、返事を求めるパジュの声（自分から話しかけた声・先回りの知らせ）が最後の声で、そのあとに判定へ
+        来た最初の家族の声か（出-et）。真を返したら、その声を使ったと印を付ける（続けて届いた声や、捨てた声の次の声は最初でない）。
+        家族と分からない声（パジュ自身の声の終わり・テレビ）は最初の声を使わない。"""
+        talk = self._talk_of(trigger.window_session)
+        last = talk.turns[-1] if talk is not None and talk.turns else None
+        if talk is None or last is None or not (last.paju and last.asks):
+            return False
+        key = (len(talk.turns), last.text)
+        if talk.heard_after == key or self._voice_unknown(trigger.voice):
+            return False
+        talk.heard_after = key
+        return True
 
     def _called_family(self, trigger: "Trigger") -> str:
         """窓の中の言葉が、家族を続柄（ママ・パパなど）で呼んでからの頼みなら、その続柄。でなければ空（出-er・本人「流れも見て直す」）。

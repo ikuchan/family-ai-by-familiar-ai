@@ -75,6 +75,9 @@ class WindowTalk:
     ids: set[str] = field(default_factory=set)
     #: 声と言葉の順（記-al 段 1）。窓が閉じたら、パジュの声ごとの反応をここから読み、読んだぶんは空にする。
     turns: list[Turn] = field(default_factory=list)
+    #: 返事を求めるパジュの声のうち、もう家族の声が来たもの（出-et・声の位置と本文）。聞かずに受けるのは、その声のあとの最初の声だけ。
+    #: 声そのものでなく位置で持つ（`fill` が記録の id を埋めるとき、声を作り直すため）。
+    heard_after: "tuple[int, str] | None" = None
 
     def add(
         self, at: datetime, who: str, text: str, obs_id: str = "", *, turn: "Turn | None" = None
