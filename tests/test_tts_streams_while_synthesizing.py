@@ -281,3 +281,24 @@ def test_a_slow_synthesis_does_not_trip_the_clock(pw, monkeypatch, caplog):
     assert not pw["killed"]
     assert "出口が止まった" not in caplog.text
     assert b"".join(d for _t, d in pw["writes"] if d is not None) == PCM * 6
+
+
+def test_a_wav_reply_that_stalls_says_why(pw, monkeypatch, caplog):
+    """WAV で届いたあと音が途切れたら、何が起きたかを警告に書く（出-es・見直しの指摘）。
+
+    待ちが切れた例外（`queue.Empty`）は文が空なので、呼び手の「合成できなかった: 」の後ろが空の警告になり、ログから
+    理由を読めなかった。**反証の側**：鳴らしていないので、これまでどおり話せなかったとして返る。
+    """
+    monkeypatch.setattr(tts, "_STREAM_IDLE_SEC", 0.2)
+    stop = threading.Event()
+    wav = b"RIFF$\x00\x00\x00WAVEfmt " + b"\x00" * 32
+
+    def stalled():
+        yield _chunk(wav, "audio/wav")
+        stop.wait(2.0)  # 続きが届かない
+
+    with caplog.at_level("WARNING"):
+        result = _say(_tool(), stalled())
+    stop.set()
+    assert result.startswith("話せなかった"), result
+    assert "音が届かない" in caplog.text and "WAV" in caplog.text, caplog.text

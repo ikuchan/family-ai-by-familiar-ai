@@ -659,7 +659,18 @@ class TTSTool:
                     if "wav" in mime:
                         # 一括の WAV で届いた。溜めて、呼び手が今までどおり鳴らす。
                         buf.append(data)
-                        while (rest := items.get(timeout=_STREAM_IDLE_SEC)) is not None:
+                        while True:
+                            try:
+                                rest = items.get(timeout=_STREAM_IDLE_SEC)
+                            except queue.Empty:
+                                # 待ちが切れた例外は文が空で、呼び手の警告の理由が空になっていた（出-es・見直しの指摘）。
+                                logger.warning(
+                                    "TTS: Gemini の音が届かないので止めた（%.1f 秒・WAV）",
+                                    _STREAM_IDLE_SEC,
+                                )
+                                return "failed", b"", False
+                            if rest is None:
+                                break
                             if isinstance(rest, Exception):
                                 raise rest
                             buf.append(cast("tuple[bytes, str]", rest)[0])
