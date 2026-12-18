@@ -98,6 +98,10 @@ class TimerFlags:
     confirm: bool  # 掛ける前に一度確かめる
 
 
+#: 音は止めたが、タイマーを止められたか分からないときの返り（出-es）。
+STOPPED_SOUND_ONLY = "音を止めた。ただ、タイマーを止められたかは分からない（まだ鳴るかもしれない）"
+
+
 class TimerTool:
     def __init__(
         self,
@@ -306,7 +310,16 @@ class TimerTool:
         # 「止めるものが無い」と返し、本人は「無視された」と受け取った）。どの返りでも言う（出-eo 第 10 段・
         # 2026-12-12：番号で止めると、音を止めても「動いていない」「止めた：…」とだけ返していた）。
         stopped_ring = bool(self._on_cancel()) if self._on_cancel is not None else False
-        text, ok = await self._cancel_rows(inp, stopped_ring=stopped_ring)
+        try:
+            text, ok = await self._cancel_rows(inp, stopped_ring=stopped_ring)
+        except Exception:  # noqa: BLE001
+            if not stopped_ring:
+                raise
+            # 音を止めたあとに保存が落ちても、音を止めたことは言う（出-es・落ちた例外が外へ抜けると「使えなかった」とだけ返った）。
+            # タイマーは止められていないかもしれないので、まだ鳴りうることも言い、失敗として返す。例外の文は返りに入れない
+            # （DB の誤りの文に接続先などが入りうる・見直しの指摘）。
+            logger.exception("タイマー：音を止めたあと、記録を止められなかった")
+            return STOPPED_SOUND_ONLY, False
         if not stopped_ring or "音を止めた" in text:
             return text, ok
         # 止めるタイマーが無くても、音を止めたなら頼みは果たした。失敗の文は括弧に下げて、矛盾して聞こえないようにする。

@@ -78,3 +78,23 @@ def test_labels_that_name_the_act_fall_back():
     assert clean_label("タイマー開始", "タイマー") == "タイマー"
     assert clean_label("お風呂", "測る") == "お風呂"
     assert clean_label("パパの頼み", "タイマー") == "パパの頼み"
+
+
+def test_a_failed_save_after_stopping_the_sound_still_says_the_sound_stopped():
+    """音を止めたあとにタイマーの保存が落ちても、音を止めたことは返りに言う（出-es・見直しの指摘）。
+
+    落ちた例外が道具の外まで抜けると「タイマーの道具が使えなかった」とだけ返り、音は止まったのに頼みを果たさなかったように
+    聞こえた（出-af と同じ「無視された」）。**反証の側**：音が鳴っていなければ、保存の失敗はこれまでどおり失敗として返る。
+    """
+    from tests.test_timer_tool import _tool
+
+    t, store, _ = _tool()
+    store.active = MagicMock(side_effect=RuntimeError("DB が落ちた"))
+    t._on_cancel = MagicMock(return_value=True)  # 鳴っていた音を止めた
+    text, ok = asyncio.run(t.call("cancel_timer", {"id": "all"}))
+    # 止められたか分からないタイマーはまだ鳴りうるので、そう言って失敗として返す（見直しの指摘）。例外の文は入れない。
+    assert text.startswith("音を止めた") and "まだ鳴るかもしれない" in text and not ok, text
+    assert "DB が落ちた" not in text
+    t._on_cancel = MagicMock(return_value=False)  # 何も鳴っていなかった
+    text, ok = asyncio.run(t.call("cancel_timer", {"id": "all"}))
+    assert "使えなかった" in text and not ok, text
