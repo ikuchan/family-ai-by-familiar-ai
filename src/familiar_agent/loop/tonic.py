@@ -40,6 +40,7 @@ from .rest import run_rest_pass
 from ..core.music_state import playing as music_playing
 from ..core import credit
 from ..core import football_watch
+from ..core import cl_requests
 from ..core.redact import tag
 from ..store import clock
 
@@ -426,6 +427,39 @@ class Tonic:
                 )
             logger.info("サッカー：終わった %d 試合を知らせ待ちに載せた", len(told))
 
+    async def _maybe_poll_cl(self, now: float) -> None:
+        """cl に頼んで答えの来ていない頼みの返事を引き、来たら先回りの知らせ待ちに載せる（環-bj・`設計方針_clに頼む`）。
+
+        `cl_requests.POLL_SEC` に 1 回。知らせるのは先回りの知らせ（記-ag）の配り方のまま（居れば知らせ、居なければ来たときに、
+        古くなれば捨てる・2026-12-18 本人「だれか居れば伝える」）。cl が居なければ次の回にまた引く。
+        """
+        last = getattr(self, "_cl_polled_at", None)
+        if last is not None and now - last < cl_requests.POLL_SEC:
+            return
+        self._cl_polled_at = now
+        at = clock.now_utc()
+        try:
+            notices = await cl_requests.settle(at)
+        except Exception:  # noqa: BLE001
+            logger.warning("cl：頼み中の返事を確かめられなかった", exc_info=True)
+            return
+        told: list[str] = []
+        for n in notices:
+            item = {
+                "what": n["what"],
+                "at": at.isoformat(),
+                "until": (at + cl_requests.TELL_WITHIN).isoformat(),
+            }
+            # 載せられたものだけ頼み中から外す（載せられなければ次の回にまた・約束を黙って落とさない）。
+            if await asyncio.to_thread(prefetch.put, item, at):
+                told.append(n["id"])
+            else:
+                logger.warning("cl：答えを知らせ待ちに載せられなかった（次の回にまた）")
+        if told:
+            if not await asyncio.to_thread(cl_requests.forget, told, at):
+                logger.warning("cl：知らせ待ちに載せた頼みを頼み中から外せなかった（次の回にまた）")
+            logger.info("cl：頼みの答え %d 件を知らせ待ちに載せた", len(told))
+
     def _notes_due(self, *, now: float) -> bool:
         """パジュ宛てのメモを読む頃合いか（`notes_watch.INTERVAL_SEC` に 1 回・知-g-ろ）。"""
         last = getattr(self, "_notes_checked_at", None)
@@ -628,6 +662,7 @@ class Tonic:
                 await self._maybe_tell_credit()
                 # 試合の終わりを先回りの知らせより先に見る（載せた知らせを、知らせる頃合いならこの周のうちに知らせる）。
                 await self._maybe_poll_football(now)
+                await self._maybe_poll_cl(now)
                 await self._maybe_tell_prefetched()
                 await self._maybe_check_notes(now)
                 await self._maybe_check_schedule(now)

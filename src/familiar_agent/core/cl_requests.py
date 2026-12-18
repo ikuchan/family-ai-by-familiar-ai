@@ -1,0 +1,198 @@
+"""cl（このサーバで動く対話の Claude Code）への頼み中の記録と、チャンネルの口との受け渡し（環-bj・`設計方針_clに頼む`）。
+
+パジュは、cl が読み込んだチャンネルの口（`mcp/cl_channel`）の Unix ソケットに頼みを送り、返事を引く。道具（`tools/ask_cl`）の
+回で答えが出なければ、頼み中として覚え（`agent_state` の `STATE_KEY`）、T（自律機構）の輪が返事を引く。答えが来たら、
+呼び手が先回りの知らせ待ち（記-ag）に載せる（居れば知らせ、居なければ来たときに、古くなれば捨てる）。
+
+頼み中はパジュの状態（耳・頭・口・体が何をしているか）ではなく、頼まれたことの記録なので、状態図には描かない（サッカーの
+見守りと同じ）。DB の読み書きは同期なので、呼び手が `asyncio.to_thread` で回す。読んで書き直すところは `_LOCK` で順に回す。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import threading
+from datetime import datetime, timedelta
+
+import aiohttp
+
+from . import state_json
+
+logger = logging.getLogger(__name__)
+
+STATE_KEY = "cl_requests"
+#: 口の待ち受けの名前（`mcp/cl_channel/server.py` の `SOCKET` と同じ場所）。
+SOCKET_NAME = "familiar-ai-cl.sock"
+#: 1 回の受け渡しの上限（秒）。
+HTTP_TIMEOUT_SEC = 5.0
+#: 頼み中を覚えておく長さ（仮）。過ぎたら答えを待たずに外す。
+KEEP = timedelta(hours=24)
+#: 覚えておく頼みの数（仮）。多ければ古いほうから外す。
+MAX_ITEMS = 10
+#: 頼みの文を覚える長さ（字）。知らせの文に添える。
+REQUEST_HEAD = 80
+#: T の輪が返事を引く間（秒・仮）。
+POLL_SEC = 30.0
+#: 頼んでからこの間は見張りが引かない。道具がその場で答えを待っているあいだに、見張りも同じ答えを知らせ待ちに載せないため
+#: （道具の待ち `tools.ask_cl.WAIT_SEC` より長く）。
+FRESH = timedelta(seconds=40)
+#: 知らせ待ちに載せる文の頭と、長さの上限（字・仮）と、知らせ待ちに残す長さ（仮）。
+TOLD_AS = "頼まれて cl に聞いた答え"
+LOST_AS = "cl に頼んだことが届かなかった"
+TELL_MAX = 300
+TELL_WITHIN = timedelta(hours=12)
+_LOCK = threading.Lock()
+
+
+class Unreachable(Exception):
+    """口につながらない（cl が居ない・口が無い）。外の障害なので、頼み中は外さない。"""
+
+
+def socket_path() -> str:
+    """口の待ち受けの場所。実行時の場所（`XDG_RUNTIME_DIR`）が無ければ空（口もそこでしか待ち受けない）。"""
+    base = os.environ.get("XDG_RUNTIME_DIR") or ""
+    return os.path.join(base, SOCKET_NAME) if base else ""
+
+
+async def _request(
+    method: str, path: str, *, json_body: "dict | None" = None
+) -> "tuple[int, dict]":
+    sock = socket_path()
+    if not sock:
+        raise Unreachable("XDG_RUNTIME_DIR が無い")
+    try:
+        conn = aiohttp.UnixConnector(path=sock)
+        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SEC)
+        async with aiohttp.ClientSession(connector=conn, timeout=timeout) as session:
+            async with session.request(method, f"http://localhost{path}", json=json_body) as resp:
+                try:
+                    body = await resp.json(content_type=None)
+                except Exception:  # noqa: BLE001
+                    body = {}
+                return resp.status, body if isinstance(body, dict) else {}
+    except (aiohttp.ClientError, OSError, TimeoutError) as exc:
+        raise Unreachable(type(exc).__name__) from exc
+
+
+async def send(request_id: str, text: str, who: str) -> bool:
+    """頼みを口へ送る。受けられたら真。つながらなければ `Unreachable`。"""
+    status, _ = await _request(
+        "POST", "/ask", json_body={"request_id": request_id, "text": text, "who": who}
+    )
+    return status == 200
+
+
+async def replies(request_id: str, after: int = 0) -> "list[dict] | None":
+    """`after` 番目より後の返事（`text`・`done`）。口が知らない番号なら None。つながらなければ `Unreachable`。"""
+    status, body = await _request("GET", f"/reply?request_id={request_id}&after={max(after, 0)}")
+    if status == 404:
+        return None
+    if status != 200:
+        raise Unreachable(f"HTTP {status}")
+    got = body.get("replies")
+    return [r for r in got if isinstance(r, dict)] if isinstance(got, list) else []
+
+
+def answer_of(got: "list[dict]") -> "str | None":
+    """返事のうち、答え（`done`）の文。まだ答えが無ければ None。"""
+    for r in got:
+        if r.get("done") is True:
+            return str(r.get("text") or "")
+    return None
+
+
+# ── 頼み中の記録（agent_state） ──────────────────────────────────────
+
+
+def _read() -> "list[dict]":
+    ok, raw = state_json.read_checked(STATE_KEY)
+    if not ok:
+        raise RuntimeError("頼み中を読めなかった")
+    return [x for x in raw if isinstance(x, dict) and x.get("id")] if isinstance(raw, list) else []
+
+
+def _at(x: dict) -> "datetime | None":
+    try:
+        t = datetime.fromisoformat(str(x.get("at")))
+    except (TypeError, ValueError):
+        return None
+    return t if t.tzinfo is not None else None
+
+
+def _alive(items: "list[dict]", now: datetime) -> "list[dict]":
+    return [x for x in items if (t := _at(x)) is not None and now - t < KEEP]
+
+
+def remember(request_id: str, request: str, now: datetime) -> bool:
+    """答えの出ていない頼みを覚える。書けたら真。"""
+    item = {"id": request_id, "request": str(request)[:REQUEST_HEAD], "at": now.isoformat()}
+    with _LOCK:
+        try:
+            items = _alive(_read(), now)
+        except RuntimeError:
+            return False
+        items.append(item)
+        return state_json.write(STATE_KEY, items[-MAX_ITEMS:])
+
+
+def pending(now: datetime) -> "list[dict]":
+    """頼み中（古くなったものは外して書き直す）。読めなければ空。"""
+    with _LOCK:
+        try:
+            items = _read()
+        except RuntimeError:
+            return []
+        alive = _alive(items, now)
+        if len(alive) < len(items) and state_json.write(STATE_KEY, alive):
+            logger.info("cl：答えの来ないまま古くなった頼み %d 件を外した", len(items) - len(alive))
+    return alive
+
+
+def forget(ids: "list[str]", now: datetime) -> bool:
+    """知らせ待ちに載せた頼みを頼み中から外す。"""
+    if not ids:
+        return True
+    with _LOCK:
+        try:
+            items = _alive(_read(), now)
+        except RuntimeError:
+            return False
+        return state_json.write(STATE_KEY, [x for x in items if x["id"] not in set(ids)])
+
+
+def told(request: str, answer: str) -> str:
+    """知らせ待ちに載せる、答えの文。"""
+    return f"{TOLD_AS}（頼み：{str(request)[:40]}）：{answer}"[:TELL_MAX]
+
+
+def lost(request: str) -> str:
+    """知らせ待ちに載せる、頼みが届かなかった文。"""
+    return f"{LOST_AS}（頼み：{str(request)[:40]}）"[:TELL_MAX]
+
+
+async def settle(now: datetime) -> "list[dict]":
+    """頼み中の返事を引き、知らせの文（`id`・`what`）を返す。外すのは、知らせ待ちに載せたあとに呼び手が `forget` で行う。
+
+    終わりの形（コード規約「待ちの列の終わりの形」）：答えが来た→知らせる（閉じる）。口が知らない番号（404）→二度と答えが
+    来ないので「届かなかった」を知らせる（閉じる）。つながらない→外の障害なので、その回をやめて次の回に回す。
+    """
+    items = await asyncio.to_thread(pending, now)
+    out: list[dict] = []
+    for x in items:
+        at = _at(x)
+        if at is not None and now - at < FRESH:
+            continue  # 道具がまだその場で答えを待っているかもしれない（2 度知らせない）
+        try:
+            got = await replies(str(x["id"]))
+        except Unreachable:
+            logger.info("cl：口につながらないので、頼み中 %d 件は次の回に引く", len(items))
+            return out
+        if got is None:
+            out.append({"id": x["id"], "what": lost(x.get("request", ""))})
+            continue
+        answer = answer_of(got)
+        if answer is not None:
+            out.append({"id": x["id"], "what": told(x.get("request", ""), answer)})
+    return out

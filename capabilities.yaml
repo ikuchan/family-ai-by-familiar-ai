@@ -151,6 +151,21 @@ capabilities:
       It is offered both when the family asks and when Paju itself wants to know (seeking).
       Implemented in `tools/football.py` and `core/football_sources.py`.
     enabled: true
+  - id: ask_cl
+    summary: Ask cl (the interactive Claude Code session running on this server) to do a family request
+    detail: >
+      `ask_cl` sends a request to cl through its channel (`mcp/cl_channel`, a Unix socket under
+      XDG_RUNTIME_DIR). cl can do long research over many pages, use the owner's connected tools
+      (Gmail, Google Calendar, Drive, Notion) and work on this machine. Only the main LLM is given it,
+      and only for requests heard at home. The requester is added by the machine from the current
+      speaker; if the speaker is not known nothing is sent. Writing (sending, creating, changing,
+      deleting) is meant only for the owner's requests (the family calendar may be written for anyone),
+      but this is left to cl and is not enforced by Paju. If the answer comes within 20 seconds it is
+      returned at once; otherwise the request is remembered (`core/cl_requests.py`), the T loop asks cl
+      every 30 seconds, and the answer goes on the prefetched-notice list so it is told to whoever is
+      near (or when someone comes). Only then may Paju say it will tell the answer later. If cl is not
+      running, Paju says it cannot ask. Implemented in `tools/ask_cl.py`.
+    enabled: true
   - id: deferred_search
     summary: Asynchronously perform a search and inject results on the next turn
     detail: >

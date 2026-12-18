@@ -34,6 +34,7 @@ def test_it_declares_itself_a_channel_but_not_a_permission_relay():
     assert "tools" in caps
     assert "reply" in got["instructions"]
     assert "request_id" in got["instructions"]
+    assert "GAS" in got["instructions"] and "起動しない" in got["instructions"]  # 2026-12-18 本人
 
 
 def test_an_ask_becomes_a_channel_notification_with_who_kept_out_of_the_words():

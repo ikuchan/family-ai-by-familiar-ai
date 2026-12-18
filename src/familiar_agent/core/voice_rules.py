@@ -25,6 +25,7 @@ ASYNC_RETURNS = frozenset(
         "journal",
         "get_journal",
         "vault",
+        "ask_cl",  # cl に頼む（環-bj）。答えまで数秒〜20 秒待つ
     }
 )
 

@@ -1,0 +1,259 @@
+"""cl に頼む道具と、答えの見張り（環-bj・`設計方針_clに頼む`）。偽の cl は、チャンネルの口（`mcp/cl_channel`）そのものを
+tmp_path のソケットで動かし、返事は口の `reply` を直に呼んで入れる。"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp"))
+
+from cl_channel import server as chan  # noqa: E402
+
+from familiar_agent.core import cl_requests as cr  # noqa: E402
+from familiar_agent.core.football_watch import WATCH_MARK  # noqa: E402
+from familiar_agent.tools.ask_cl import AskClTool, NO_CL, NO_SPEAKER  # noqa: E402
+
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def state(monkeypatch):
+    """agent_state の代わり（DB に触れない）。"""
+    box: dict = {}
+    monkeypatch.setattr(cr.state_json, "read_checked", lambda k: (True, box.get(k)))
+
+    def write(k, v):
+        box[k] = v
+        return True
+
+    monkeypatch.setattr(cr.state_json, "write", write)
+    return box
+
+
+@pytest.fixture
+def cl(tmp_path, monkeypatch):
+    """偽の cl：口を tmp_path で待ち受ける。`answer(text, done)` で、届いた最新の頼みへ返事を入れる。"""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    asks: list = []
+    server = chan.Server(notify=asks.append)
+    httpd = chan.listen(server, str(tmp_path / cr.SOCKET_NAME))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def answer(text, done, rid=None):
+        rid = rid or asks[-1]["params"]["meta"]["request_id"]
+        server.handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "reply",
+                    "arguments": {"request_id": rid, "text": text, "done": done},
+                },
+            }
+        )
+
+    yield asks, answer
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def _tool(who="パパ", wait=0.3):
+    return AskClTool(speaker=lambda: who, wait_sec=wait, poll_sec=0.05)
+
+
+def test_no_speaker_means_nothing_is_sent(cl, state):
+    asks, _ = cl
+    out, ok = asyncio.run(_tool(who="").call({"request": "調べて"}))
+    assert (out, ok) == (NO_SPEAKER, False)
+    assert asks == []  # 決定 6：分からない話し手の頼みは送らない
+
+
+def test_the_machine_puts_the_speaker_not_the_model(cl, state):
+    asks, answer = cl
+
+    async def run():
+        task = asyncio.create_task(_tool(who="ママ").call({"request": "調べて", "who": "パパ"}))
+        while not asks:
+            await asyncio.sleep(0.01)
+        answer("答えです", True)
+        return await task
+
+    out, ok = asyncio.run(run())
+    assert asks[0]["params"]["meta"]["who"] == "ママ"
+    assert ok and out.endswith("答えです")
+    assert not state.get(cr.STATE_KEY)  # その場で答えたので、見張りには残さない
+
+
+def test_without_cl_it_says_so(tmp_path, monkeypatch, state):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))  # 口が待ち受けていない
+    out, ok = asyncio.run(_tool().call({"request": "調べて"}))
+    assert (out, ok) == (NO_CL, False)
+
+
+def test_a_received_but_unanswered_ask_is_remembered_with_the_mark(cl, state):
+    asks, answer = cl
+
+    async def run():
+        task = asyncio.create_task(_tool().call({"request": "長い調べもの"}))
+        while not asks:
+            await asyncio.sleep(0.01)
+        answer("受けました", False)
+        return await task
+
+    out, ok = asyncio.run(run())
+    assert ok and WATCH_MARK in out and "受けた" in out
+    [kept] = state[cr.STATE_KEY]
+    assert kept["id"] == asks[0]["params"]["meta"]["request_id"]
+
+
+def _remember(rid="r1", at=NOW):
+    assert cr.remember(rid, "長い調べもの", at)
+
+
+def test_the_watch_tells_an_answer_that_came_later(cl, state):
+    asks, answer = cl
+    asyncio.run(_tool(wait=0.0).call({"request": "長い調べもの"}))
+    answer("あとの答え", True)
+    [n] = asyncio.run(cr.settle(NOW + timedelta(minutes=1)))
+    assert n["what"].startswith(cr.TOLD_AS) and n["what"].endswith("あとの答え")
+    assert cr.forget([n["id"]], NOW + timedelta(minutes=1))
+    assert state[cr.STATE_KEY] == []
+
+
+def test_the_watch_tells_when_cl_forgot_the_ask(cl, state):
+    _remember("never-sent")  # 口が知らない番号（404）＝二度と答えが来ない
+    [n] = asyncio.run(cr.settle(NOW + timedelta(minutes=1)))
+    assert n["what"].startswith(cr.LOST_AS)
+
+
+def test_the_watch_keeps_asks_while_cl_is_away(tmp_path, monkeypatch, state):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))  # 口が無い＝外の障害
+    _remember()
+    assert asyncio.run(cr.settle(NOW + timedelta(minutes=1))) == []
+    assert len(state[cr.STATE_KEY]) == 1  # 閉じずに次の回へ
+
+
+def test_the_watch_drops_asks_older_than_keep(tmp_path, monkeypatch, state):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    _remember()
+    assert cr.pending(NOW + cr.KEEP + timedelta(minutes=1)) == []
+    assert state[cr.STATE_KEY] == []
+
+
+def test_the_told_line_is_capped():
+    assert len(cr.told("頼み", "あ" * 1000)) == cr.TELL_MAX
+
+
+def test_the_t_loop_puts_a_later_answer_on_the_notice_list(cl, state, monkeypatch):
+    """T の輪：答えを先回りの知らせ待ちに載せ、載せた頼みを頼み中から外す（だれか居れば伝える・2026-12-18 本人）。"""
+    from familiar_agent.loop import prefetch
+    from familiar_agent.loop.tonic import Tonic
+
+    asks, answer = cl
+    monkeypatch.setattr("familiar_agent.store.clock.now_utc", lambda: NOW)
+    put: list = []
+    monkeypatch.setattr(prefetch, "put", lambda item, now: put.append(item) or True)
+    asyncio.run(_tool(wait=0.0).call({"request": "長い調べもの"}))
+    answer("あとの答え", True)
+    later = NOW + cr.FRESH + timedelta(seconds=1)  # 道具の待ちが終わったあと
+    monkeypatch.setattr("familiar_agent.store.clock.now_utc", lambda: later)
+    t = Tonic.__new__(Tonic)
+    asyncio.run(t._maybe_poll_cl(1000.0))
+    [item] = put
+    assert item["what"].endswith("あとの答え")
+    assert item["until"] == (later + cr.TELL_WITHIN).isoformat()
+    assert state[cr.STATE_KEY] == []
+
+
+def test_an_answer_that_cannot_be_queued_stays_pending(cl, state, monkeypatch):
+    """**反証の側**：知らせ待ちに載せられなければ、頼み中から外さない（約束を黙って落とさない）。"""
+    from familiar_agent.loop import prefetch
+    from familiar_agent.loop.tonic import Tonic
+
+    asks, answer = cl
+    monkeypatch.setattr("familiar_agent.store.clock.now_utc", lambda: NOW)
+    tried: list = []
+    monkeypatch.setattr(prefetch, "put", lambda item, now: tried.append(item) and False)
+    asyncio.run(_tool(wait=0.0).call({"request": "長い調べもの"}))
+    answer("あとの答え", True)
+    later = NOW + cr.FRESH + timedelta(seconds=1)
+    monkeypatch.setattr("familiar_agent.store.clock.now_utc", lambda: later)
+    t = Tonic.__new__(Tonic)
+    asyncio.run(t._maybe_poll_cl(1000.0))
+    assert len(tried) == 1  # 載せようとはした
+    assert len(state[cr.STATE_KEY]) == 1
+
+
+def test_an_ask_is_remembered_even_if_the_wait_is_cancelled(cl, state):
+    """待ちのあいだに止められても、cl は仕事を続ける。送った直後に覚えるので、答えは見張りが拾える（見直しの指摘）。"""
+    asks, _ = cl
+
+    async def run():
+        task = asyncio.create_task(_tool(wait=5).call({"request": "長い調べもの"}))
+        while not asks:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    [kept] = state[cr.STATE_KEY]
+    assert kept["id"] == asks[0]["params"]["meta"]["request_id"]
+
+
+def test_an_answer_given_on_the_spot_is_not_watched_again(cl, state):
+    asks, answer = cl
+
+    async def run():
+        task = asyncio.create_task(_tool(wait=5).call({"request": "すぐの頼み"}))
+        while not asks:
+            await asyncio.sleep(0.01)
+        answer("すぐの答え", True)
+        return await task
+
+    out, ok = asyncio.run(run())
+    assert ok and "すぐの答え" in out
+    assert state[cr.STATE_KEY] == []
+
+
+def test_the_watch_leaves_a_fresh_ask_to_the_tool(cl, state):
+    """**反証の側**：道具がまだその場で待っている頼みは、見張りが引かない（2 度知らせない）。"""
+    _remember("never-sent", at=NOW)
+    assert asyncio.run(cr.settle(NOW + timedelta(seconds=5))) == []
+    assert len(asyncio.run(cr.settle(NOW + cr.FRESH + timedelta(seconds=1)))) == 1
+
+
+def test_ask_cl_runs_only_on_a_family_turn():
+    """家族が話しかけた回だけ。自分から話す回に、直前の話し手の名前で cl に頼まない（cl は頼んだ人で書き込みを決める）。"""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from tests.test_event_loop import _agent
+
+    a = _agent(stream_returns=[])
+    tool = MagicMock()
+    tool.call = AsyncMock(return_value=("cl の答え：x", True))
+    a._cl_tool = tool
+    ip = InformationProcessing(a)
+
+    async def run(kind):
+        ip._req.trigger_kind = kind
+        await ip._run_lookup_body("ask_cl", {"request": "x"}, "cl に頼む", None)
+        return ip._triggers.get_nowait()
+
+    async def both():
+        got = [await run("情動"), await run("発話")]
+        await ip.close()
+        return got
+
+    selfish, family = asyncio.run(both())
+    assert selfish.failed and tool.call.await_count == 1
+    assert not family.failed

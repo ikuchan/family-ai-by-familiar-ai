@@ -1,0 +1,137 @@
+"""cl に頼む道具（環-bj・2026-12-18 本人と決めた・`設計方針_clに頼む`）。
+
+このサーバで動く対話の Claude Code のセッション「cl」に、家族の頼み（時間のかかる調べもの、本人がつないだ道具を使うこと、
+この機械での作業）を渡す。主LLM だけが呼ぶ（調停の候補には載せない）。頼んだ人は主LLM に書かせず、機械がいまの話し手を
+入れる（主LLM に書かせると「パパが言ってた」で通る）。話し手が分からなければ送らない（決定 6）。
+
+送ったら、答えを `wait_sec` まで待つ。来れば、その文が道具の返り（主LLM が言う）。来なければ頼み中として覚え、T の輪が
+あとで引いて、先回りの知らせ待ちに載せる（`core/cl_requests.settle`）。あとで知らせると言ってよいのは、覚えた回だけ
+（返りに `WATCH_MARK` を書く・約束の見張りが見る）。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+from ..core import cl_requests as cr
+from ..core.football_watch import WATCH_MARK
+from ..core.redact import chars
+from ..store import clock
+
+logger = logging.getLogger(__name__)
+
+#: 道具の回で答えを待つ長さ（秒・仮）。試しでは、受けた印も答えも 4〜14 秒で返った（2026-12-18）。
+WAIT_SEC = 20.0
+#: 返事を引く間（秒）。
+POLL_EVERY_SEC = 1.0
+
+NO_SPEAKER = "話し手が分からないので cl に頼めない"
+NO_CL = "cl が居ないので頼めない"
+NOT_TAKEN = "cl が頼みを受けなかった"
+TOOL_DEF: "dict[str, Any]" = {
+    "name": "ask_cl",
+    "description": (
+        "このサーバで動いている cl（Claude Code のセッション）に頼む。cl は、何ページも読んで比べる調べもの、"
+        "持ち主がつないだ道具（Gmail・Google カレンダー・ドライブ・Notion）を読む・使うこと、この機械での作業ができる。"
+        "ふつうの調べもの（search_deferred）や家の予定・記録の道具で足りるときは使わない。"
+        "頼んだ人は機械が添える（書かない）。答えが 20 秒ほどで来ればそのまま返る。来なければ、"
+        "覚えた印のある返りのときだけ「あとで知らせる」と言ってよい。"
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "request": {
+                "type": "string",
+                "description": "cl への頼み。家族の言ったことを、何をしてほしいかが分かるように書く",
+            }
+        },
+        "required": ["request"],
+    },
+}
+
+
+class AskClTool:
+    """cl に頼む器。`speaker` はいまの話し手の名前（分からなければ空）を返す口。"""
+
+    def __init__(
+        self,
+        *,
+        speaker: "Callable[[], str]",
+        wait_sec: float = WAIT_SEC,
+        poll_sec: float = POLL_EVERY_SEC,
+    ) -> None:
+        self._speaker = speaker
+        self._wait_sec = wait_sec
+        self._poll_sec = poll_sec
+
+    def get_tool_definitions(self) -> "list[dict[str, Any]]":
+        """口の待ち受けの場所が無い機体（`XDG_RUNTIME_DIR` が無い）では渡さない。"""
+        return [dict(TOOL_DEF)] if cr.socket_path() else []
+
+    async def call(self, tool_input: "dict[str, Any]") -> "tuple[str, bool]":
+        """（返りの文, 頼めたか）。"""
+        request = str(tool_input.get("request") or "").strip()
+        if not request:
+            return "頼みが空", False
+        try:
+            who = str(self._speaker() or "").strip()
+        except Exception:  # noqa: BLE001
+            logger.warning("cl：話し手を読めなかったので頼まない", exc_info=True)
+            who = ""
+        if not who:
+            logger.info("cl：話し手が分からないので頼まない（%s）", chars(request))
+            return NO_SPEAKER, False
+        request_id = uuid.uuid4().hex
+        began = time.monotonic()
+        try:
+            if not await cr.send(request_id, request, who):
+                return NOT_TAKEN, False
+        except cr.Unreachable as exc:
+            logger.info("cl：口につながらないので頼めなかった（%s）", exc)
+            return NO_CL, False
+        logger.info("cl：頼んだ（%s）", chars(request))
+        # 送ったらすぐ覚える（待ちのあいだに止められても、cl は仕事を続けるので、答えを拾えるように・見直しの指摘）。
+        kept = await asyncio.to_thread(cr.remember, request_id, request, clock.now_utc())
+        taken = False
+        seen: "list[dict]" = []
+        while True:
+            try:
+                got = await cr.replies(request_id)
+            except cr.Unreachable:
+                got = None if not seen else seen
+            if got:
+                seen = got
+                taken = True
+                answer = cr.answer_of(got)
+                if answer is not None:
+                    logger.info(
+                        "cl：答えが来た（%s・%.1f 秒）", chars(answer), time.monotonic() - began
+                    )
+                    if kept:  # その場で答えたので見張りから外す（外せなくても、見張りが 2 度目を知らせるだけ）
+                        await asyncio.to_thread(cr.forget, [request_id], clock.now_utc())
+                    return f"cl の答え：{answer}", True
+            if time.monotonic() - began >= self._wait_sec:
+                break
+            await asyncio.sleep(self._poll_sec)
+        logger.info(
+            "cl：%.0f 秒で答えが来なかった（受けた印 %s・覚えた %s）",
+            time.monotonic() - began,
+            "あり" if taken else "なし",
+            "はい" if kept else "いいえ",
+        )
+        if not kept:
+            return (
+                "cl に頼んだが、答えはまだ来ていない。覚えられなかったので、あとで知らせられない",
+                True,
+            )
+        if taken:
+            return (
+                f"{WATCH_MARK}cl が受けた。答えはまだ。答えが来たら、そばに居る家族に知らせる",
+                True,
+            )
+        return f"{WATCH_MARK}cl からまだ返事が無い。答えが来たら、そばに居る家族に知らせる", True

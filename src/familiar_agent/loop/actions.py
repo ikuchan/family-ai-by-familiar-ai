@@ -66,6 +66,7 @@ _FULL_ACTIONS = (
     "print_document",  # 印刷（知-bo 段 2）。主LLM だけに渡す（調停の候補には載せない）
     "get_weather",  # 天気を取る（知-bx）。調停の候補にも載る
     "get_football",  # サッカーの試合を取る（知-by）。調停の候補にも載る
+    "ask_cl",  # cl に頼む（環-bj）。主LLM だけに渡す（調停の候補には載せない）
 )
 #: 思い出し方を変える道具（出-ah）。`recall` と同じく、その場で引いて完了として返る。
 _WIDEN_ACTIONS = (
@@ -100,6 +101,9 @@ _PRINT_ACTIONS = ("print_document",)
 _WEATHER_ACTIONS = ("get_weather",)
 # サッカーの試合（知-by・2026-12-10）。結果・日程・順位を読む（`agent._football_tool`）。その場で返り、何を言うかは次の反復が決める。
 _FOOTBALL_ACTIONS = ("get_football",)
+# cl に頼む（環-bj・2026-12-18）。主LLM だけが呼ぶ（`agent._cl_tool`）。答えが道具の回で来ればその場で返り、来なければ
+# 頼み中として覚え、T の輪が答えを先回りの知らせ待ちに載せる。
+_CL_ACTIONS = ("ask_cl",)
 # 確認待ちへの答え（出-y・2026-09-18）。預かりが生きているあいだだけ候補と道具に載る（`agent.confirm_alive`）。
 # 機械が預かった入力で掛ける／捨てる。返りは道具の帰りと同じ道（想起なし・`workspace.RETURN_WITHOUT_RECALL`）。
 _CONFIRM_ACTIONS = ("confirm", "decline")
@@ -115,6 +119,8 @@ _HOME_ONLY_ACTIONS = (
     *_STOPWATCH_ACTIONS,
     *(a for a in _ALARM_ACTIONS if a not in _DEVICE_CLOCK_ACTIONS),
     *_PRINT_ACTIONS,
+    # 端末で押した話者は確かめていない（端-b 段 1-ろ-3）。頼んだ人を cl に添えるので、確かめた家の話者だけで頼む（仮）。
+    *_CL_ACTIONS,
     *(a for a in _MUSIC_ACTIONS if a not in _DEVICE_MUSIC_ACTIONS),
     *_CONFIRM_ACTIONS,
 )
@@ -164,6 +170,7 @@ _LOOKUP_ACTIONS = (
     *_PRINT_ACTIONS,
     *_WEATHER_ACTIONS,
     *_FOOTBALL_ACTIONS,
+    *_CL_ACTIONS,
     *_STOPWATCH_ACTIONS,
     *_CONFIRM_ACTIONS,
     # 音楽も主LLM が道具名で呼ぶ。載っていなかったので `play_music` が捨てられ、求めが沈黙で閉じた（2026-10-07 実機）。
@@ -206,6 +213,10 @@ def _query_label(action: str, tool_input: dict) -> str:
             if (v := str(tool_input.get(k) or "").strip())
         )
         return f"サッカーの試合を見る「{what}」" if what else "サッカーの試合を見る"
+    if action in _CL_ACTIONS:
+        # 頼みごとに別の見出し（同じ求めで別のことを続けて頼むことがある）。
+        what = str(tool_input.get("request") or "").strip()[:40]
+        return "cl に頼む" + (f"「{what}」" if what else "")
     if action in _PRINT_ACTIONS:
         what = str(tool_input.get("title") or "").strip()
         return "印刷する" + (f"「{what}」" if what else "")
@@ -673,6 +684,12 @@ def _weather_def(agent) -> list[dict]:
 def _football_def(agent) -> list[dict]:
     """サッカーの試合の道具定義（知-by）。器が無い・見ているサッカーが無ければ空。"""
     tool = getattr(agent, "_football_tool", None)
+    return tool.get_tool_definitions() if tool is not None else []
+
+
+def _cl_def(agent) -> list[dict]:
+    """cl に頼む道具の定義（環-bj）。器が無い・口の場所が無ければ空。"""
+    tool = getattr(agent, "_cl_tool", None)
     return tool.get_tool_definitions() if tool is not None else []
 
 

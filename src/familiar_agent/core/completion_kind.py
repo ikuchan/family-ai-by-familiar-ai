@@ -41,6 +41,7 @@ _RESEARCH = frozenset(
         "family_schedule",
         "get_weather",  # 天気（知-bx）
         "get_football",  # サッカーの試合（知-by）
+        "ask_cl",  # cl に頼む（環-bj）。あとで知らせると言えるのは覚えた印（WATCH_MARK）があるときだけ
         "notion_search",
         "journal",
         "vault",

@@ -101,9 +101,11 @@ from .actions import (
     _PRINT_ACTIONS,
     _WEATHER_ACTIONS,
     _FOOTBALL_ACTIONS,
+    _CL_ACTIONS,
     _print_def,
     _weather_def,
     _football_def,
+    _cl_def,
     _mood_ctx,
     _esteem_low,
     _ask_ctx,
@@ -2148,6 +2150,28 @@ class InformationProcessing:
                 )
             )
             return
+        if action in _CL_ACTIONS:
+            # cl に頼む（環-bj）。頼んだ人は道具が話し手から入れる。答えが来なければ覚えて、あとで知らせる。
+            tool = getattr(self._agent, "_cl_tool", None)
+            if tool is None:
+                out, failed = "cl に頼む道具が無い", True
+            elif self._req.trigger_kind != "発話":
+                # 家族が話しかけた回だけ。自分から話す回に、直前の話し手の名前で頼まない（cl は頼んだ人で書き込みを決める）。
+                out, failed = "cl に頼めるのは、家族に頼まれた回だけ", True
+            else:
+                out, ok = await tool.call(tool_input)
+                failed = not ok
+            self._triggers.put_nowait(
+                Trigger(
+                    kind="完了",
+                    query=query,
+                    result=out,
+                    intent_id=intent_id,
+                    index=index,
+                    failed=failed,
+                )
+            )
+            return
         if action in ("see", "look"):
             # 飛行中の数は減らさない。`recall` と同じく取込が1件につき1つ減らす。
             out = await self._run_camera(action, tool_input)
@@ -2717,6 +2741,8 @@ class InformationProcessing:
         "get_weather": lambda ip: _weather_def(ip._agent),
         # サッカーの試合（知-by）。器が無い・見ているサッカーが無ければ渡さない。
         "get_football": lambda ip: _football_def(ip._agent),
+        # cl に頼む（環-bj）。器が無い・口の場所が無ければ渡さない。主LLM だけ（`_extra_actions` に載せない）。
+        "ask_cl": lambda ip: _cl_def(ip._agent),
         # ストップウォッチ（知-u）。器（`agent._stopwatch_tool`）が無ければ渡さない。
         # 音楽（知-aa）。器が無ければ空（`spotifyd` が居ない機体では渡さない）。
         "play_music": lambda ip: _music_def(ip._agent, "play_music"),
