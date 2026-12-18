@@ -89,6 +89,7 @@ def test_segments_are_saved_until_the_date(monkeypatch, tmp_path):
     """期限の日まで、録音を残す（環-bi A3・2026-12-17 本人「3 日、最大 500 件残す」）。"""
     cfg = _cfg(tmp_path, on=False, keep=500)
     cfg.save_audio_until = "2999-12-31"
+    cfg.save_audio_quiet_sec = 0.0  # 間を問わない（5 分の決まりは下の試験で見る）
     engine = _engine(vad_says=[], cfg=cfg)
     _write(engine)
     assert len(list((tmp_path / "a3").glob("*.wav"))) == 1
@@ -127,6 +128,7 @@ def test_collecting_keeps_more_than_the_usual_twenty(tmp_path):
     cfg = _cfg(tmp_path, on=False, keep=1)
     cfg.save_audio_until = "2999-12-31"
     cfg.save_audio_collect_max = 3
+    cfg.save_audio_quiet_sec = 0.0  # 間を問わない（5 分の決まりは下の試験で見る）
     engine = _engine(vad_says=[], cfg=cfg)
     for _ in range(4):
         _write(engine)
@@ -143,3 +145,33 @@ def test_the_text_is_delivered_before_the_recording_is_saved(tmp_path):
     engine._save_segment = lambda *a, **k: seen.append(q.qsize())
     _write(engine)
     assert seen == [1]
+
+
+def test_only_a_voice_after_five_quiet_minutes_is_collected(monkeypatch, tmp_path):
+    """集める録音は、直前の区切りの音から 5 分以上あいた声だけ（2026-12-19 本人「テレビの音を拾っているだけでほぼ意味がない。
+    直近五分以内に録音してたら、記録取らない」）。テレビが続くあいだの音は残らず、静かなあとに呼んだ声は残る。
+    **反証の側**：残さなかった音も直前の区切りに数える（残した音からだけ数えると、テレビが続いても 5 分おきに残る）。"""
+    import familiar_agent.tools.local_stt as stt
+
+    now = [1000.0]
+    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
+    cfg = _cfg(tmp_path, on=False, keep=500)
+    cfg.save_audio_until = "2999-12-31"
+    engine = _engine(vad_says=[], cfg=cfg)
+    _write(
+        engine
+    )  # 起動して初めて聞こえた音：前の時刻が無いので残さず、時計を始めるだけ（つなぎ直したあとも同じ）
+    for _ in range(80):  # 4 秒おきに 320 秒、テレビが続く
+        now[0] += 4.0
+        _write(engine)
+    assert not list((tmp_path / "a3").glob("*.wav"))
+    now[0] += 299.0  # 4 分 59 秒の静けさ：まだ残さない
+    _write(engine)
+    assert not list((tmp_path / "a3").glob("*.wav"))
+    now[0] += 300.0  # 5 分の静けさのあとの声：残す
+    _write(engine)
+    assert len(list((tmp_path / "a3").glob("*.wav"))) == 1
+
+
+def test_the_quiet_minutes_default_to_five(monkeypatch):
+    assert STTConfig().save_audio_quiet_sec == 300.0

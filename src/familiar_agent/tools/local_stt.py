@@ -89,6 +89,8 @@ class LocalSttEngine:
         self._held_since: float | None = None  # 持ち越し始めた時刻
         # 区切りの話し始めた時刻（出-bb）。書き起こしが済んだ時刻ではなく、これを届いた時刻として渡す。
         self._started_at: float | None = None
+        #: 直前の区切りの音を聞いた時刻（`time.monotonic`）。集める録音の間を測る（出-eh）。
+        self._heard_before: float | None = None
 
     @property
     def connected(self) -> bool:
@@ -237,8 +239,17 @@ class LocalSttEngine:
             queue.put_nowait(
                 VoiceText(text, at=started_at, voice=voice, no_speech=no_speech, logprob=logprob)
             )
-        # 渡したあとで残す（書き起こしを待たせない・見直しの指摘）。集めるかは、ここで一度だけ決める。
-        collecting = self._collecting()
+        # 渡したあとで残す（書き起こしを待たせない・見直しの指摘）。集めるかは、ここで一度だけ決める。集めるのは、直前の区切りの
+        # 音から `save_audio_quiet_sec` 秒以上あいた声だけ（出-eh・テレビが続くあいだの音を残さない）。直前の区切りの時刻は、
+        # 残さなかった音でも置き直す。
+        heard = time.monotonic()
+        before, self._heard_before = self._heard_before, heard
+        quiet = float(getattr(self._cfg, "save_audio_quiet_sec", 0.0) or 0.0)
+        # 直前の時刻が無い（起動した、つなぎ直した）ときは残さず、時計を始めるだけにする（テレビが続いていても、つなぎ直した
+        # あとの最初の音が残ってしまうため・見直しの指摘）。
+        collecting = self._collecting() and (
+            quiet <= 0 or (before is not None and heard - before >= quiet)
+        )
         if collecting or getattr(self._cfg, "save_audio", False):
             await asyncio.to_thread(
                 self._save_segment, audio, text, collecting, (no_speech, logprob)
