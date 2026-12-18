@@ -1158,3 +1158,65 @@ async def judge_recall_kind(client, *, text: str, recent: str) -> "str | None":
         return None
     got = (answer.answers.get("kind") or {}).get("choice")
     return got if got in recall_kind.KINDS else None
+
+
+#: 記-an：家族の言葉が、パジュが前のことを覚えていないと指摘しているか（`設計方針_想起を測る評価` §5 の 2）。
+FORGOT_MIN = 0.5
+_FORGOT_QUESTION = (
+    "`いまの言葉` は家族の言葉で、`直前のやりとり` はその前の家族とロボットの会話。`いまの言葉` は、ロボットが前のこと"
+    "（前に話したこと・前にあったこと・家族のこと）を覚えていない、忘れている、違って覚えていると指摘しているか、"
+    "または、ロボットが覚えているはずの前のことを思い出させようとしているか（今の会話の中のことを言い直すだけなら、いいえ）"
+)
+#: 記-an：正解とみる確率の下限と、1 つの問いに置く正解の上限（§5 の 5）。
+GOLD_MIN = 0.7
+GOLD_MAX = 3
+#: 1 回で聞く候補の数（問いが多すぎると 1 回の大きさの上限に当たる）。
+_GOLD_CHUNK = 25
+
+
+async def judge_forgot(client, *, text: str, recent: str) -> "float | None":
+    """家族の言葉が、ロボットが前のことを覚えていないと指摘しているか（記-an）。はいの確率。答えが無ければ None。"""
+    from ..backends.jev import noul
+
+    answer = await _ask(
+        client, {"直前のやりとり": recent, "いまの言葉": text}, {"forgot": noul(_FORGOT_QUESTION)}
+    )
+    if answer is None or not getattr(answer, "ok", False):
+        return None
+    got = (answer.answers or {}).get("forgot") or {}
+    return float(got["noul"]) if "noul" in got else None
+
+
+async def judge_gold(client, *, text: str, recent: str, candidates: "list[str]") -> "list[int]":
+    """候補のうち、家族がロボットに覚えていてほしかった前のことを書いた記録の番号（記-an）。
+
+    `GOLD_MIN` 以上を確率の高い順に `GOLD_MAX` 件まで。聞けなかった候補は外す（正解にしない）。
+    """
+    from ..backends.jev import noul
+
+    probs: "dict[int, float]" = {}
+    for start in range(0, len(candidates), _GOLD_CHUNK):
+        part = candidates[start : start + _GOLD_CHUNK]
+        keys = {f"c{start + i}": start + i for i in range(len(part))}
+        questions = {
+            k: noul(
+                f"`候補.{k}` は、`いまの言葉` で家族がロボットに覚えていてほしかった前のことを書いた記録か"
+                "（同じ話題でも、覚えていてほしかった中身そのものでなければ、いいえ）"
+            )
+            for k in keys
+        }
+        state = {
+            "直前のやりとり": recent,
+            "いまの言葉": text,
+            "候補": {k: candidates[i] for k, i in keys.items()},
+        }
+        answer = await _ask(client, state, questions)
+        if answer is None or not getattr(answer, "ok", False):
+            logger.warning("Jev 判定 記-an の正解：候補 %d 件を聞けなかった", len(part))
+            continue
+        for k, i in keys.items():
+            got = (answer.answers or {}).get(k) or {}
+            if "noul" in got:
+                probs[i] = float(got["noul"])
+    ranked = sorted((i for i, p in probs.items() if p >= GOLD_MIN), key=lambda i: -probs[i])
+    return ranked[:GOLD_MAX]

@@ -232,7 +232,7 @@ flowchart TD
   GMD -->|1| DIF
   GMD -->|1| O
   O -->|2| B
-  O -->|15| BOOT
+  O -->|16| BOOT
   O -->|4| C
   O -->|18| CORE
   O -->|8| GMD
