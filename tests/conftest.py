@@ -98,6 +98,7 @@ _TRUNCATE_TABLES = [
     "geo_places",  # 端末の居場所の市区町村（083）
     "expectation_gaps",  # 反応ごとの期待との差（084・設計方針_自尊と期待 の第 1 段）
     "testdata_ki_an_recall_eval",  # 記-an の想起の評価の試験用データ（086）
+    "testdata_de_eh_wake_labels",  # 出-eh の起きなかった声の判定の試験用データ（088）
 ]
 
 
