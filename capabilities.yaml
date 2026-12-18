@@ -151,6 +151,20 @@ capabilities:
       It is offered both when the family asks and when Paju itself wants to know (seeking).
       Implemented in `tools/football.py` and `core/football_sources.py`.
     enabled: true
+  - id: get_news
+    summary: Look at the current news headlines on Google News (Japan edition), by topic
+    detail: >
+      `get_news` reads one Google News topic page (トップニュース, 日本, 世界, ビジネス, 科学＆テクノロジー,
+      エンタメ, スポーツ, ローカル; default トップニュース) and returns up to 10 headlines with the news site and
+      the time in Japan time, newer than 48 hours. It reads only the topic pages that Google News'
+      robots.txt allows (the search RSS is disallowed, so it is not used); no words are sent, so no family
+      names leave the house. Article bodies are not read; to know more about one story, search.
+      The same topic is not read again within 30 minutes (the last reply is reused); an unknown topic
+      reads トップニュース and says the topic does not exist.
+      It is offered when the family asks and when Paju itself wants to know (seeking); headlines seen
+      while seeking go to the prefetched-notice judgement like other lookups. Headlines are not logged.
+      Implemented in `tools/news.py`.
+    enabled: true
   - id: ask_cl
     summary: Ask cl (the interactive Claude Code session running on this server) to do a family request
     detail: >

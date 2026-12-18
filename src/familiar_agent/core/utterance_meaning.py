@@ -151,6 +151,8 @@ ACTIONS: "dict[str, str]" = {
     "get_weather": "天気予報を見る（今日・明日・明後日から 2 週間先や週末の天気・気温・雨の確率・傘がいるか）",
     # 家族が見ているサッカーの試合は検索に任せない（知-by・2026-12-10：日付の無い抜粋から「まだ結果が出ていない」と答えた）。
     "get_football": "家族が見ているサッカーの大会と代表の、試合の結果・次の試合・順位を見る",
+    # ニュースの見出し（知-ca・2026-12-18）。決まった物事を詳しく知るのは検索。
+    "get_news": "いまのニュースの見出しを見る（世の中で新しく起きていること・最近のニュースは何か）",
     "search_deferred": (
         "インターネットで調べる。世の中のこと（ニュース・出来事の日程・場所や営業時間）で、"
         "まだ答えを持っていないか、変わることで前の答えが古いとき"
@@ -204,6 +206,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
     "research": (
         "get_weather",
         "get_football",
+        "get_news",
         "search_deferred",
         "deep_research",
         "recall",
@@ -259,7 +262,7 @@ def offered(*, music: bool, camera: bool, suggesting: bool = False) -> "list[str
 #: 家族の情報源の動作のうち、繋がっているときだけ並べる道具（家の記録・本人の記録）。記憶はいつも並べる（知-ax）。
 _HOUSE_TOOLS = frozenset({"family_schedule", "house_rules", "notion_search", "journal", "vault"})
 #: 使えるときだけ並べる動作（繋がっている家の記録の道具と、深く調べる・出-dh）。使えるかは呼び手が `tools` で渡す。
-_WHEN_AVAILABLE = _HOUSE_TOOLS | {"deep_research", "get_weather", "get_football"}
+_WHEN_AVAILABLE = _HOUSE_TOOLS | {"deep_research", "get_weather", "get_football", "get_news"}
 #: 名前を言わずに否定したとき（「ちがうよ」）に選ぶ、いまの話者の印（古い問いから移した・段 5）。
 _NAMELESS = "（名前を言わずに否定したときも、いま話者としている人のこれ）"
 

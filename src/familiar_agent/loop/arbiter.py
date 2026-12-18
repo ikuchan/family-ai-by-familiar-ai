@@ -212,6 +212,12 @@ _EXTRA_ACTIONS: dict[str, tuple[str, str]] = {
         '"get_football"（家族が見ている大会と代表の試合の結果・日程・順位を見る。'
         'tool_input に {"kind":"結果|日程|順位"}。チームが分かれば "team" にそのチームの英語の綴りの一部）',
     ),
+    # ニュースの見出し（知-ca）。Google ニュースのトピックのいまの見出し。決まった物事を詳しく知るのは検索。
+    "get_news": (
+        "ニュースの見出しを見る",
+        '"get_news"（Google ニュースのいまの見出しを見る。tool_input に {"topic":"トップニュース|日本|世界|ビジネス|'
+        '科学＆テクノロジー|エンタメ|スポーツ|ローカル"}。書かなければトップニュース）',
+    ),
     "house_rules": (
         "家の決まりを見る",
         '"house_rules"（家の決まり・ゲームをしていい曜日・帰宅時の約束を引く。query は要らない）',
@@ -642,7 +648,8 @@ _COMPLETION_TEXT: "dict[str, str]" = {
 _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
     # 天気（知-bx・2026-12-07 本人「使えるようにする」）。検索に天気を任せると古い話で知らせる。道具が繋がっているときだけ並べる。
     # サッカーの試合（知-by 候補 1・2026-12-10 本人）。自分から試合を検索した回が 12/07〜12/09 に 23 回あった。
-    "seeking": ("search_deferred", "get_weather", "get_football"),
+    # ニュースの見出し（知-ca 段 2・2026-12-18 本人「Google ニュースのトピックを読む」）。周りを見回るほかにネットを見回る。
+    "seeking": ("search_deferred", "get_weather", "get_football", "get_news"),
     "safety": ("look", "search_deferred"),
     # bond の黙るは、少し前に自分から話しかけていたとき（出-ee・2026-12-02・本人の決定 A）。前の話しかけの間は
     # `self_talk_note` が [いま湧いたこと] の頭に載せる。
@@ -676,6 +683,7 @@ _AFFECT_TEXT: "dict[str, str]" = {
     "silent": "黙る（前に自分から話しかけてから、まだ間がない）",
     "get_weather": "天気予報（気象庁とウェザーニュース）を見る",
     "get_football": "家族が見ているサッカーの試合の結果・日程・順位を見る",
+    "get_news": "ネットのいまのニュースの見出しを見る（世の中で新しく起きていること）",
 }
 #: すすめた曲への返事の動作 → `music_suggestion_reply` に渡す返事（出-ay 段 4-4f）。
 _SUGGESTION_REPLIES: "dict[str, str]" = {
@@ -1611,6 +1619,8 @@ _TOOL_ACTIONS = frozenset(
         "music_volume",
         # サッカーの試合（知-by）。結果・日程・順位のどれかを入力で渡さないと、いつも結果を返す（見直しの指摘）。
         "get_football",
+        # ニュースの見出し（知-ca）。トピックを入力で渡さないと、いつもトップニュースを返す。
+        "get_news",
     }
 )
 _NO_WORDS_ACTIONS = frozenset({"see", "confirm", "decline"})

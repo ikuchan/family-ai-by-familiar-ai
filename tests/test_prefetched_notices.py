@@ -374,3 +374,29 @@ def test_a_dated_notice_is_said_from_the_day_it_is_told():
         ["12月8日（火）は雨"], now=datetime(2026, 12, 7, 21, 0, tzinfo=jst), max_days=31
     )
     assert "- 明日は雨（12月8日・火）" in told
+
+
+def test_news_headlines_read_while_seeking_are_judged_too(monkeypatch):
+    """探す気持ちで見たニュースの見出しも、知らせ待ちの判定に渡す（知-ca 段 2・`設計方針_ネットを見回る` 決定 (8)）。"""
+    from familiar_agent.loop.event_loop import InformationProcessing
+    from familiar_agent.loop.request import Lookup
+
+    seen: list = []
+
+    async def keep(agent, results, *, now):
+        seen.append(results)
+        return True
+
+    monkeypatch.setattr(prefetch, "keep", keep)
+
+    async def run():
+        ip = InformationProcessing.__new__(InformationProcessing)
+        heads = Lookup(index=0, action="get_news", query="", generation=0, result="・架空の見出し")
+        ip._req = SimpleNamespace(trigger_kind="情動", fired_axis="seeking", lookups=[heads])
+        ip._verdict_tasks = set()
+        ip._agent = object()
+        ip._keep_prefetched()
+        await asyncio.gather(*ip._verdict_tasks)
+
+    asyncio.run(run())
+    assert seen == ["- ニュースの見出し：・架空の見出し"]

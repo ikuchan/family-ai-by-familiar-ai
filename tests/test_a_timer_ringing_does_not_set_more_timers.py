@@ -55,6 +55,7 @@ def _ip_with_timer():
             for k in (
                 "get_weather",  # 天気の器は無い（知-bx）
                 "get_football",  # 試合の器は無い（知-by）
+                "get_news",  # ニュースの器は無い（知-ca）
                 "house_rules",
                 "family_schedule",
                 "notion_search",

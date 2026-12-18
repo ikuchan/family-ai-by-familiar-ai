@@ -166,3 +166,27 @@ def test_seeking_may_also_look_at_the_football():
     assert (d.branch, d.action, d.tool_input) == ("action", "get_football", {"kind": "結果"})
     _d, jev = asyncio.run(go(("get_weather",)))  # **反証の側**：道具が無ければ並べない
     assert "get_football" not in jev.ask.await_args.args[1]["action"]["criteria"]
+
+
+def test_seeking_may_also_look_at_the_news_headlines():
+    """探す気持ちで、ネットのニュースの見出しも見に行ける（知-ca 段 2・2026-12-18 本人「Google ニュースのトピックを読む」）。
+
+    **反証の側**：道具が無ければ並べない。
+    """
+
+    async def go(extra):
+        return await decide(
+            jev=(jev := _jev_picks("get_news")),
+            writer=writer_says({"tool_input": {"topic": "スポーツ"}}),
+            utterance="[内的な促し:seeking] したい",
+            origin="情動",
+            fired_axis="seeking",
+            can_see=True,
+            extra_actions=extra,
+        ), jev
+
+    d, jev = asyncio.run(go(("get_weather", "get_news")))
+    assert "get_news" in jev.ask.await_args.args[1]["action"]["criteria"]
+    assert (d.branch, d.action, d.tool_input) == ("action", "get_news", {"topic": "スポーツ"})
+    _d, jev = asyncio.run(go(("get_weather",)))
+    assert "get_news" not in jev.ask.await_args.args[1]["action"]["criteria"]

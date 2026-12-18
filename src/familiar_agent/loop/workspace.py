@@ -341,6 +341,8 @@ RETURN_WITHOUT_RECALL = frozenset(
         "get_weather",
         # サッカーの試合（知-by）。前に話した別の日の結果を、新しい結果の横に並べない。
         "get_football",
+        # ニュースの見出し（知-ca）。前に見た古い見出しを、新しい見出しの横に並べない。
+        "get_news",
         # cl に頼む（環-bj）。前に頼んだ別の答えを、新しい答えの横に並べない。
         "ask_cl",
         "confirm",

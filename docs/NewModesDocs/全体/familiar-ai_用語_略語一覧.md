@@ -135,6 +135,9 @@
 | I | チェッカーの規則 | checker rules | `CHECKER_RULE_IDS` | 発話前の検査（Jev）に渡す規則の部分集合。文と機械の事実だけで反しているか言える 8 つ（`no-fake-perception`・`no-invented-knowledge`・`no-past-comparison-without-memory`・`memory-evidence-confidence`・`workspace-is-notes-not-script`・`no-raw-internal-metrics`・`no-tts-tags`・`no-claim-while-confirming`）。正本 `(rules …)` から `rules_for_checker()` が落として作る（出-n・2026-09-13。8 つめは出-ag-ろ・2026-09-21）。 |
 | I | 試合の取り先 | ESPN | ESPN | 米国のスポーツ放送局。サッカーの試合の結果、日程、順位を鍵なしの公開の取り口（非公式）で読む（知-by・2026-12-10）。`tools/football.py` の主の取り先。 |
 | I | 試合の予備の取り先 | API-Football | `tools/football.py` | 鍵の要るサッカーの試合の取り口。ESPN が答えないときに、結果と日程だけを無料の枠（日本時間の昨日〜明日を日付で引く）で補う（知-by 段 3・2026-12-10）。鍵は `.env` の `API_FOOTBALL_KEY`。 |
+| I | 配信の見出し一覧 | Really Simple Syndication | RSS | サイトが新しい記事の見出しと日付を機械で読める形で並べたもの。Google ニュースの検索の RSS は `robots.txt` が禁じているので使わない（知-ca・2026-12-18）。 |
+| I | 自動取得の決まり | robots.txt | — | サイトが、自動で読みに来るプログラムに、読んでよい所と読まない所を示すファイル。パジュが外のページを決まって読む道具は、これが許す所だけを読む（知-ca・2026-12-18）。 |
+| I | ニュースの見出しを見る | get_news | — | Google ニュースの日本版のトピック（トップニュースなど 8 つ）のページを 1 回読み、見出し、出どころ、時刻を返す道具（`tools/news.py`・知-ca・2026-12-18）。 |
 | I | 守るべき振る舞い | law | なし（出-eo で作る） | 設計文書から、実装とは別に書き起こした「どんな事象の列でも成り立つべきこと」（例：「分かったら知らせます」と約束しない）。事象の列を生成して実装に当て、破れたら最短の再現に縮める（出-eo・2026-12-10 新設）。コードから作った模型（`lean/PajuState.lean`）は、コードと突き合わせても循環してずれが出ないので law にしない。 |
 | I | 性質テストの道具 | Hypothesis | dev の依存 | 生成した入力で性質を確かめ、破れた入力を自動で最短に縮める Python の道具（出-eo・2026-12-10 本人の承認）。 |
 | I | 変異テストの道具 | mutmut | dev の依存 | コードを少しずつ変えた変異を作り、テストが捕まえるかを数える Python の道具（出-ep・2026-12-10 本人の承認）。 |

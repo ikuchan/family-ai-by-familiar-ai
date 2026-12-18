@@ -101,10 +101,12 @@ from .actions import (
     _PRINT_ACTIONS,
     _WEATHER_ACTIONS,
     _FOOTBALL_ACTIONS,
+    _NEWS_ACTIONS,
     _CL_ACTIONS,
     _print_def,
     _weather_def,
     _football_def,
+    _news_def,
     _cl_def,
     _mood_ctx,
     _esteem_low,
@@ -443,7 +445,11 @@ class Trigger:
 
 
 #: 深く調べる材料・知らせ待ちの判定で、調べものの見出しの代わりに書く名前（天気・サッカーの試合）。
-_LOOKUP_LABEL = {"get_weather": "天気予報", "get_football": "サッカーの試合"}
+_LOOKUP_LABEL = {
+    "get_weather": "天気予報",
+    "get_football": "サッカーの試合",
+    "get_news": "ニュースの見出し",
+}
 
 
 #: 家族を呼ぶ続柄の言葉（`_called_family`・出-er）。名前やあだ名は使わない（文の頭の言葉と重なりうる・見直しの指摘）。
@@ -1944,7 +1950,13 @@ class InformationProcessing:
         `weather`：天気予報（`get_weather`）の結果も入れる（先回りの知らせ待ち・知-bx・2026-12-07 本人）。
         """
         # サッカーの試合（知-by）も調べものの結果として渡す（深く調べる材料・知らせ待ちの判定・見直しの指摘）。
-        kinds = ("search_deferred", *_FOOTBALL_ACTIONS, *(_WEATHER_ACTIONS if weather else ()))
+        # ニュースの見出し（知-ca）も、知らせる値打ちの判定へ回す（`設計方針_ネットを見回る` 決定 (8)）。
+        kinds = (
+            "search_deferred",
+            *_FOOTBALL_ACTIONS,
+            *_NEWS_ACTIONS,
+            *(_WEATHER_ACTIONS if weather else ()),
+        )
         # 天気を先に、試合を後に置く（知らせ待ちの判定に見せるのは頭の 2000 字だけ・長い結果で天気と検索が切れないように）。
         lookups = sorted(
             self._req.lookups,
@@ -1953,6 +1965,9 @@ class InformationProcessing:
                 if _action_family(lk.action) in _WEATHER_ACTIONS
                 else 2
                 if _action_family(lk.action) in _FOOTBALL_ACTIONS
+                # ニュースの見出しは長いので最後に置く（判定に見せる頭の 2000 字から試合の結果を押し出さない・見直しの指摘）
+                else 3
+                if _action_family(lk.action) in _NEWS_ACTIONS
                 else 1
             ),
         )
@@ -2124,6 +2139,25 @@ class InformationProcessing:
                 # コードは道具の入力（`tool_input`）を通さない（入力はログに出る）
                 here = self._device_place()
                 out, ok = await tool.call(**({"town": here.town} if here and here.town else {}))
+                failed = not ok
+            self._triggers.put_nowait(
+                Trigger(
+                    kind="完了",
+                    query=query,
+                    result=out,
+                    intent_id=intent_id,
+                    index=index,
+                    failed=failed,
+                )
+            )
+            return
+        if action in _NEWS_ACTIONS:
+            # ニュースの見出し（知-ca）。トピックのページを読んでその場で返る。何を言うかは次の反復が決める。
+            tool = getattr(self._agent, "_news_tool", None)
+            if tool is None:
+                out, failed = "ニュースの道具が無い", True
+            else:
+                out, ok = await tool.call(tool_input)
                 failed = not ok
             self._triggers.put_nowait(
                 Trigger(
@@ -2747,6 +2781,8 @@ class InformationProcessing:
         "get_weather": lambda ip: _weather_def(ip._agent),
         # サッカーの試合（知-by）。器が無い・見ているサッカーが無ければ渡さない。
         "get_football": lambda ip: _football_def(ip._agent),
+        # ニュースの見出し（知-ca）。器が無ければ渡さない。
+        "get_news": lambda ip: _news_def(ip._agent),
         # cl に頼む（環-bj）。器が無い・口の場所が無ければ渡さない。主LLM だけ（`_extra_actions` に載せない）。
         "ask_cl": lambda ip: _cl_def(ip._agent),
         # ストップウォッチ（知-u）。器（`agent._stopwatch_tool`）が無ければ渡さない。
@@ -2807,6 +2843,7 @@ class InformationProcessing:
                 for a in (
                     "get_weather",  # 天気（知-bx）。器が無ければ `_ACTIONS` が空を返して載らない
                     "get_football",  # サッカーの試合（知-by）。見ているサッカーが無ければ載らない
+                    "get_news",  # ニュースの見出し（知-ca）
                     "house_rules",
                     "family_schedule",
                     "notion_search",
