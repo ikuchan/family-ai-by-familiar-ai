@@ -845,6 +845,7 @@ class PajuState(StateChart):
             self._tentative_task = spawn_outside(self._wait_tentative())
 
     async def _wait_tentative(self) -> None:
+        lapsed = told = False
         try:
             while True:
                 while (at := self.tentative_at) is not None and (
@@ -865,6 +866,7 @@ class PajuState(StateChart):
                             self._tentative_sending = False
                 break
             if lapsed:
+                told = True
                 self._tell_window_owner()  # 切れた（送っているあいだに開け直されていれば、いまの持ち主）
                 # 送り終えてから見直す。順番は手放してから呼ぶ（錠は二重に取れない）。
                 if not self._timers_ended and self._tentative_live():
@@ -873,6 +875,9 @@ class PajuState(StateChart):
                     await self._to_tentative()
         except Exception:  # noqa: BLE001
             logger.warning("状態図 仮の呼びかけが切れたことを送れなかった", exc_info=True)
+            if lapsed and not told:
+                # 持ち主はデータから読むので、送りが落ちても、いまの持ち主を知らせる（窓の第 4 段と同じ・出-es）。
+                self._tell_window_owner()
         finally:
             if self._tentative_task is asyncio.current_task():
                 self._tentative_task = None

@@ -291,3 +291,35 @@ def test_a_failed_lapse_while_reopened_tells_the_new_owner():
         sm.end_timers()
 
     asyncio.run(asyncio.wait_for(go(), 3.0))
+
+
+def test_a_failed_tentative_lapse_still_tells_the_owner():
+    """仮の呼びかけが切れたことを送り損ねても、端末へいまの持ち主を知らせる（出-es・第 4 段の窓と同じ形）。
+
+    知らせは送り終えたあとにしか出ず、送りが落ちると知らせずに終わっていた。**反証の側**：送りが落ちなければ、
+    これまでどおり切れたあとに 1 度知らせる（`test_opening_and_lapsing_tell_the_owner` と同じ）。
+    """
+
+    async def go():
+        sm, told = _sm()
+        await sm.start()
+        fire = sm._fire
+
+        async def broken(event, *a, **k):
+            if event == "tentative_lapsed":
+                raise RuntimeError("送りが落ちた")
+            return await fire(event, *a, **k)
+
+        await sm.call_tentatively(time.monotonic())
+        before = len(told)
+        sm._fire = broken
+        sm.tentative_at = time.monotonic() - 9.95  # すぐ切れる
+        sm._arm_tentative()
+        for _ in range(100):
+            if len(told) > before:
+                break
+            await asyncio.sleep(0.01)
+        assert len(told) > before and told[-1] is None, told
+        sm.end_timers()
+
+    asyncio.run(asyncio.wait_for(go(), 3.0))
