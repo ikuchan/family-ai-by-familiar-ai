@@ -25,7 +25,7 @@
 - cl には本人の道具がある（cl の答え：Gmail 31、Google カレンダー 9、ドライブ 15、Notion 74）。cl は自動の検査つきの権限（auto mode）で、作業の場所は ObsidianMemo。cl・cl2・cl3 の 3 つが同じ ObsidianMemo で動いている。
 - 外のプログラムが、動いている対話のセッションへ頼みを届ける方法で、資料に形があるのはチャンネルだけである（code.claude.com/docs/en/channels-reference）。チャンネルは起動のときに読み込む MCP の口で、`experimental` の `claude/channel` を宣言し、`notifications/claude/channel`（本文 `content`、属性 `meta`）で知らせを渡す。答えは口が持つ道具で返す。研究段階の機能で、資料に無い口は `--dangerously-load-development-channels server:<名前>` で読み込み、起動のときに確かめが 1 回出る。`-p` では読み込まれない。
 - 資料の注意：門の無いチャンネルは、言葉で操られる入口になる。許可の中継（`claude/channel/permission`）を宣言すると、口に届く声が cl の道具の許可を出せる。
-- パジュのプロセスには、開発のセッションの `CLAUDE_*` の変数が残っている（開発のセッションが起動したため）。別の課題で外す。
+- パジュのプロセスには、開発のセッションの `CLAUDE_*` の変数が残っていた（開発のセッションが ship.sh で起動したため）。2026-12-18 に ship.sh の起動で外すようにした（課題8 の環-bj）
 
 ## 3. 作ったもの：チャンネルの口（`mcp/cl_channel`）
 

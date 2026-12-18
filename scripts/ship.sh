@@ -32,8 +32,12 @@ paju_pid() { ps -eo pid,cmd | grep "[.]venv/bin/python .*familiar --gui" | awk '
 #: セッションが一緒に消える（2026-11-10）。ログインの自動起動は paju-autostart.scope に入る。
 #: ユーザーの systemd に届かない（デスクトップが無く、ssh だけで入っているなど）ときは、枠を作れないので前の形（setsid だけ）で
 #: 起動し、その旨と systemd-run の言い分を restart.log に残す（黙って起動しないことを避ける）。
+#: 開発のセッションの変数（`CLAUDE*`・セッションの印やセッションどうしのやりとりのトークン）は渡さない。ship.sh を回すのは
+#: Claude Code のシェルなので、外さないとパジュのプロセスに入る（2026-12-18 に 13 個入っていた）。
 launch_paju() {
   local restart_log="${FAMILIAR_LOG_DIR:-$HOME/.cache/familiar-ai}/restart.log"
+  local v
+  for v in $(compgen -e | grep '^CLAUDE'); do unset "$v"; done
   if systemctl --user show-environment >/dev/null 2>&1; then
     setsid nohup systemd-run --user --scope --collect --unit="paju-$(date +%Y%m%d-%H%M%S)-$$" ./run-gui.sh \
       </dev/null >/dev/null 2>>"$restart_log" &

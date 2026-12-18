@@ -26,7 +26,11 @@ def _launch_args(tmp_path: Path, *, user_systemd: bool) -> list[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     record = tmp_path / "args"
-    _fake(bin_dir, "setsid", f'printf "%s\\n" "$@" > "{record}"')
+    _fake(
+        bin_dir,
+        "setsid",
+        f'env | grep -c "^CLAUDE" > "{tmp_path / "claude_vars"}"; printf "%s\\n" "$@" > "{record}"',
+    )
     _fake(bin_dir, "systemctl", "exit 0" if user_systemd else "exit 1")
     func = subprocess.run(
         ["sed", "-n", "/^launch_paju() {/,/^}/p", str(SHIP)],
@@ -39,6 +43,9 @@ def _launch_args(tmp_path: Path, *, user_systemd: bool) -> list[str]:
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAMILIAR_LOG_DIR": str(tmp_path),
+        # 開発のセッションの変数（ship.sh を回したシェルが持っている形）。
+        "CLAUDECODE": "1",
+        "CLAUDE_CODE_MESSAGING_TOKEN": "x",
     }
     subprocess.run(
         ["bash", "-c", f"{func}\nlaunch_paju; wait"],
@@ -77,3 +84,13 @@ def test_start_paju_launches_only_through_launch_paju():
     start = start[: start.index("\n}\n")]
     assert "launch_paju" in start
     assert not re.search(r"^\s*(setsid|nohup|systemd-run)\b", start, re.M)
+
+
+def test_paju_does_not_inherit_the_dev_session_variables(tmp_path):
+    """パジュに開発のセッションの `CLAUDE_*` 変数を渡さない。
+
+    ship.sh を回すのは Claude Code のシェルなので、そのまま起動すると、セッションの印やセッションどうしのやりとりの
+    トークンがパジュのプロセスに入る（2026-12-18 に 13 個入っていた）。パジュがそれを使う道は無いが、持たせる理由も無い。
+    """
+    _launch_args(tmp_path, user_systemd=True)
+    assert (tmp_path / "claude_vars").read_text(encoding="utf-8").strip() == "0"
