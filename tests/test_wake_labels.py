@@ -7,10 +7,13 @@
 from __future__ import annotations
 
 import importlib.util
+import http.client
 import json
+import threading
 import sys
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 
@@ -75,8 +78,16 @@ def _rec(folder: Path, name: str, at: str, seconds: float, text: str) -> None:
     )
 
 
+def _stt(hms: str, n: int) -> str:
+    return f"2026-12-18 {hms},000 [v0] [INFO] x: STT: 書き起こした（{n} 字・0.5 秒・音声 1.0 秒）\n"
+
+
+def _line(hms: str, msg: str) -> str:
+    return f"2026-12-18 {hms},500 [v0] [INFO] x: {msg}\n"
+
+
 def test_only_voices_paju_did_not_take_are_listed_newest_first(monkeypatch, tmp_path):
-    """ログの書き起こしと時刻で結び、受けた声は並べない。結べない声は「扱い不明」として並べる。"""
+    """ログの書き起こしと時刻で結び、受けた声は並べない。書き起こしが空の声と結べない声は「扱い不明」として並べる。"""
     mod = _page_module(monkeypatch)
     _rec(tmp_path, "seg_1", "20261218_192033_500000", 2.72, "架空の声そのいちです一二三")
     _rec(tmp_path, "seg_2", "20261218_192510_300000", 1.5, "架空の声その二つ")
@@ -86,35 +97,123 @@ def test_only_voices_paju_did_not_take_are_listed_newest_first(monkeypatch, tmp_
     assert [(r.name, r.fate) for r in got] == [
         ("seg_3", "扱い不明"),
         ("seg_4", "扱い不明"),
-        ("seg_1", "窓の外の入力なので"),
+        ("seg_1", "窓の外の入力なので捨てる"),
     ]
 
 
-def test_the_fate_belongs_to_the_same_voice(monkeypatch, tmp_path):
-    """扱いは、その声の番の中で、同じ字数の声を捨てた行から取る。次の書き起こしの行で止める（別の声の扱いを取らない）。
-    **反証の側**：受けた声の番が長く、次の声が窓の外で捨てられても、受けた声は並べない。"""
+def test_a_voice_is_hidden_only_with_proof_it_was_taken(monkeypatch, tmp_path):
+    """受けた声として隠すのは、その声の番が始まり、番の終わりまでに受けなかった行が無かった声だけ。
+    **反証の側**：番が始まらないまま次の声が来た声（書き起こしのあとで消えた声）は、受けた声にせず並べる。12/18 に 1 字の声で
+    起きた。仮の呼びかけの続きでパジュ宛てでないとした声も、門の名前を並べなくても拾う。"""
     mod = _page_module(monkeypatch)
     log = [
-        "2026-12-18 20:00:00,000 [v0] [INFO] x: STT: 書き起こした（5 字・0.5 秒・音声 1.0 秒）\n",
-        "2026-12-18 20:00:00,100 [v0] [INFO] x: event-loop 窓を開いた\n",
-        "2026-12-18 20:00:05,000 [v0] [INFO] x: STT: 書き起こした（7 字・0.5 秒・音声 1.0 秒）\n",
-        "2026-12-18 20:00:05,100 [v0] [INFO] x: event-loop 窓の外の入力なので捨てる：7 字\n",
+        _stt("20:00:00", 5),
+        _line("20:00:00", "GUI turn start (user_input=5 chars)"),
+        _line("20:00:00", "GUI turn end (duration=1.0s)"),
+        _stt("20:00:10", 1),
+        _stt("20:00:20", 7),
+        _line("20:00:20", "GUI turn start (user_input=7 chars)"),
+        _line(
+            "20:00:20",
+            "event-loop 仮の呼びかけの続きだがパジュ宛てでないので捨てる（7 字・0.20 秒）",
+        ),
+        _line("20:00:20", "GUI turn end (duration=1.0s)"),
+        _stt("20:00:50", 3),
     ]
-    _rec(tmp_path, "seg_a", "20261218_200000_500000", 1.0, "あいうえお")
-    _rec(tmp_path, "seg_b", "20261218_200005_500000", 1.0, "あいうえおかき")
-    assert [r.name for r in mod.untaken(tmp_path, log)] == ["seg_b"]
+    _rec(tmp_path, "seg_a", "20261218_200000_600000", 1.0, "あいうえお")
+    _rec(tmp_path, "seg_b", "20261218_200010_600000", 1.0, "あ")
+    _rec(tmp_path, "seg_c", "20261218_200020_600000", 1.0, "あいうえおかき")
+    _rec(tmp_path, "seg_d", "20261218_200050_600000", 1.0, "あいう")
+    assert [(r.name, r.fate) for r in mod.untaken(tmp_path, log)] == [
+        ("seg_d", "扱い不明"),  # 番の印も次の声も無いままログが尽きた
+        ("seg_c", "仮の呼びかけの続きだがパジュ宛てでない"),
+        ("seg_b", "番が始まらなかった"),
+    ]
+
+
+def test_queued_voices_get_their_own_turns_in_order(monkeypatch, tmp_path):
+    """前の番のあいだに待たされた声も、来た順に自分の番と結ぶ。同じ字数の声が 2 つ待っていても、先の声に先の番。
+    **取り違えの側**：後の声（窓の外で捨てた）を、先の声の番の終わりで受けた声にしない。先の声を「番が始まらなかった」にしない。"""
+    mod = _page_module(monkeypatch)
+    log = [
+        _line(
+            "20:00:00", "GUI turn start (user_input=3 chars)"
+        ),  # キーボードの入力の番（どの声でもない）
+        _stt("20:00:01", 5),
+        _stt("20:00:02", 5),
+        _line("20:00:03", "GUI turn end (duration=3.0s)"),
+        _line("20:00:03", "GUI turn start (user_input=5 chars)"),
+        _line("20:00:03", "GUI turn end (duration=0.1s)"),
+        _line("20:00:04", "GUI turn start (user_input=5 chars)"),
+        _line("20:00:04", "event-loop 窓の外の入力なので捨てる：5 字"),
+        _line("20:00:04", "GUI turn end (duration=0.1s)"),
+        _line("20:01:00", "GUI turn start (user_input=3 chars)"),
+    ]
+    _rec(tmp_path, "seg_a", "20261218_200001_600000", 1.0, "あいうえお")
+    _rec(tmp_path, "seg_b", "20261218_200002_600000", 1.0, "かきくけこ")
+    assert [(r.name, r.fate) for r in mod.untaken(tmp_path, log)] == [
+        ("seg_b", "窓の外の入力なので捨てる")
+    ]
+
+
+def test_a_voice_spoken_over_the_reply_does_not_end_the_turn(monkeypatch, tmp_path):
+    """返事に重ねて次の声が書き起こされても、先の声の番は、その番の終わりまで見る（先の声を扱い不明にしない）。"""
+    mod = _page_module(monkeypatch)
+    log = [
+        _stt("20:00:00", 5),
+        _line("20:00:00", "GUI turn start (user_input=5 chars)"),
+        _stt("20:00:02", 7),
+        _line("20:00:03", "GUI turn end (duration=3.0s)"),
+        _line("20:00:03", "GUI turn start (user_input=7 chars)"),
+        _line("20:00:03", "GUI turn end (duration=0.1s)"),
+    ]
+    _rec(tmp_path, "seg_a", "20261218_200000_600000", 1.0, "あいうえお")
+    assert mod.untaken(tmp_path, log) == []
+
+
+def test_lines_that_are_not_about_the_voice_are_not_counted(monkeypatch, tmp_path):
+    """**拾わない側**：声を受けたあと、同じ字数の完了を捨てた行が出ても、その声は捨てた声にしない。別の声の行（字数が違う）も
+    拾わない。"""
+    mod = _page_module(monkeypatch)
+    log = [
+        _stt("20:00:00", 5),
+        _line("20:00:00", "GUI turn start (user_input=5 chars)"),
+        _line("20:00:01", "event-loop 意図の無い完了を捨てる：5 字"),
+        _line("20:00:02", "event-loop 窓の外の入力なので捨てる：9 字"),
+        _line("20:00:02", "event-loop 受けた／捨てたを知らせられなかった"),
+        _line("20:00:03", "GUI turn end (duration=3.0s)"),
+    ]
+    _rec(tmp_path, "seg_a", "20261218_200000_600000", 1.0, "あいうえお")
+    assert mod.untaken(tmp_path, log) == []
+
+
+def test_the_line_before_the_recording_wins(monkeypatch, tmp_path):
+    """録音は書き起こしのあとに残るので、録音の 0.4 秒前の行と 0.6 秒後の行が同じ字数なら、前の行と結ぶ。"""
+    mod = _page_module(monkeypatch)
+    log = [
+        _stt("20:00:10", 5),
+        _line("20:00:10", "GUI turn start (user_input=5 chars)"),
+        _line("20:00:10", "GUI turn end (duration=0.1s)"),
+        _stt("20:00:11", 5),
+        _line("20:00:11", "GUI turn start (user_input=5 chars)"),
+        _line("20:00:11", "event-loop 窓の外の入力なので捨てる：5 字"),
+        _line("20:00:11", "GUI turn end (duration=0.1s)"),
+    ]
+    _rec(tmp_path, "seg_b", "20261218_200010_400000", 1.0, "あいうえお")
+    assert mod.untaken(tmp_path, log) == []
 
 
 def test_log_lines_with_the_same_time_keep_their_order(monkeypatch, tmp_path):
     """同じ時刻の行は、渡された順のまま（文字の順で並べ替えると、番の終わりが捨てた行より前に来て、捨てた声が消えた）。"""
     mod = _page_module(monkeypatch)
     log = [
-        "2026-12-18 20:00:00,000 [v0] [INFO] x: STT: 書き起こした（5 字・0.5 秒・音声 1.0 秒）\n",
+        _stt("20:00:00", 5),
+        "2026-12-18 20:00:00,100 [v0] [INFO] familiar_agent.gui: GUI turn start (user_input=5 chars)\n",
         "2026-12-18 20:00:00,100 [v0] [INFO] familiar_agent.loop.event_loop: event-loop 窓の外の入力なので捨てる：5 字\n",
         "2026-12-18 20:00:00,100 [v0] [INFO] familiar_agent.gui: GUI turn end (duration=0.01s)\n",
     ]
     _rec(tmp_path, "seg_a", "20261218_200000_500000", 1.0, "あいうえお")
-    assert [r.fate for r in mod.untaken(tmp_path, log)] == ["窓の外の入力なので"]
+    assert [r.fate for r in mod.untaken(tmp_path, log)] == ["窓の外の入力なので捨てる"]
 
 
 def test_only_listed_recordings_are_served(monkeypatch, tmp_path):
@@ -129,30 +228,45 @@ def test_only_listed_recordings_are_served(monkeypatch, tmp_path):
     assert app.audio("seg_1") is None
 
 
+def test_the_page_plays_a_part_and_writes_a_label(monkeypatch, tmp_path, db):
+    """ハンドラ越しに、録音の部分の求めに 206 で応え（iPhone の Safari が要る）、判定を書いて 303 で一覧へ戻す。合言葉が違えば
+    404。"""
+    mod = _page_module(monkeypatch)
+    _rec(tmp_path, "seg_1", "20261218_192033_500000", 2.72, "架空の声そのいちです一二三")
+    app = mod.App(tmp_path, mod.untaken(tmp_path, LOG), "tok")
+    server = mod.Server(("127.0.0.1", 0), mod._handler(app))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_port
+
+        def ask(method, path, body=None, headers=None):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request(method, path, body=body, headers=headers or {})
+            r = c.getresponse()
+            data = r.read()
+            c.close()
+            return r, data
+
+        r, data = ask("GET", "/a/seg_1?t=tok", headers={"Range": "bytes=0-3"})
+        assert (r.status, data, r.getheader("Content-Range")) == (206, b"RIFF", "bytes 0-3/12")
+        r, _ = ask("GET", "/a/seg_1?t=wrong")
+        assert r.status == 404
+        form = urlencode({"r": "seg_1", "c": "呼んだ"})
+        r, _ = ask(
+            "POST",
+            "/label?t=tok",
+            body=form,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        assert r.status == 303
+        assert WakeLabelStore(db.conn()).labels() == {"seg_1": "呼んだ"}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_the_page_escapes_family_words(monkeypatch):
     mod = _page_module(monkeypatch)
     assert "&lt;b&gt;" in mod.render_text("<b>パパ</b>") and "<b>" not in mod.render_text(
         "<b>パパ</b>"
     )
-
-
-def test_only_voice_gates_count_and_the_line_before_wins(monkeypatch, tmp_path):
-    """**拾わない側**：声を受けたあと、同じ字数の完了を捨てた行が出ても、その声は捨てた声にしない。
-    **結ぶ側**：録音の 0.2 秒前の行と 0.8 秒後の行が同じ字数なら、前の行と結ぶ。**尽きた側**：番の終わりが無いままログが尽きたら
-    扱い不明。"""
-    mod = _page_module(monkeypatch)
-    log = [
-        "2026-12-18 20:00:00,000 [v0] [INFO] x: STT: 書き起こした（5 字・0.5 秒・音声 1.0 秒）\n",
-        "2026-12-18 20:00:00,500 [v0] [INFO] x: event-loop 意図の無い完了を捨てる：5 字\n",
-        "2026-12-18 20:00:01,000 [v0] [INFO] x: GUI turn end (duration=1.0s)\n",
-        "2026-12-18 20:00:10,000 [v0] [INFO] x: STT: 書き起こした（5 字・0.5 秒・音声 1.0 秒）\n",
-        "2026-12-18 20:00:10,100 [v0] [INFO] x: GUI turn end (duration=0.1s)\n",
-        "2026-12-18 20:00:11,000 [v0] [INFO] x: STT: 書き起こした（5 字・0.5 秒・音声 1.0 秒）\n",
-        "2026-12-18 20:00:11,100 [v0] [INFO] x: event-loop 窓の外の入力なので捨てる：5 字\n",
-        "2026-12-18 20:00:11,200 [v0] [INFO] x: GUI turn end (duration=0.1s)\n",
-        "2026-12-18 20:00:30,000 [v0] [INFO] x: STT: 書き起こした（5 字・0.5 秒・音声 1.0 秒）\n",
-    ]
-    _rec(tmp_path, "seg_a", "20261218_200000_200000", 1.0, "あいうえお")
-    _rec(tmp_path, "seg_b", "20261218_200010_200000", 1.0, "あいうえお")
-    _rec(tmp_path, "seg_c", "20261218_200030_200000", 1.0, "あいうえお")
-    assert [(r.name, r.fate) for r in mod.untaken(tmp_path, log)] == [("seg_c", "扱い不明")]

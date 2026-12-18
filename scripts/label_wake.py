@@ -54,16 +54,19 @@ DB_LOCK = threading.Lock()
 Server = ThreadingHTTPServer
 
 _STT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}) .*STT: 書き起こした（(\d+) 字")
-#: 聞こえた声を受けなかった門のログの書き出し（`loop/event_loop.py` の、声を捨てる・受けない行）。完了や道具の呼び出しを
-#: 捨てる行は声の扱いではないので拾わない。
-_DROP = re.compile(
-    r"event-loop (窓の外の入力なので|タイマーで耳が閉じているので|考えているあいだの声なので|耳の入口が「[^」]*」なので"
-    r"|知らない声なので|名前の繰り返しなので|話しているあいだに始まった家族でない声なので|パジュ宛てでないので"
-    r"|家族を呼んだ言葉なので)"
-)
-_CHARS = re.compile(r"(\d+) 字")
-#: 字数を出さない門（その声の番の中の行なので、字数を比べずに拾う）。
+#: 聞こえた声を受けなかった行（`loop/event_loop.py` の、声を捨てる、受けない、パジュ宛てでないとする行）。門の名前を一つずつ
+#: 並べると漏れる（仮の呼びかけの続き、など）ので、言い回しで広く拾い、声の扱いでない行（完了、道具の呼び出し）だけを除く。
+_DROP = re.compile(r"event-loop (.*?(?:捨てる|捨てた|受けない|パジュ宛てでない))")
+_NOT_VOICE = ("完了", "道具")
+#: 字数を出さない、声を受けなかった行（番の中にあれば、その番の声の行と見る）。ほかの字数の無い行（知らせ損ね、出どころの
+#: 食い違いなど）は声の扱いでないことがあるので拾わない。
 _NO_COUNT = ("知らない声なので",)
+#: 番が付かないまま、この秒数よりあとまでログが続いたら、番が始まらなかった声とする。
+NO_TURN_AFTER_SEC = 30.0
+_CHARS = re.compile(r"(\d+) 字")
+#: 番が始まった印（書き起こしが GUI へ積まれ、イベントループが受け取った）。字数で同じ声と見る。
+_TURN = re.compile(r"GUI turn start \(user_input=(\d+) chars")
+NO_TURN = "番が始まらなかった"
 
 
 @dataclass(frozen=True)
@@ -80,18 +83,47 @@ def render_text(text: str) -> str:
     return html.escape(text)
 
 
-def _fate(lines: "list[str]", i: int, chars: int) -> str:
-    """書き起こしの行のあと、その声の番の終わり（番の終わりか次の書き起こし）までに、同じ字数の声を受けなかった門の行があれば
-    その理由、無ければ受けた。番の終わりも次の書き起こしも無いままログが尽きたら（番がまだ続いている、ログが切れた）`UNKNOWN`。"""
-    for line in lines[i + 1 :]:
-        m = _DROP.search(line)
-        if m:
-            c = _CHARS.search(line, m.end())
-            if (c and int(c.group(1)) == chars) or (not c and m.group(1) in _NO_COUNT):
-                return m.group(1)
-        if "GUI turn end" in line or _STT.match(line):
-            return TAKEN
-    return UNKNOWN
+def _fates(lines: "list[str]") -> "dict[int, str]":
+    """ログを頭から 1 回通し、書き起こしの行（行の番号）ごとに扱いを決める。
+
+    番が始まる（`GUI turn start`）たびに、同じ字数でまだ番の付いていない書き起こしのうち、いちばん古いものにその番を結ぶ（声は
+    来た順に番になる。前の番のあいだに待たされた声や、返事に重ねた声を取り違えないため）。番の中に、その声を受けなかった行
+    （字数が同じ。字数を出さない行は `_NO_COUNT` だけ）があればその文、無いまま番が終われば `TAKEN`。番が付かないまま
+    `NO_TURN_AFTER_SEC` 秒よりあとまでログが続けば `NO_TURN`。それ以外（番の途中でログが尽きた）は持たない（呼び手が
+    `UNKNOWN` にする）。"""
+    out: "dict[int, str]" = {}
+    waiting: "list[tuple[int, int]]" = []  # (行の番号, 字数)、来た順
+    cur: "tuple[int, int] | None" = None
+    for idx, line in enumerate(lines):
+        if m := _STT.match(line):
+            waiting.append((idx, int(m.group(2))))
+            continue
+        if t := _TURN.search(line):
+            n = int(t.group(1))
+            hit = next((w for w in waiting if w[1] == n), None)
+            if hit:
+                waiting.remove(hit)
+            cur = hit  # 字数の合う声が無ければキーボードの入力などで、どの声の番でもない
+            continue
+        if cur is None:
+            continue
+        d = _DROP.search(line)
+        if d and cur[0] not in out and not any(w in d.group(1) for w in _NOT_VOICE):
+            c = _CHARS.search(line, d.start())
+            if (c and int(c.group(1)) == cur[1]) or (
+                not c and any(w in d.group(1) for w in _NO_COUNT)
+            ):
+                out[cur[0]] = d.group(1)
+        if "GUI turn end" in line:
+            out.setdefault(cur[0], TAKEN)
+            cur = None
+    if lines:
+        last = datetime.strptime(lines[-1][:23], "%Y-%m-%d %H:%M:%S,%f")
+        for idx, _ in waiting:
+            at = datetime.strptime(lines[idx][:23], "%Y-%m-%d %H:%M:%S,%f")
+            if (last - at).total_seconds() > NO_TURN_AFTER_SEC:
+                out[idx] = NO_TURN
+    return out
 
 
 def untaken(folder: Path, log_lines: "list[str]") -> "list[Rec]":
@@ -103,6 +135,7 @@ def untaken(folder: Path, log_lines: "list[str]") -> "list[Rec]":
         for i, line in enumerate(lines)
         if (m := _STT.match(line))
     ]
+    fates = _fates(lines)
     out: "list[Rec]" = []
     for f in sorted(folder.glob("*.json")):
         try:
@@ -120,7 +153,7 @@ def untaken(folder: Path, log_lines: "list[str]") -> "list[Rec]":
         ]
         # 録音より前の行を先に、そのなかでいちばん近い行（録音は書き起こしのあとに残る）。
         near.sort(key=lambda d: (d[0].total_seconds() < 0, abs(d[0].total_seconds())))
-        fate = _fate(lines, near[0][1], len(text)) if text and near else UNKNOWN
+        fate = fates.get(near[0][1], UNKNOWN) if text and near else UNKNOWN
         if fate != TAKEN and (folder / f"{f.stem}.wav").exists():
             out.append(Rec(f.stem, at, seconds, text, fate))
     out.sort(key=lambda r: r.at, reverse=True)
@@ -194,10 +227,27 @@ def _handler(app: App):
             return True
 
         def _send(self, body: bytes, kind: str) -> None:
+            """返す。部分の求め（`Range: bytes=a-b`）には 206 で応える（iPhone の Safari は、録音を部分の求めでしか再生しない）。"""
+            status, total, head = 200, len(body), {}
+            r = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if r and total and (r.group(1) or r.group(2)):
+                if r.group(1):
+                    a = int(r.group(1))
+                    b = min(int(r.group(2)), total - 1) if r.group(2) else total - 1
+                else:
+                    a, b = max(0, total - int(r.group(2))), total - 1
+                if a > b or a >= total:
+                    self.send_error(416)
+                    return
+                status, body = 206, body[a : b + 1]
+                head["Content-Range"] = f"bytes {a}-{b}/{total}"
             try:
-                self.send_response(200)
+                self.send_response(status)
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Accept-Ranges", "bytes")
+                for k, v in head.items():
+                    self.send_header(k, v)
                 self.end_headers()
                 self.wfile.write(body)
             except OSError:
@@ -230,9 +280,10 @@ def _handler(app: App):
 
         def do_POST(self) -> None:  # noqa: N802
             u = urlparse(self.path)
-            if not self._ok(parse_qs(u.query)) or u.path != "/label":
-                if u.path != "/label":
-                    self.send_error(404)
+            if u.path != "/label":
+                self.send_error(404)
+                return
+            if not self._ok(parse_qs(u.query)):
                 return
             n = int(self.headers.get("Content-Length") or 0)
             form = parse_qs(self.rfile.read(n).decode("utf-8"))
@@ -267,11 +318,11 @@ def _tailscale() -> "tuple[str, str]":
     return ip, str(st.get("Self", {}).get("DNSName", "")).rstrip(".")
 
 
-def _log_lines() -> "list[str]":
+def _log_lines(folder: Path) -> "list[str]":
     """録音のある日のログの行（いまのログと退避されたログ）。同じ行が 2 つのファイルにあっても 1 つにし、ファイルの順を保つ。"""
     # 録音の日の前後の日も読む（日をまたぐ声の行が、次の日・前の日の行になる）。
     days: set[str] = set()
-    for f in AUDIO_DIR.glob("seg_*.json"):
+    for f in folder.glob("seg_*.json"):
         d = datetime.strptime(f.name[4:12], "%Y%m%d")
         days |= {(d + timedelta(days=k)).strftime("%Y%m%d") for k in (-1, 0, 1)}
     files = [Path(p) for p in glob.glob(str(LOG_DIR / "logs" / "app.*.log"))] + [
@@ -290,17 +341,20 @@ def _log_lines() -> "list[str]":
 
 def main() -> int:
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
-    recs = untaken(AUDIO_DIR, _log_lines())
-    # 並べる録音を写す（a3 は新しい録音を残すたびに古いものを消す・見直しの指摘）。写せなかった録音は並べない。
+    # 並べる録音を写しの置き場へ足し、写しから並べる（a3 は新しい録音を残すたびに古いものを消すので、付けているあいだも、
+    # 立ち上げ直したあとも一覧が欠けないように）。受けた声は写さない。写しは使い終えたら a3 と一緒に手で消す（課題8 出-eh）。
     COPY_DIR.mkdir(parents=True, exist_ok=True)
-    kept = []
-    for r in recs:
+    for r in untaken(AUDIO_DIR, _log_lines(AUDIO_DIR)):
+        j, w = AUDIO_DIR / f"{r.name}.json", AUDIO_DIR / f"{r.name}.wav"
         try:
-            shutil.copy2(AUDIO_DIR / f"{r.name}.wav", COPY_DIR / f"{r.name}.wav")
-            kept.append(r)
+            if not (
+                COPY_DIR / j.name
+            ).exists():  # 録音を先に、その説明を後に写す（説明があれば録音もある）
+                shutil.copy2(w, COPY_DIR / w.name)
+                shutil.copy2(j, COPY_DIR / j.name)
         except OSError:
-            continue
-    recs = kept
+            continue  # 写しているあいだに消えた録音
+    recs = untaken(COPY_DIR, _log_lines(COPY_DIR))
     ip, name = _tailscale()
     token = secrets.token_urlsafe(16)
     server = Server((ip, PORT), _handler(App(COPY_DIR, recs, token)))
