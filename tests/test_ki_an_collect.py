@@ -348,3 +348,79 @@ def test_the_owner_can_confirm_an_automatic_gold(db):
     assert [src for _, src in s.golds_of(q)] == ["本人"]
     assert s.add(q, gold, viewpoint=PAPA, source="自動") is False
     assert [src for _, src in s.golds_of(q)] == ["本人"]
+
+
+def _label_module(monkeypatch):
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    monkeypatch.setenv("HOLD_MIGRATIONS", "")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    spec = importlib.util.spec_from_file_location(
+        "label_ki_an", Path(__file__).parent.parent / "scripts" / "label_ki_an.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_label_page_writes_and_removes_through_its_handler(db, monkeypatch):
+    """ページの受け手ごと、書く道を通す。「これが正解」で本人の組が入り、「外す」で消える。**反証の側**：違う合言葉では
+    何も書かない。"""
+    import http.client
+    import threading
+    from urllib.parse import urlencode
+
+    from familiar_agent.store.recall_eval import Record
+
+    mod = _label_module(monkeypatch)
+    conn = db.conn()
+    gold = _obs(conn, "前の話", T0)
+    query = _obs(conn, "覚えてないの？", T0 + timedelta(days=1))
+    app = mod.App([Record(query, T0 + timedelta(days=1), "覚えてないの？")], "tok")
+    server = mod.Server(("127.0.0.1", 0), mod._handler(app))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def post(path: str, token: str) -> int:
+        c = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        body = urlencode({"i": "0", "g": gold, "w": ""})
+        c.request(
+            "POST", f"{path}?t={token}", body, {"Content-Type": "application/x-www-form-urlencoded"}
+        )
+        status = c.getresponse().status
+        c.close()
+        return status
+
+    try:
+        assert post("/pick", "wrong") == 404
+        assert _count(db) == 0
+        assert post("/pick", "tok") == 303
+        assert [src for _, src in _store(db).golds_of(query)] == ["本人"]
+        assert post("/remove", "tok") == 303
+        assert _count(db) == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_silent_connection_does_not_hold_the_next_request(monkeypatch):
+    """ブラウザが先に開いて黙っている接続があっても、次の頼みに答える（頼みごとをスレッドで受ける・見直しの指摘）。
+    **反証の側**：1 本ずつ答える作りなら、黙った接続のあいだ次の頼みが待たされ、時間切れで落ちる。"""
+    import http.client
+    import socket
+    import threading
+
+    mod = _label_module(monkeypatch)
+    server = mod.Server(("127.0.0.1", 0), mod._handler(mod.App([], "tok")))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    idle = socket.create_connection(("127.0.0.1", server.server_port))
+    try:
+        c = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+        c.request("GET", "/?t=wrong")
+        assert c.getresponse().status == 404
+        c.close()
+    finally:
+        idle.close()
+        server.shutdown()
+        server.server_close()

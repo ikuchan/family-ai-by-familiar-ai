@@ -22,8 +22,9 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -45,6 +46,10 @@ SINCE = "2026-06-01"
 #: 候補の本文を並べる長さ。
 ROW_CHARS = 240
 CONCURRENCY = 4
+#: 頼みごとはスレッドで受け、黙った接続があっても次の頼みを待たせない。DB を触るところは、この鍵で 1 本ずつにする
+#: （接続は 1 本を共有し、頼みごとの終わりに巻き戻すので、並べるとぶつかる・見直しの指摘）。
+DB_LOCK = threading.Lock()
+Server = ThreadingHTTPServer
 
 
 def render_row(text: str, *, extra: str = "") -> str:
@@ -186,32 +191,44 @@ def _handler(app: App):
             return True
 
         def _send(self, body: bytes) -> None:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(body)
+            """作ったページを送る。送る途中で切れたら（スマホの回線など）、エラーのページを書き足さずに閉じる。"""
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(body)
+            except OSError:
+                logging.warning("記-an のページ：送る途中で接続が切れた")
+                self.close_connection = True
+
+        def _build(self, u, q) -> "bytes | int":
+            """ページを作る（DB を触るので鍵の中で）。作れないときは返す番号。"""
+            with DB_LOCK:
+                try:
+                    if u.path == "/":
+                        return app.index()
+                    if u.path.startswith("/q/"):
+                        i = int(u.path[3:])
+                        if not 0 <= i < len(app.hits):
+                            return 404
+                        return app.query(i, q.get("w", [""])[0])
+                    return 404
+                except Exception:  # noqa: BLE001
+                    logging.exception("記-an のページを作れなかった")
+                    return 500
+                finally:
+                    app.close()
 
         def do_GET(self) -> None:  # noqa: N802
             u = urlparse(self.path)
             q = parse_qs(u.query)
             if not self._ok(q):
                 return
-            try:
-                if u.path == "/":
-                    self._send(app.index())
-                elif u.path.startswith("/q/"):
-                    i = int(u.path[3:])
-                    if not 0 <= i < len(app.hits):
-                        self.send_error(404)
-                        return
-                    self._send(app.query(i, q.get("w", [""])[0]))
-                else:
-                    self.send_error(404)
-            except Exception:  # noqa: BLE001
-                logging.exception("記-an のページを作れなかった")
-                self.send_error(500)
-            finally:
-                app.close()
+            got = self._build(u, q)
+            if isinstance(got, int):
+                self.send_error(got)
+            else:
+                self._send(got)
 
         def do_POST(self) -> None:  # noqa: N802
             u = urlparse(self.path)
@@ -223,18 +240,20 @@ def _handler(app: App):
                 i = int(form["i"][0])
                 if not 0 <= i < len(app.hits):
                     raise ValueError("問いの番号が範囲の外")
-                if u.path == "/pick":
-                    app.pick(i, form["g"][0])
-                elif u.path == "/remove":
-                    app.remove(i, form["g"][0])
-                else:
-                    raise ValueError("知らない操作")
+                with DB_LOCK:
+                    try:
+                        if u.path == "/pick":
+                            app.pick(i, form["g"][0])
+                        elif u.path == "/remove":
+                            app.remove(i, form["g"][0])
+                        else:
+                            raise ValueError("知らない操作")
+                    finally:
+                        app.close()
             except Exception:  # noqa: BLE001
                 logging.exception("記-an の正解を書けなかった")
                 self.send_error(400)
                 return
-            finally:
-                app.close()
             w = form.get("w", [""])[0]
             self.send_response(303)
             self.send_header("Location", f"/q/{i}?t={app.token}&w={quote(w)}")
@@ -268,7 +287,7 @@ def main() -> int:
     App.close()
     ip, name = _tailscale()
     token = secrets.token_urlsafe(16)
-    server = HTTPServer((ip, PORT), _handler(App(hits, token)))
+    server = Server((ip, PORT), _handler(App(hits, token)))
     print(
         f"指摘の言葉 {len(hits)} 件。スマホで開く：http://{name}:{server.server_port}/?t={token}",
         flush=True,
