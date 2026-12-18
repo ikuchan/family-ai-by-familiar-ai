@@ -27,10 +27,15 @@ NOT_TO_PAJU = "パジュ宛てでない"
 #: 10/23〜10/24 の記録で、本物の返事 0.84〜0.95・しりとりの一語 0.35〜0.42、テレビと崩れた声の多くが 0.05〜0.29
 #: （`計測_設定値根拠台帳` §64）。本番は直近 3 往復しか渡さない（環-ar で全部渡す）。
 ADDRESSEE_ROBOT_MIN = 0.3
-#: Gemini Decision 2 が答えたときの宛先の線（環-bi B1）。Gemini は家族どうしの言葉を 0.3 のすぐ下に集め、0.3 だと名前の
-#: 無い頼みを 16 回中 8 回聞き逃した。0.10 なら作った会話 44 個×2 回で口をはさむ 0・聞き逃し Jev より少ない（課題8 環-bi）。
-#: 測ったのは窓の中の名前の無い声（`_between_family`）だけなので、そこだけが渡す。
-ADDRESSEE_ROBOT_MIN_GEMINI = 0.10
+#: 窓の中の名前の無い声で、答えたモデルごとに使う宛先の線（環-bi。モデル名の頭 → 線）。測ったのはこの道
+#: （`_between_family`）だけなので、そこだけが渡す。どれにも当たらないモデルは `ADDRESSEE_ROBOT_MIN`。
+#: - Gemini Decision 2：家族どうしの言葉を 0.3 のすぐ下に集め、0.3 だと名前の無い頼みを 16 回中 8 回聞き逃した。0.10 なら
+#:   作った会話 44 個×2 回で口をはさむ 0（2026-12-17）。
+#: - Jev 1.16：同じ 44 個×2 回で、0.3 だと口をはさむ 8・聞き逃し 2、0.5 だと 2・2（2026-12-18・仮（本人の確認待ち））。
+WINDOW_LINES: "tuple[tuple[str, float], ...]" = (("gemini", 0.10), ("jev-1.16", 0.5))
+#: タイマーの決まりが効いているときの窓の中の声に使う線。Jev 1.16 の 0.5 はこの道で測っていないので、1.16 は 0.3 のまま
+#: （0.3〜0.5 のタイマーへの問いを落とさないため・見直しの指摘 2026-12-18）。Gemini の 0.10 は前から同じ場面として渡していた。
+WINDOW_LINES_TIMER: "tuple[tuple[str, float], ...]" = (("gemini", 0.10),)
 
 #: 考え直すか（§2.2.3・§2.4）。
 RETHINK = "考え直す"
@@ -241,7 +246,7 @@ async def judge_entrance(
     timer: bool,
     min_conf: float,
     drop_unanswered: bool = False,
-    gemini_line: float = ADDRESSEE_ROBOT_MIN,
+    window_lines: "tuple[tuple[str, float], ...]" = (),
 ) -> EntranceVerdict:
     """入口で要る問い（宛先・タイマーへの問い）を **1 回で** 聞く（ウの 3 の改め・2026-11-14・本人の決定）。
 
@@ -276,7 +281,7 @@ async def judge_entrance(
     answer = await _ask(client, state, questions)
     to_paju: "str | None" = None
     if addressee:
-        to_paju = _to_paju(answer, drop_unanswered=drop_unanswered, gemini_line=gemini_line)
+        to_paju = _to_paju(answer, drop_unanswered=drop_unanswered, window_lines=window_lines)
     timer_question: "bool | None" = None
     if timer:
         timer_question = picked(answer, "timer", min_conf) == TIMER_QUESTION
@@ -284,8 +289,10 @@ async def judge_entrance(
     return EntranceVerdict(to_paju=to_paju, timer_question=timer_question)
 
 
-def _to_paju(answer, *, drop_unanswered: bool, gemini_line: float = ADDRESSEE_ROBOT_MIN) -> str:
-    """宛先の答えを読む（`judge_entrance`）。`gemini_line` は Gemini が答えたときの線（呼び手が場面で選ぶ）。"""
+def _to_paju(
+    answer, *, drop_unanswered: bool, window_lines: "tuple[tuple[str, float], ...]" = ()
+) -> str:
+    """宛先の答えを読む（`judge_entrance`）。`window_lines` は答えたモデルごとの線（呼び手が場面で選ぶ・`WINDOW_LINES`）。"""
     got = (getattr(answer, "answers", None) or {}).get("to_whom") or {}
     probs = dict(got.get("probabilities") or {})
     if not probs and got.get("choice"):
@@ -296,11 +303,14 @@ def _to_paju(answer, *, drop_unanswered: bool, gemini_line: float = ADDRESSEE_RO
         logger.info("Jev 判定 宛先：答えなし（%s）", verdict)
         return verdict
     robot = float(probs.get("robot", 0.0) or 0.0)
-    # 線は実際に答えたモデルで選ぶ（Gemini から Jev に倒れた答えを Gemini の線で読むと、口をはさむ・環-bi）。Gemini の線は
-    # 呼び手が渡す。0.10 を測ったのは窓の中の名前の無い声だけなので、ほかの道（1 字違いの名前・仮の呼びかけの続き・窓の中の
-    # 操作の言葉）は既定の 0.3 のまま（見直しの指摘）。
-    gemini = str(getattr(answer, "model", "") or "").startswith("gemini")
-    line = gemini_line if gemini else ADDRESSEE_ROBOT_MIN
+    # 線は実際に答えたモデルで選ぶ（Gemini から Jev に倒れた答えを Gemini の線で読むと、口をはさむ・環-bi）。線を測ったのは
+    # 窓の中の名前の無い声だけなので、ほかの道（1 字違いの名前・仮の呼びかけの続き・窓の中の操作の言葉）は何も渡さず 0.3。
+    model = str(getattr(answer, "model", "") or "")
+    if window_lines and not model:
+        logger.warning(
+            "Jev 判定 宛先：答えたモデルの名前が無いので、線 %.2f で読む", ADDRESSEE_ROBOT_MIN
+        )
+    line = next((v for head, v in window_lines if model.startswith(head)), ADDRESSEE_ROBOT_MIN)
     verdict = TO_PAJU if robot >= line else NOT_TO_PAJU
     logger.info(
         "Jev 判定 宛先：%s（ロボット宛て %.2f・線 %.2f・%s・%s）",
@@ -322,7 +332,7 @@ async def judge_addressee(
     names: "list[str]",
     voice: str,
     drop_unanswered: bool = False,
-    gemini_line: float = ADDRESSEE_ROBOT_MIN,
+    window_lines: "tuple[tuple[str, float], ...]" = (),
 ) -> str:
     """窓の中の名前の無い声が、パジュ宛てか（§2.2.3・出-db 段 C）。宛先だけを聞く `judge_entrance`。"""
     got = await judge_entrance(
@@ -336,7 +346,7 @@ async def judge_addressee(
         timer=False,
         min_conf=0.0,
         drop_unanswered=drop_unanswered,
-        gemini_line=gemini_line,
+        window_lines=window_lines,
     )
     assert got.to_paju is not None
     return got.to_paju

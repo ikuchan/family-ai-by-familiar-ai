@@ -153,23 +153,30 @@ def _entrance_answer(robot: float, model: str) -> JevAnswer:
 
 
 def test_the_addressee_line_follows_the_model_that_answered():
-    """Gemini は家族どうしの言葉を 0.3 のすぐ下に集める（環-bi B1）ので線は 0.10。Jev に倒れた答えは Jev の線 0.3 で読む。"""
-    from familiar_agent.core.jev_judges import (
-        ADDRESSEE_ROBOT_MIN_GEMINI,
-        NOT_TO_PAJU,
-        TO_PAJU,
-        _to_paju,
-    )
+    """窓の中の名前の無い声の線は、答えたモデルで選ぶ（環-bi）。Gemini は 0.10、Jev 1.16 は 0.5（作った 44 場面で口をはさむ
+    8→2・2026-12-18）、それ以外（Jev 1.14 など）は 0.3。**反証の側**：線を渡さない道は、どのモデルでも 0.3。"""
+    from familiar_agent.core.jev_judges import NOT_TO_PAJU, TO_PAJU, WINDOW_LINES, _to_paju
 
     def read(robot: float, model: str, **kw) -> str:
         return _to_paju(_entrance_answer(robot, model), drop_unanswered=False, **kw)
 
-    g = {"gemini_line": ADDRESSEE_ROBOT_MIN_GEMINI}
+    g = {"window_lines": WINDOW_LINES}
     assert read(0.15, "gemini-decision-2", **g) == TO_PAJU
     assert read(0.05, "gemini-decision-2", **g) == NOT_TO_PAJU
+    assert read(0.40, "jev-1.16.0", **g) == NOT_TO_PAJU
+    assert read(0.55, "jev-1.16.0", **g) == TO_PAJU
+    assert read(0.40, "jev-1.14.0", **g) == TO_PAJU
     assert read(0.15, "jev-1.14.0", **g) == NOT_TO_PAJU
-    # 線を渡さない道（1 字違いの名前・仮の呼びかけの続き・窓の中の操作の言葉）は、Gemini の答えでも 0.3（見直しの指摘）
+    # 線を渡さない道（1 字違いの名前・仮の呼びかけの続き・窓の中の操作の言葉）は、どのモデルでも 0.3（見直しの指摘）
     assert read(0.15, "gemini-decision-2") == NOT_TO_PAJU
+    assert read(0.40, "jev-1.16.0") == TO_PAJU
+    # タイマーの決まりの道は 1.16 の線を測っていないので 0.3（見直しの指摘）
+    from familiar_agent.core.jev_judges import WINDOW_LINES_TIMER
+
+    assert read(0.40, "jev-1.16.0", window_lines=WINDOW_LINES_TIMER) == TO_PAJU
+    assert read(0.15, "gemini-decision-2", window_lines=WINDOW_LINES_TIMER) == TO_PAJU
+    # 答えにモデル名が無ければ 0.3 で読む（警告をログに出す）
+    assert read(0.40, "", **g) == TO_PAJU
 
 
 def test_the_promise_question_for_gemini_says_the_robot_does_nothing_after():
