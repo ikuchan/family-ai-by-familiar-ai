@@ -19,14 +19,14 @@
 | 番号 | 決定 | 状態 |
 |---|---|---|
 | (1) | 問いと正解の置き場は、本番 DB の新しい表にする。発話の本文は写さず、記録の番号だけを置く（案 B） | 本人の決定（2026-12-18「Bで」） |
-| (2) | 表の形（§3） | 本人の承認待ち（マイグレーションを置く前） |
+| (2) | 表の形（§3）。名前で、試験用のデータであることと課題 記-an に紐づくことが分かるようにする（`testdata_ki_an_recall_eval`、表の注記にも書く） | 本人の承認（2026-12-18・マイグレーション 086） |
 | (3) | 問いの集め方は、家で思い出せなかった場面を機械が拾い、正解の候補を Jev に選ばせて、出どころを「自動」と書く。本人が直したものは「本人」と書く | 仮（本人の確認待ち） |
 | (4) | 評価は、`scripts/` の道具が本番 DB を読み取りだけで開いて回す。表へ書くのは、問いを足す道具だけで、パジュを止めてから回す | 仮（本人の確認待ち） |
 
 ## 3. 表の形
 
 ```sql
-CREATE TABLE IF NOT EXISTS recall_eval_cases (
+CREATE TABLE IF NOT EXISTS testdata_ki_an_recall_eval (
     id         bigserial PRIMARY KEY,
     query_id   text NOT NULL,          -- 問い：家族の発話の記録（observations.id）
     gold_id    text NOT NULL,          -- 正解：思い出すべきだった記録（observations.id）
@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS recall_eval_cases (
     created_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (query_id, gold_id)
 );
+COMMENT ON TABLE testdata_ki_an_recall_eval IS
+  '課題 記-an の想起の評価に使う試験用データ。パジュの動きは読まない（設計方針_想起を測る評価）';
 ```
 
 本文を写さないので、問いや正解の記録が隠れたり畳まれたりしたら、その組は評価から外す（外した件数を出す）。
