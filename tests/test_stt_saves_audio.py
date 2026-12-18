@@ -109,7 +109,7 @@ def test_the_collection_keeps_500(monkeypatch):
     monkeypatch.delenv("STT_SAVE_AUDIO_UNTIL", raising=False)
     cfg = STTConfig()
     assert (cfg.save_audio_until, cfg.save_audio_collect_max, cfg.save_audio_max) == (
-        "2026-12-20",
+        "2026-12-27",
         500,
         20,
     )

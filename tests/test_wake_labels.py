@@ -270,3 +270,20 @@ def test_the_page_escapes_family_words(monkeypatch):
     assert "&lt;b&gt;" in mod.render_text("<b>パパ</b>") and "<b>" not in mod.render_text(
         "<b>パパ</b>"
     )
+
+
+def test_only_recordings_after_five_quiet_minutes_are_listed(monkeypatch):
+    """直前の録音から 5 分以上あいた録音だけ。最初の録音は前が分からないので入れない。**反証の側**：4 分 59 秒は入れない。"""
+    mod = _page_module(monkeypatch)
+    t0 = datetime(2026, 12, 18, 20, 0, 0)
+    from datetime import timedelta
+
+    times = [
+        ("a", t0),
+        ("b", t0 + timedelta(seconds=4)),
+        ("c", t0 + timedelta(seconds=4 + 299)),
+        ("d", t0 + timedelta(seconds=4 + 299 + 300)),
+    ]
+    assert mod.quiet(times, 300.0) == {"d"}
+    # 直前の録音とのあいだにパジュが起動していたら、起動したあとの最初の音なので入れない（集める側も残さない）。
+    assert mod.quiet(times, 300.0, [t0 + timedelta(seconds=400)]) == set()

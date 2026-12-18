@@ -49,6 +49,8 @@ COPY_DIR = Path("~/.cache/familiar-ai/stt_audio/eh_labels").expanduser()
 MATCH_BEFORE_SEC = 10.0
 MATCH_AFTER_SEC = 1.0
 UNKNOWN = "扱い不明"
+#: 並べる録音の、直前の録音からの間（秒）。集めるときの `STTConfig.save_audio_quiet_sec` と同じ 5 分。
+QUIET_SEC = 300.0
 TAKEN = "受けた"
 DB_LOCK = threading.Lock()
 Server = ThreadingHTTPServer
@@ -158,6 +160,49 @@ def untaken(folder: Path, log_lines: "list[str]") -> "list[Rec]":
             out.append(Rec(f.stem, at, seconds, text, fate))
     out.sort(key=lambda r: r.at, reverse=True)
     return out
+
+
+def quiet(
+    folder_times: "list[tuple[str, datetime]]", sec: float, starts: "list[datetime] | None" = None
+) -> "set[str]":
+    """直前の録音から `sec` 秒以上あいた録音の名前（出-eh・2026-12-19 本人「直近五分以内に録音してたら、記録取らない」を、
+    いまある録音にも当てる）。集める側（`local_stt._write`）の決まりに合わせて、次の録音は入れない。
+
+    - 最初の録音（前が分からない）。
+    - 直前の録音とのあいだにパジュが起動した録音（起動したあとの最初の音は、集める側では残さない）。
+
+    `folder_times` は a3 の録音だけを渡す（a3 は、集めているあいだの区切りの音をすべて残すか、5 分あいた声だけを残すので、間が
+    正しく測れる。写しの置き場は受けた声を写さないので、混ぜると間が長く見える・見直しの指摘）。"""
+    times = sorted(folder_times, key=lambda x: x[1])
+    boots = sorted(starts or [])
+    return {
+        name
+        for (_, prev), (name, at) in zip(times, times[1:])
+        if (at - prev).total_seconds() >= sec and not any(prev < b <= at for b in boots)
+    }
+
+
+def _starts(lines: "list[str]") -> "list[datetime]":
+    """パジュが起動した時刻（ログの「familiar-ai v… starting」の行）。"""
+    out = []
+    for line in lines:
+        if "familiar_agent.main: familiar-ai v" in line and line.rstrip().endswith("starting"):
+            try:
+                out.append(datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S,%f"))
+            except ValueError:
+                continue
+    return out
+
+
+def _times(*folders: Path) -> "list[tuple[str, datetime]]":
+    out: "dict[str, datetime]" = {}
+    for folder in folders:
+        for f in folder.glob("seg_*.json"):
+            try:
+                out[f.stem] = datetime.strptime(f.stem[4:], "%Y%m%d_%H%M%S_%f")
+            except ValueError:
+                continue
+    return list(out.items())
 
 
 class App:
@@ -355,6 +400,14 @@ def main() -> int:
         except OSError:
             continue  # 写しているあいだに消えた録音
     recs = untaken(COPY_DIR, _log_lines(COPY_DIR))
+    # 並べるのは、直前の録音から 5 分以上あいて、まだ判定の無い録音だけ（2026-12-19 本人「出し直して」）。
+    calm = quiet(_times(AUDIO_DIR), QUIET_SEC, _starts(_log_lines(AUDIO_DIR)))
+    with DB_LOCK:
+        try:
+            done = App.store().labels()
+        finally:
+            get_db().conn().rollback()
+    recs = [r for r in recs if r.name in calm and r.name not in done]
     ip, name = _tailscale()
     token = secrets.token_urlsafe(16)
     server = Server((ip, PORT), _handler(App(COPY_DIR, recs, token)))
