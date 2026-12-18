@@ -17,7 +17,7 @@ from cl_channel import server as chan  # noqa: E402
 
 from familiar_agent.core import cl_requests as cr  # noqa: E402
 from familiar_agent.core.football_watch import WATCH_MARK  # noqa: E402
-from familiar_agent.tools.ask_cl import AskClTool, NO_CL, NO_SPEAKER  # noqa: E402
+from familiar_agent.tools.ask_cl import NO_CL, NO_SPEAKER, TOOL_DEF, AskClTool  # noqa: E402
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 
@@ -257,3 +257,12 @@ def test_ask_cl_runs_only_on_a_family_turn():
     selfish, family = asyncio.run(both())
     assert selfish.failed and tool.call.await_count == 1
     assert not family.failed
+
+
+def test_details_are_asked_again_from_cl():
+    """答えは要点だけで来るので、家族が詳しく聞きたがったら、主LLM が前の頼みと答えを添えて cl に頼み直す。
+
+    cl は起動し直すと前の頼みを覚えていないので、覚えている前提にしない（見直しの指摘）。
+    """
+    said = TOOL_DEF["description"]
+    assert "詳しく" in said and "書き添えて" in said

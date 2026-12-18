@@ -225,3 +225,12 @@ def test_the_socket_takes_asks_and_hands_back_replies(tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_the_answer_is_asked_short_with_details_on_request():
+    """答えは声で聞くので、要点だけを 60 字くらいで返させる。詳しくは聞き直されたときに返させる（2026-12-18 本人「返信もめちゃくちゃ長いと聞けない」）。"""
+    said = srv.INSTRUCTIONS
+    assert "話し言葉で 60 字くらいまで" in said
+    assert (
+        "詳しく" in said and "200 字くらい" in said
+    )  # 詳しくの答えも声で聞くので長さを決める（見直しの指摘）
