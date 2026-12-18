@@ -115,7 +115,7 @@ def test_the_key_and_model_come_from_the_environment(monkeypatch):
     monkeypatch.delenv("JEV_API_KEY")
     monkeypatch.delenv("JEV_MODEL")
     c = JevClient.from_env()
-    assert not c.available and c.model == "jev-latest"
+    assert not c.available and c.model == "jev-1.16.0"  # 2026-12-18 本人「1.16にしておいて」
 
 
 # --- 使った語の数と、断られた理由を残す（出-bm・2026-10-12） ---

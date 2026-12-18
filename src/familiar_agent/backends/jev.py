@@ -25,7 +25,9 @@ from ..core.aio import wait_within
 logger = logging.getLogger(__name__)
 
 URL = "https://api.typesafe.ai/v1/systemone"
-DEFAULT_MODEL = "jev-latest"
+#: Jev の版（環-bi・2026-12-18 本人「1.16にしておいて」）。`jev-latest` はまだ 1.14.0 を指すので、版を名指しする。
+#: パジュも埋める道具も、ここで同じ版になる（`JEV_MODEL` があればそれが勝つ）。
+DEFAULT_MODEL = "jev-1.16.0"
 
 #: 断られたときにログへ残す本文の長さ（出-bm）。
 _DETAIL_CHARS = 200
@@ -94,7 +96,7 @@ class JevClient:
 
     @classmethod
     def from_env(cls, *, timeout: float = 10.0) -> "JevClient":
-        """鍵は `JEV_API_KEY`、モデルは `JEV_MODEL`（既定 `jev-latest`）。"""
+        """鍵は `JEV_API_KEY`、モデルは `JEV_MODEL`（無ければ `DEFAULT_MODEL`）。"""
         return cls(
             api_key=os.environ.get("JEV_API_KEY", ""),
             model=os.environ.get("JEV_MODEL", "") or DEFAULT_MODEL,

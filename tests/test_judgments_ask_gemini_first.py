@@ -130,13 +130,16 @@ def test_the_night_gets_its_long_wait_through_the_judge():
 
 
 def test_the_switch_is_one_default_in_config():
+    """判断の口は Jev 1.16（2026-12-18 本人「1.16にしておいて」）。**反証の側**：既定を "gemini" に戻せば Gemini→Jev。"""
     from familiar_agent.config import AgentConfig
 
     c = AgentConfig()
-    assert c.judge_model == "gemini"
+    assert c.judge_model == "jev"
+    judge = make_judge(c)
+    assert isinstance(judge, JevClient)
+    assert judge.model == "jev-1.16.0"  # jev-latest はまだ 1.14.0 を指すので、版を名指しする
+    c.judge_model = "gemini"
     assert isinstance(make_judge(c), JudgeClient)
-    c.judge_model = "jev"
-    assert isinstance(make_judge(c), JevClient)
 
 
 def _entrance_answer(robot: float, model: str) -> JevAnswer:

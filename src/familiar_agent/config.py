@@ -854,9 +854,11 @@ class AgentConfig:
     # §2.2.1）。確信度がこれより低い・時間切れなら、判定ごとの倒し先へ倒す。値は本人の決定（2026-09-27・どちらも仮）。
     # 時間切れは実験の秒数（中央 0.21・最大 0.72 秒）から。
     jev_timeout_sec: float = field(default_factory=lambda: _float_env("JEV_TIMEOUT_SEC", 2.0))
-    # 判断の口（環-bi・2026-12-17 本人「全部替える。失敗したら Jev」）。"gemini" なら Gemini Decision 2 に聞き、聞けなければ
-    # Jev に聞く（`backends/judge`）。"jev" なら Jev だけ。待つ秒は上の `jev_timeout_sec` を 2 つで分ける。
-    judge_model: str = "gemini"
+    # 判断の口（環-bi）。"gemini" なら Gemini Decision 2 に聞き、聞けなければ Jev に聞く（`backends/judge`・2026-12-17 本人
+    # 「全部替える。失敗したら Jev」）。"jev" なら Jev だけ。待つ秒は上の `jev_timeout_sec` を 2 つで分ける。
+    # 2026-12-18 本人「1.16にしておいて」で Jev に戻した（同じ場面で Jev 1.16 は 1.14 より外れが減り、速さは Gemini の約半分）。
+    # 版は `backends/jev.DEFAULT_MODEL`（パジュと埋める道具で同じ版にするため）。
+    judge_model: str = "jev"
     jev_confidence_min: float = field(default_factory=lambda: _float_env("JEV_CONFIDENCE_MIN", 0.6))
     # 黙っているあいだの名前つきの声が、また話してよいと許しているとみる Jev のはいの確率の下限（情-u ウ・2026-11-21・
     # 仮（本人の確認待ち））。作り物の言葉 30 個の試しで、許す言葉は 15 個中 13 個が 0.7 以上、許さない言葉は最大 0.67。
