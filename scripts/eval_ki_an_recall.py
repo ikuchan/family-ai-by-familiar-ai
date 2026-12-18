@@ -9,6 +9,7 @@ DB は読み取りだけで開く（書こうとしたら落ちる）。想起�
 
     uv run python scripts/eval_ki_an_recall.py            # 問いの言葉で想起する
     uv run python scripts/eval_ki_an_recall.py --sanity   # 正解の本文で想起する（正解が上位に来なければ、道具の誤り）
+    uv run python scripts/eval_ki_an_recall.py --source 自動   # 自動で集めた組だけ（既定は本人の組）
 """
 
 from __future__ import annotations
@@ -50,12 +51,12 @@ def _no_touch(self, obs_ids) -> int:  # noqa: ARG001
     return 0
 
 
-async def _run(sanity: bool) -> int:
+async def _run(sanity: bool, source: "str | None") -> int:
     ObservationStore.touch_recalled = _no_touch  # type: ignore[method-assign]
     # 気分の軸は、いまの気分でなく平静の気分で採点する（いまの気分で採点すると、回すたびに順位が動く・見直しの指摘）。
     memory_module.load_current_mood = lambda: REST_PAD  # type: ignore[attr-defined]
     store = RecallEvalStore(get_db().conn())
-    cases, dropped = store.cases()
+    cases, dropped = store.cases(source=source)
     if not cases:
         print("問いがありません。")
         return 1
@@ -80,7 +81,9 @@ async def _run(sanity: bool) -> int:
             )
             ranks.append(
                 rank_of(
-                    [(m.mi.obs_id or m.mi.id, m.mi.timestamp) for m in got], c.golds, query_at=c.at
+                    [(m.mi.obs_id or m.mi.id, m.mi.timestamp, m.mi.direction) for m in got],
+                    c.golds,
+                    query_at=c.at,
                 )
             )
     w = cfg.recall_k
@@ -97,12 +100,17 @@ async def _run(sanity: bool) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sanity", action="store_true", help="正解の本文で想起する（道具の確かめ）")
+    ap.add_argument(
+        "--source",
+        default="本人",
+        help="この出どころの組だけを数える（既定は本人。自動の正解は想起の見つけやすい記録に寄る・決定 (7)。all で全部）",
+    )
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")
     if app_is_running():
         print("パジュが動いています。止めてから回してください（埋め込みの部品を読み込むため）。")
         return 2
-    return asyncio.run(_run(args.sanity))
+    return asyncio.run(_run(args.sanity, None if args.source == "all" else args.source))
 
 
 if __name__ == "__main__":

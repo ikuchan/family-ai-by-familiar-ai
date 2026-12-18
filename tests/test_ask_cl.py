@@ -117,7 +117,9 @@ def _remember(rid="r1", at=NOW):
     assert cr.remember(rid, "長い調べもの", at)
 
 
-def test_the_watch_tells_an_answer_that_came_later(cl, state):
+def test_the_watch_tells_an_answer_that_came_later(cl, state, monkeypatch):
+    # 頼みの時刻は時計から取るので、試験の「いま」に合わせる（合わせないと、12/18 12:00 を過ぎてから未来の頼みに見えて落ちた）
+    monkeypatch.setattr("familiar_agent.store.clock.now_utc", lambda: NOW)
     asks, answer = cl
     asyncio.run(_tool(wait=0.0).call({"request": "長い調べもの"}))
     answer("あとの答え", True)

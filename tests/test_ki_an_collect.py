@@ -197,11 +197,16 @@ def test_the_rank_counts_only_records_before_the_query():
 
     q = T0 + timedelta(days=3)
     got = [
-        ("query", q),
-        ("later", q + timedelta(days=1)),
-        ("other", T0),
-        ("gold", T0 + timedelta(days=1)),
-        ("no-time", None),
+        ("query", q, "発話"),
+        ("later", q + timedelta(days=1), "発話"),
+        (
+            "summary",
+            T0 + timedelta(hours=12),
+            "記憶",
+        ),  # 後から書く要約は、当時は無かったことがあるので数えない
+        ("other", T0, "発話"),
+        ("gold", T0 + timedelta(days=1), "発話"),
+        ("no-time", None, "発話"),
     ]
     assert rank_of(got, {"gold"}, query_at=q) == 2
     assert rank_of(got, {"missing"}, query_at=q) is None
@@ -251,3 +256,95 @@ def test_hidden_records_are_not_candidates_nor_counted_golds(db):
     assert s.has_pairs(query) is False  # 隠れた組しか無い問いは、集め直せる
     cases, dropped = s.cases()
     assert cases == [] and dropped == 1
+
+
+# --- 本人が正解を付ける（§7） ---
+
+
+def test_summaries_written_later_are_not_candidates_nor_counted(db):
+    """休むときに後から書く要約（その日の要約・人物・まとめ）は、時刻が日や月の終わりでも、問いの時点には無かったことがある。
+    候補にせず、評価でも外す（**反証の側**：入れると、当時は思い出せなかった記録を正解にしうる）。"""
+    conn = db.conn()
+    query = _obs(conn, "合宿のこと覚えてないの？", T0 + timedelta(days=3))
+    _face(conn, query, PAPA, vec=1)
+    raw = _obs(conn, "合宿は来週", T0)
+    _face(conn, raw, PAPA, vec=1)
+    summary = _obs(conn, "合宿の話をした日", T0 + timedelta(hours=12), direction="記憶")
+    _face(conn, summary, PAPA, vec=1)
+    s = _store(db)
+    got = {c.id for c in s.candidates(query, viewpoint=PAPA)}
+    assert raw in got and summary not in got
+    s.add(query, summary, viewpoint=PAPA, source="自動")
+    cases, dropped = s.cases()
+    assert cases == [] and dropped == 1
+
+
+def test_records_are_searched_by_the_words_the_owner_types(db):
+    """本人が言葉で探す。問いより 10 分以上前で、その面から見えて、隠れていない記録だけ。"""
+    conn = db.conn()
+    query = _obs(conn, "覚えてないの？", T0 + timedelta(days=3))
+    hit = _obs(conn, "歯医者は木曜", T0)
+    _face(conn, hit, PAPA)
+    other_face = _obs(conn, "歯医者は金曜", T0)
+    _face(conn, other_face, "e3fd2591-0000-0000-0000-000000000001")
+    later = _obs(conn, "歯医者に行った", T0 + timedelta(days=4))
+    _face(conn, later, PAPA)
+    got = [r.id for r in _store(db).search(query, viewpoint=PAPA, words="歯医者")]
+    assert got == [hit]
+
+
+def test_the_label_page_escapes_family_words(monkeypatch):
+    """家族の言葉は、画面で HTML として読まれないように逃がす。"""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    # ページは読み込むときに環境変数と import の道を変えるので、試験のあとで戻す（見直しの指摘）。
+    monkeypatch.setenv("HOLD_MIGRATIONS", "")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+
+    spec = importlib.util.spec_from_file_location(
+        "label_ki_an", Path(__file__).parent.parent / "scripts" / "label_ki_an.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    html = mod.render_row("<b>パパ</b>&")
+    assert "<b>" not in html and "&lt;b&gt;" in html
+
+
+def test_the_golds_of_a_query_are_listed_with_their_source(db):
+    conn = db.conn()
+    gold = _obs(conn, "前の話", T0)
+    query = _obs(conn, "覚えてないの？", T0 + timedelta(days=1))
+    s = _store(db)
+    s.add(query, gold, viewpoint=PAPA, source="本人")
+    assert [(r.id, src) for r, src in s.golds_of(query)] == [(gold, "本人")]
+
+
+def test_pairs_can_be_removed_and_cases_can_be_read_by_source(db):
+    """本人は正解を外せる。評価は出どころごとに読める（自動の正解は想起の見つけやすい記録に寄るため・決定 (7)）。"""
+    conn = db.conn()
+    g1 = _obs(conn, "前の話 1", T0)
+    g2 = _obs(conn, "前の話 2", T0 + timedelta(hours=1))
+    q = _obs(conn, "覚えてないの？", T0 + timedelta(days=1))
+    s = _store(db)
+    s.add(q, g1, viewpoint=PAPA, source="自動")
+    s.add(q, g2, viewpoint=PAPA, source="本人")
+    assert [c.golds for c in s.cases(source="本人")[0]] == [frozenset({g2})]
+    assert [c.golds for c in s.cases(source="自動")[0]] == [frozenset({g1})]
+    assert s.remove(q, g1) is True
+    assert s.remove(q, g1) is False
+    assert [c.golds for c in s.cases()[0]] == [frozenset({g2})]
+
+
+def test_the_owner_can_confirm_an_automatic_gold(db):
+    """自動で付いた正解を本人が付け直すと、出どころは「本人」になる。**反証の側**：自動が本人を上書きすることはない。"""
+    conn = db.conn()
+    gold = _obs(conn, "前の話", T0)
+    q = _obs(conn, "覚えてないの？", T0 + timedelta(days=1))
+    s = _store(db)
+    s.add(q, gold, viewpoint=PAPA, source="自動")
+    assert s.add(q, gold, viewpoint=PAPA, source="本人") is True
+    assert [src for _, src in s.golds_of(q)] == ["本人"]
+    assert s.add(q, gold, viewpoint=PAPA, source="自動") is False
+    assert [src for _, src in s.golds_of(q)] == ["本人"]
