@@ -6996,7 +6996,7 @@ class InformationProcessing:
         """SAFETY の発火の求めか（情-r・2026-11-02・本人の決定イ）。真なら、反復の上限の回は主LLM を呼ばずに黙って閉じる。
 
         SAFETY の発火は話しかけないので、上限の回に主LLM を呼んで書かせても声にならない（11/02 22:27 に画像つきで書かせて
-        捨てた）。見回しは上限まで続けてよい。閉じるのは反復の組（`Iteration`）で、ここは決めるだけ。
+        捨てた）。見回しの上限は、そのときの気分で決まる（`iteration.max_chain_now`・環-bo）。閉じるのは反復の組（`Iteration`）で、ここは決めるだけ。
         """
         if self._req.trigger_kind != "情動" or getattr(self._req, "fired_axis", "") != "safety":
             return False

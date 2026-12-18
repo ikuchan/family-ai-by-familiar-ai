@@ -77,6 +77,28 @@ def may_stay_silent(*, kind: str, round_: int, returned: bool, source: str) -> b
     return kind == "発話" and round_ == 1 and not returned and source in ("voice", "device")
 
 
+def max_chain_now(req, base: int) -> int:
+    """この反復の上限。自分から見回る求め（safety の軸の情動）だけ、そのときの気分で決める（環-bo）。
+
+    見回りの look の帰りに、調停はほぼ毎回「もう一度見る」を選び、安全弁の上限まで首を動かし続けた（12/01〜18 で
+    726 回中 723 回）。ほかの求めは安全弁の上限（`base`）のまま。気分は DB の錠が空いているときだけ読み、読めなければ
+    平静の気分で決める（錠を待つとループごと止まる・環-be。安全弁の上限に戻すと、その回から見回りがまた長くなる）。
+    """
+    base = max(1, base)
+    if req.trigger_kind != "情動" or getattr(req, "fired_axis", "") != "safety":
+        return base
+    from ..core.drive_dynamics import look_around_limit
+    from ..db import read_if_free
+    from ..mood_register import REST_PAD, load_current_mood
+
+    try:
+        read, mood = read_if_free(load_current_mood)
+    except Exception:  # noqa: BLE001
+        logger.warning("見回りの上限：気分を読めなかったので平静の気分で決める", exc_info=True)
+        read, mood = False, None
+    return look_around_limit(mood if read and mood is not None else REST_PAD, base)
+
+
 class Iteration:
     """1 反復の流れと、段どうしで渡す状態。`ip` は `InformationProcessing`。"""
 
@@ -88,7 +110,7 @@ class Iteration:
         # いる最中でも、出力せずに畳む。実機で、打ち切った直後に走っていた反復が
         # fetch_deferred を投げ、返事も1つ余計に出た。
         self.gen = ip._request_generation
-        self.max_chain = max(1, self.agent.config.event_max_iterations)
+        self.max_chain = max_chain_now(ip._req, self.agent.config.event_max_iterations)
 
     async def run(self) -> str:
         decided = await self._intake()

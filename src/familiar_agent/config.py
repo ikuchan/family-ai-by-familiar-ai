@@ -1150,6 +1150,8 @@ class DriveConfig:
     # バイアス b_i（中立時 g_{D,i}=b_i・0〜1・仮値）
     bias_seeking: float = 0.20
     bias_safety: float = 0.05
+    #: 平静の気分で自分から見回るときに見る定点の数（環-bo・2026-12-18・仮（本人の確認待ち）・`look_around_limit`）
+    look_around_calm: int = 2
     bias_bond: float = 0.0056
     bias_esteem: float = 0.0014
     bias_rest: float = 0.0009

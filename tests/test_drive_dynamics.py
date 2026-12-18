@@ -135,3 +135,28 @@ def test_tick_persists_to_drive5():
     conn.close()
     assert d2.seeking == pytest.approx(d1.seeking)
     assert d2.seeking > 0.0  # 蓄積が永続化された
+
+
+# ── 見回りの上限（環-bo・2026-12-18 本人「その時の気分で上限を決める」） ─────────────────────
+
+
+def test_the_look_around_limit_follows_the_safety_gain():
+    """見回りの反復の上限は、気分が safety を強める度合いで決まる。平静で 2 か所（上限 3）を見る。
+
+    **反証の側**：落ち着いた気分では短く、不安な気分では長くなり、安全弁の上限は超えない。
+    """
+    from familiar_agent.core.drive_dynamics import look_around_limit
+
+    calm = look_around_limit(REST_PAD, 5)
+    settled = look_around_limit(MoodPAD(p=0.17, pn=0.06, a=0.50, dom=0.58), 5)
+    uneasy = look_around_limit(MoodPAD(p=0.1, pn=0.5, a=0.7, dom=0.3), 5)
+    assert calm == 3
+    assert settled < calm < uneasy
+    assert uneasy == 5
+    assert look_around_limit(MoodPAD(p=0.1, pn=0.5, a=0.7, dom=0.3), 4) == 4  # 安全弁を超えない
+    assert (
+        look_around_limit(MoodPAD(p=0.3, pn=0.01, a=0.3, dom=0.9), 5) == 2
+    )  # 少なくとも 1 か所は見る
+    assert (
+        look_around_limit(REST_PAD, 1) == 1
+    )  # 安全弁が 1 なら 1（下限より安全弁が先・見直しの指摘）

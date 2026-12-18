@@ -208,10 +208,10 @@ flowchart TD
   C -->|1| CORE
   C -->|1| UI
   CORE -->|1| AIF
-  CORE -->|9| BOOT
+  CORE -->|10| BOOT
   CORE -->|13| C
   CORE -->|27| DIF
-  CORE -->|17| GMD
+  CORE -->|19| GMD
   CORE -->|38| O
   CORE -->|20| RES
   CORE -->|4| REST

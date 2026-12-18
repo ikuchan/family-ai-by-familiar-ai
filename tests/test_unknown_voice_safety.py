@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -69,7 +69,10 @@ def _capped(trigger_kind: str, axis: str):
     from familiar_agent.loop.event_loop import InformationProcessing
 
     ip._quiet_at_cap = partial(InformationProcessing._quiet_at_cap, ip)
-    it = Iteration(ip)
+    with patch(
+        "familiar_agent.db.read_if_free", return_value=(False, None)
+    ):  # 気分は読まない（安全弁の上限）
+        it = Iteration(ip)
     it.gen = 1
     it.capped = True
     it.decision = Decision(branch="action", action="look", query="見回す")

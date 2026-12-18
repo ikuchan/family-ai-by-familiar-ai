@@ -68,6 +68,18 @@ def g_d(mood: MoodPAD, cfg: DriveConfig | None = None, *, rest: MoodPAD = REST_P
     )
 
 
+def look_around_limit(mood: MoodPAD, max_iterations: int, cfg: DriveConfig | None = None) -> int:
+    """自分から見回る求め（safety の軸）の反復の上限を、そのときの気分で決める（環-bo・2026-12-18 本人）。
+
+    気分が safety を強める度合い（`g_d` の safety ÷ 平静の値）に比べて見る数を決め、反復の上限は見る数＋1 にする
+    （最後の反復は見ずに終える）。少なくとも 1 か所は見て、安全弁の上限（`event_max_iterations`）は超えない。
+    """
+    cfg = cfg or DriveConfig()
+    # 0.5 はいつも切り上げる（`round` は偶数へ寄せるので、2.5 は 2・3.5 は 4 になる）。
+    looks = math.floor(cfg.look_around_calm * g_d(mood, cfg).safety / cfg.bias_safety + 0.5)
+    return min(max(1, max_iterations), max(2, looks + 1))
+
+
 def accumulate(
     drives: AiDrivers,
     mood: MoodPAD,
