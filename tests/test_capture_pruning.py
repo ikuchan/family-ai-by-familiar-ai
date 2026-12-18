@@ -100,3 +100,17 @@ def test_a_zero_interval_does_not_prune(monkeypatch) -> None:
     time.sleep(0.1)
     cam.close()
     assert calls == []
+
+
+def test_two_captures_in_the_same_second_keep_their_own_files(tmp_path) -> None:
+    """同じ秒に撮った 2 枚は、別の名前で残る（出-es・見直しの指摘）。
+
+    名前が秒までなので、2 枚目が 1 枚目を書き直し、1 枚目の場所を持つ見た印が 2 枚目の写真を指した。
+    **反証の側**：2 枚目の名前も消す仕事の形に当たり、古くなれば消える。
+    """
+    a = cam_mod._save_capture(tmp_path, b"one", _NOW)
+    b = cam_mod._save_capture(tmp_path, b"two", _NOW)
+    assert a != b
+    assert a.read_bytes() == b"one" and b.read_bytes() == b"two"
+    assert not list(tmp_path.glob("*.tmp"))
+    assert cam_mod.prune_captures(tmp_path, keep_sec=60, now=_NOW + timedelta(hours=1)) == 2

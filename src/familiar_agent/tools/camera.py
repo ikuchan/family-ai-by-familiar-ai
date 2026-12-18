@@ -38,7 +38,32 @@ CAPTURE_DIR = Path.home() / ".familiar_ai" / "captures"
 _PATROL_NAME = "patrol.jpg"
 
 
-_CAPTURE_NAME = re.compile(r"capture_\d{8}_\d{6}\.jpg")
+#: 同じ秒の 2 枚目からは `_1`・`_2` を足す（`_save_capture`）。
+_CAPTURE_NAME = re.compile(r"capture_\d{8}_\d{6}(?:_\d+)?\.jpg")
+
+
+def _save_capture(folder: Path, data: bytes, now: datetime) -> Path:
+    """撮った画像を `capture_YYYYmmdd_HHMMSS.jpg` に書き、その場所を返す。同じ秒の名前があれば `_1`・`_2` を足す。
+
+    名前が秒までなので、同じ秒の 2 枚目が 1 枚目を書き直し、1 枚目の場所を持つ見た印が 2 枚目を指していた（出-es）。
+    一時ファイルに書いてから、まだ無い名前にだけ結ぶ（`os.link` はあれば落ちるので、同時に撮っても取り合わない）。
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"capture_{now:%Y%m%d_%H%M%S}"
+    tmp = folder / f"{stem}.{os.getpid()}.{threading.get_ident()}.tmp"
+    tmp.write_bytes(data)
+    try:
+        for i in range(1000):
+            path = folder / (f"{stem}.jpg" if i == 0 else f"{stem}_{i}.jpg")
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                continue
+            return path
+        raise FileExistsError(f"{stem} の名前が空いていない")
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
 
 
 def prune_captures(
@@ -419,13 +444,14 @@ class CameraTool:
             b64 = base64.b64encode(data).decode()
 
             # Save to disk
-            CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
-            name = _PATROL_NAME if patrol else f"capture_{datetime.now():%Y%m%d_%H%M%S}.jpg"
-            save_path = CAPTURE_DIR / name
-            tmp = save_path.with_name(save_path.name + ".tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, save_path)
-            if not patrol:
+            if patrol:
+                CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
+                save_path = CAPTURE_DIR / _PATROL_NAME
+                tmp = save_path.with_name(save_path.name + ".tmp")
+                tmp.write_bytes(data)
+                os.replace(tmp, save_path)
+            else:
+                save_path = _save_capture(CAPTURE_DIR, data, datetime.now())
                 self.last_capture_path = str(save_path)
 
             return b64, str(save_path)
