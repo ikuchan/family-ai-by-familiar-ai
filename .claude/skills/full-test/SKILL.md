@@ -80,6 +80,9 @@ ERROR を確かめる（2026-12-08 から）。下の手は、ship.sh を使わ�
      （2026-11-02 に空の `DISPLAY` で起動し、終了コード 134 で落ち続けた）。
    - あわせて、リモートデスクトップの音の設定（`PIPEWIRE_REMOTE`・`PULSE_RUNTIME_PATH`・`PULSE_SINK`・`PULSE_SERVER`）を `unset` する。
      残すと声が YAMAHA に出ない。
+   - 開発のセッションの変数（`CLAUDE` で始まるもの）も外す：`for v in $(compgen -e | grep '^CLAUDE'); do unset "$v"; done`。
+     このシェルから起動すると、セッションの印やセッションどうしのやりとりのトークンがパジュに入る（2026-12-18 に 13 個入っていた。
+     `ship.sh` は外している）。
 2. リポジトリの直下で、**このセッションとは別の枠（systemd の scope）で**起動する：
    `setsid nohup systemd-run --user --scope --collect --unit="paju-$(date +%Y%m%d-%H%M%S)" ./run-gui.sh </dev/null >/dev/null 2>&1 &`
    - `setsid` だけでは、本体は Claude Code の tmux の枠（cgroup）に入ったままになる。メモリの圧が 20 秒続けて
