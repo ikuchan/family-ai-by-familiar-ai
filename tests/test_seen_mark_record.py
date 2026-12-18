@@ -36,6 +36,7 @@ def _ip(origin: str = "周りを見て"):
     a = _agent(stream_returns=[])
     ip = InformationProcessing(a)
     ip._req.request_text = origin
+    ip._req.request_id = "req-1"  # 版は求めの中で書く（番号の無い版は書かない・出-es）
     return a, ip
 
 

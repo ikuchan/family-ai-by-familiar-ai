@@ -57,6 +57,7 @@ def test_the_step_forward_kind_is_no_longer_written() -> None:
 def test_a_new_version_says_it_is_a_revision() -> None:
     a = _agent()
     ip = InformationProcessing(a)
+    ip._req.request_id = "req-1"  # 求めの版（求めの無い版は生きている版にしない・出-es）
     ip._req.live_version_id = "ver-1"
 
     asyncio.run(ip._write_version())

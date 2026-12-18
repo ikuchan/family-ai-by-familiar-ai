@@ -245,3 +245,33 @@ def test_finishing_an_aborted_request_does_not_wait_for_the_next_requests_versio
         return waited
 
     assert asyncio.run(go()) is False
+
+
+def test_a_version_without_a_request_id_is_not_written():
+    """求めの番号が無い（空・空文字列）ときの版は書かず、手がかりだけ進める（出-es・見直しの指摘）。
+
+    書くと親の無い版が畳まれずに残り、番号の無い求めどうしが等しく見えて、次の求めの最初の版がそれを畳んだ。
+    **反証の側**：求めの版なら、これまでどおり書いて生きている版にする。
+    """
+    for empty in (None, ""):
+        ip, oif = _ip()
+        ip._req.request_id = empty
+
+        async def go():
+            await ip._queue_version("求めの無い版")
+            await ip.close()
+
+        asyncio.run(go())
+        oif.write.assert_not_called()
+        assert ip._req.live_version_id is None
+        assert ip._req.cue == "求めの無い版"
+
+    ip, oif = _ip()
+    ip._req.request_id = "req-1"
+
+    async def go2():
+        await ip._queue_version("求めの版")
+        await ip.close()
+
+    asyncio.run(go2())
+    assert ip._req.live_version_id == "v-old"

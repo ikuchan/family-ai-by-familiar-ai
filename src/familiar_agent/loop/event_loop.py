@@ -686,6 +686,12 @@ class InformationProcessing:
                 # 並べた求めはもう閉じたか打ち切られた。書くと、どの版にも畳まれずに生きている版のように残る（出-es）。
                 logger.info("event-loop 求めが変わったので、並べてあった版を書かない")
                 return None
+            if not request_id:
+                # 求めの番号が無い（起点を書けなかった）。書くと親の無い版が畳まれずに残り、番号の無い求めどうしが等しく
+                # 見えて、次の求めの版がそれを畳んだ（出-es・見直しの指摘）。版は書かず、手がかりだけ進める。
+                logger.info("event-loop 求めの番号が無いので、版を書かない（手がかりだけ進める）")
+                self._req.cue = content
+                return None
             return await self._write_version_body(content)
 
         task = asyncio.ensure_future(_write())
