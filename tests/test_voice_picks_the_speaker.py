@@ -206,3 +206,40 @@ def test_the_speaker_is_judged_before_the_bubble():
 def test_a_swallowed_voice_is_only_shown_as_unheard():
     """**反証の側**：捨てた声は照らさず、「捨てた」だけを知らせる。"""
     assert _order(swallowed=True) == ["捨てた"]
+
+
+def test_a_failed_save_of_today_still_switches_the_speaker():
+    """今日の声の保存が落ちても、話者の付け替えは取りやめない（出-es・見直しの指摘）。
+
+    保存は判定と同じ受けの中にあり、落ちると話者を付け替えずに戻っていた。保存は次の声の照らしを良くするだけで、
+    いまの声が誰かは保存の前に決まっている。**反証の側**：声の点数を読めないときは、これまでどおり何も変えない。
+    """
+
+    class _Broken(_Store):
+        def add(self, *a, **kw):
+            raise RuntimeError("DB が落ちた")
+
+    ip, a, _ = _ip(store=_Broken(registered={"papa": PAPA, "saburo": SABURO}))
+    asyncio.run(ip._match_voice(SABURO))
+    a._persons.set_active.assert_called_once_with("さぶろう")
+
+    class _Unreadable(_Store):
+        def centroids(self, *a, **kw):
+            raise RuntimeError("DB が落ちた")
+
+    ip, a, _ = _ip(store=_Unreadable())
+    asyncio.run(ip._match_voice(SABURO))
+    a._persons.set_active.assert_not_called()
+
+
+def test_an_unreachable_db_while_switching_does_not_lose_the_words():
+    """付け替えで DB に届かなくても、例外を外へ抜かない（声の言葉が求めに入らなくなる・見直しの指摘）。"""
+
+    class _Broken(_Store):
+        def add(self, *a, **kw):
+            raise RuntimeError("DB が落ちた")
+
+    ip, a, _ = _ip(store=_Broken(registered={"papa": PAPA, "saburo": SABURO}))
+    a._persons.set_active = MagicMock(side_effect=RuntimeError("DB が落ちた"))
+    asyncio.run(ip._match_voice(SABURO))  # 抜けなければよい
+    a._persons.set_active.assert_called_once()  # 付け替えまで進んで落ちた（落ちずに素通りしたのではない）

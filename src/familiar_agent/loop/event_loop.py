@@ -7733,13 +7733,24 @@ class InformationProcessing:
                 loose=cfg.voice_threshold,
                 strict=strict,
             )
-            if verdict.sure and verdict.person_id:
-                store.add(verdict.person_id, "voice", "today", voice, cap=cfg.today_max, day=today)
         except Exception:  # noqa: BLE001
             logger.warning("声で話者を照らせなかった（会話は続ける）", exc_info=True)
             return
+        if verdict.sure and verdict.person_id:
+            # 今日の声の保存は次の照らしを良くするだけ。落ちても、いまの声の話者は付け替える（出-es・見直しの指摘）。
+            try:
+                store.add(verdict.person_id, "voice", "today", voice, cap=cfg.today_max, day=today)
+            except Exception:  # noqa: BLE001
+                logger.warning("今日の声を足せなかった（話者の付け方は続ける）", exc_info=True)
         with contextlib.suppress(Exception):
             self._log_voice_scores(True, scores, verdict)
+        try:  # 付け替えも DB を読む。届かなくても、声の言葉は失わない（見直しの指摘）
+            await self._apply_voice_verdict(verdict)
+        except Exception:  # noqa: BLE001
+            logger.warning("声で話者を付け替えられなかった（会話は続ける）", exc_info=True)
+
+    async def _apply_voice_verdict(self, verdict: Any) -> None:
+        """`_match_voice` の判定（付け替える・分からない・続ける）を話者へ当てる。"""
         if verdict.action == "switch" and verdict.person_id:
             name = self._call_name_for(verdict.person_id)
             if name:
