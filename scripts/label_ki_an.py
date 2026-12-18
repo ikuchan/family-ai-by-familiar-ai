@@ -4,7 +4,7 @@
 
 家族の言葉のうち、パジュが前のことを覚えていないと指摘している言葉（Jev のはいの確率 `FORGOT_MIN` 以上）を並べ、問いごとに
 正解の候補と、言葉で探した記録を出す。本人が「これが正解」を押すと、保存の口（`store/recall_eval`）から出どころ「本人」で
-書く。付いた正解は「外す」で外せる。家族の言葉はページにだけ出し、ログにもファイルにも出さない。Tailscale の住所にだけつなぎ、URL の合言葉が合うときだけ
+書く。付いた正解は「外す」で外せる。正解が無い言葉には、判定（記録に無い・指摘ではない）を残せる。家族の言葉はページにだけ出し、ログにもファイルにも出さない。Tailscale の住所にだけつなぎ、URL の合言葉が合うときだけ
 答える。書くのはパジュが読まない試験用データの表だけなので、パジュを止めずに回してよい（本人の承認・2026-12-18）。
 使い終えたら止める（Ctrl-C）。
 
@@ -38,7 +38,7 @@ from familiar_agent.backends.jev import JevClient  # noqa: E402
 from familiar_agent.core import jev_judges  # noqa: E402
 from familiar_agent.db import get_db  # noqa: E402
 from familiar_agent.store import clock  # noqa: E402
-from familiar_agent.store.recall_eval import Record, RecallEvalStore  # noqa: E402
+from familiar_agent.store.recall_eval import VERDICTS, Record, RecallEvalStore  # noqa: E402
 
 #: 0 は、空いているポートを OS に選ばせる（決まった番号はほかのものが使っていることがある）。
 PORT = 0
@@ -110,8 +110,11 @@ class App:
         store = self.store
         for i, h in enumerate(self.hits):
             n = len(store.golds_of(h.id))
+            v = store.verdict_of(h.id)
             link = f"<a href='/q/{i}?t={self.token}'>{_when(h)}</a>"
-            rows.append(render_row(h.text, extra=f" <span class='dim'>{link}・正解 {n} 件</span>"))
+            rows.append(
+                render_row(h.text, extra=f" <span class='dim'>{link}・{v or f'正解 {n} 件'}</span>")
+            )
         body = (
             f"<h3>覚えていないと指摘した言葉（{len(self.hits)} 件）</h3>"
             "<p class='dim'>言葉を選び、パジュに思い出してほしかった記録を正解にしてください。記録に無ければ飛ばします。</p>"
@@ -157,10 +160,19 @@ class App:
             )
             for g, src in golds
         )
+        verdict = store.verdict_of(h.id)
+        verdict_buttons = (
+            f"判定「{html.escape(verdict)}」{button('unmark', '', '判定を外す')}"
+            if verdict
+            else "".join(button("mark", v, v) for v in VERDICTS)
+            if not golds
+            else "（正解を外すと、判定を付けられます）"
+        )
         body = (
             f"<p>{nav}</p><h3>{_when(h)} の言葉</h3><ul>{render_row(h.text)}</ul>"
             f"<p class='dim'>前のやりとり</p><ul>{''.join(render_row(x) for x in recent.splitlines())}</ul>"
-            f"<h4>付けた正解（{len(golds)} 件）</h4><ul>{gold_rows}</ul><h4>言葉で探す</h4>"
+            f"<h4>付けた正解（{len(golds)} 件）</h4><ul>{gold_rows}</ul>"
+            f"<p>正解が無いとき：{verdict_buttons}</p><h4>言葉で探す</h4>"
             f"<form method='get' action='/q/{i}'><input type='hidden' name='t' value='{self.token}'>"
             f"<input name='w' value='{html.escape(words)}' placeholder='例：合宿 来週'><button>探す</button></form>"
             f"<ul>{pick_rows(found)}</ul>"
@@ -173,6 +185,14 @@ class App:
         h = self.hits[i]
         store = self.store
         store.add(h.id, gold, viewpoint=store.viewpoint_of(h.id), source="本人")
+
+    def mark(self, i: int, verdict: str) -> None:
+        h = self.hits[i]
+        store = self.store
+        store.mark(h.id, verdict, viewpoint=store.viewpoint_of(h.id))
+
+    def unmark(self, i: int) -> None:
+        self.store.unmark(self.hits[i].id)
 
     def remove(self, i: int, gold: str) -> None:
         self.store.remove(self.hits[i].id, gold)
@@ -244,6 +264,10 @@ def _handler(app: App):
                     try:
                         if u.path == "/pick":
                             app.pick(i, form["g"][0])
+                        elif u.path == "/mark":
+                            app.mark(i, form["g"][0])
+                        elif u.path == "/unmark":
+                            app.unmark(i)
                         elif u.path == "/remove":
                             app.remove(i, form["g"][0])
                         else:

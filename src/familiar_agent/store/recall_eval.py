@@ -14,6 +14,8 @@ from ..db import under_db_lock
 from .relations import not_hidden
 
 TABLE = "testdata_ki_an_recall_eval"
+#: 正解の無い問いに本人が残す判定（087）。正解の行の判定は「正解」。
+VERDICTS = ("記録に無い", "指摘ではない")
 #: 正解の候補は、問いよりこれだけ前の記録から取る（いまの会話の中のことは、想起でなく直近のやりとりが受け持つ）。
 GAP = timedelta(minutes=10)
 #: 面のベクトルが問いに近い順に集める件数（床なし）。想起の上位とは別の道で、広く集める（§5 の 4）。30 件と 20 件では
@@ -87,6 +89,12 @@ def rank_of(
         if oid in golds:
             return rank
     return None
+
+
+def _lock_query(cur, query_id: str) -> None:
+    """その問いの行を書く前に、問いごとの鍵をかける（トランザクションの終わりで外れる）。自動の集めと本人のページが同時に
+    書いても、1 つの問いに正解と判定の両方が残らないように（見直しの指摘）。"""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"{TABLE}:{query_id}",))
 
 
 def _get(row, key: str, i: int):
@@ -205,7 +213,7 @@ class RecallEvalStore:
                 f"CASE WHEN {_usable('g')} THEN g.id END AS gid "
                 f"FROM {TABLE} e LEFT JOIN observations q ON q.id = e.query_id "
                 "LEFT JOIN observations g ON g.id = e.gold_id "
-                "WHERE %s::text IS NULL OR e.source = %s ORDER BY q.timestamp, e.id",
+                "WHERE e.verdict = '正解' AND (%s::text IS NULL OR e.source = %s) ORDER BY q.timestamp, e.id",
                 (source, source),
             )
             rows = cur.fetchall()
@@ -260,12 +268,12 @@ class RecallEvalStore:
             return {str(_get(r, "id", 0)): _get(r, "content", 1) or "" for r in cur.fetchall()}
 
     def has_pairs(self, query_id: str) -> bool:
-        """その問いの、正解にできる記録の組がもう表にあるか（回し直しで正解を `GOLD_MAX` 件より増やさないため）。
-        隠れた組や要約の組しか無い問いは、集め直せる。"""
+        """その問いの、正解にできる記録の組か本人の判定が、もう表にあるか（回し直しで正解を `GOLD_MAX` 件より増やさない
+        ため。本人が判定した問いには、自動で正解を足さない）。隠れた組や要約の組しか無い問いは、集め直せる。"""
         with self._conn.cursor() as cur:
             cur.execute(
-                f"SELECT 1 FROM {TABLE} e JOIN observations g ON g.id = e.gold_id "
-                f"WHERE e.query_id = %s AND {_usable('g')} LIMIT 1",
+                f"SELECT 1 FROM {TABLE} e LEFT JOIN observations g ON g.id = e.gold_id "
+                f"WHERE e.query_id = %s AND (e.verdict <> '正解' OR (g.id IS NOT NULL AND {_usable('g')})) LIMIT 1",
                 (query_id,),
             )
             return cur.fetchone() is not None
@@ -292,6 +300,18 @@ class RecallEvalStore:
             row = cur.fetchone()
             if not row or not _get(row, "gt", 1) < _get(row, "qt", 0):
                 return False
+            _lock_query(cur, query_id)
+            if source == "本人":
+                # 本人が正解を付けたら、その問いの判定は外す（1 つの問いに正解と判定の両方は残さない）
+                cur.execute(
+                    f"DELETE FROM {TABLE} WHERE query_id = %s AND verdict <> '正解'", (query_id,)
+                )
+            else:
+                cur.execute(
+                    f"SELECT 1 FROM {TABLE} WHERE query_id = %s AND verdict <> '正解'", (query_id,)
+                )
+                if cur.fetchone() is not None:  # 本人が判定した問いに、自動で正解を足さない
+                    return False
             cur.execute(
                 f"INSERT INTO {TABLE} AS e (query_id, gold_id, viewpoint, source) VALUES (%s, %s, %s, %s) "
                 # 本人が付け直した自動の組は、出どころを本人にする（本人が認めた正解・見直しの指摘）。自動は本人を上書きしない。
@@ -302,3 +322,45 @@ class RecallEvalStore:
             wrote = cur.rowcount == 1
         self._conn.commit()
         return wrote
+
+    def verdict_of(self, query_id: str) -> "str | None":
+        """本人がその問いに残した判定（`VERDICTS` のどれか）。無ければ None。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                f"SELECT verdict FROM {TABLE} WHERE query_id = %s AND verdict <> '正解' LIMIT 1",
+                (query_id,),
+            )
+            row = cur.fetchone()
+        return None if row is None else str(_get(row, "verdict", 0))
+
+    def mark(self, query_id: str, verdict: str, *, viewpoint: str) -> None:
+        """本人の判定を残す（正解の無い問い）。その問いの自動の正解と前の判定は外す。判定は `VERDICTS` のどれか。
+        本人の正解がある問いには付けない（ValueError）。"""
+        if verdict not in VERDICTS:
+            raise ValueError(f"知らない判定：{verdict}")
+        with self._conn.cursor() as cur:
+            _lock_query(cur, query_id)
+            cur.execute(
+                f"SELECT 1 FROM {TABLE} WHERE query_id = %s AND verdict = '正解' AND source = '本人'",
+                (query_id,),
+            )
+            if cur.fetchone() is not None:
+                # 本人の正解がある問いには判定を付けない（スマホで誤って押して、付けた正解を消さないため・見直しの指摘）
+                self._conn.rollback()
+                raise ValueError("本人の正解がある問いには、判定を付けない")
+            cur.execute(f"DELETE FROM {TABLE} WHERE query_id = %s", (query_id,))
+            cur.execute(
+                f"INSERT INTO {TABLE} (query_id, gold_id, viewpoint, source, verdict) VALUES (%s, NULL, %s, '本人', %s)",
+                (query_id, viewpoint, verdict),
+            )
+        self._conn.commit()
+
+    def unmark(self, query_id: str) -> bool:
+        """本人の判定を外す。外したら真。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                f"DELETE FROM {TABLE} WHERE query_id = %s AND verdict <> '正解'", (query_id,)
+            )
+            removed = cur.rowcount > 0
+        self._conn.commit()
+        return removed

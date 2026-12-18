@@ -382,9 +382,9 @@ def test_the_label_page_writes_and_removes_through_its_handler(db, monkeypatch):
     server = mod.Server(("127.0.0.1", 0), mod._handler(app))
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def post(path: str, token: str) -> int:
+    def post(path: str, token: str, g: "str | None" = None) -> int:
         c = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
-        body = urlencode({"i": "0", "g": gold, "w": ""})
+        body = urlencode({"i": "0", "g": gold if g is None else g, "w": ""})
         c.request(
             "POST", f"{path}?t={token}", body, {"Content-Type": "application/x-www-form-urlencoded"}
         )
@@ -398,6 +398,10 @@ def test_the_label_page_writes_and_removes_through_its_handler(db, monkeypatch):
         assert post("/pick", "tok") == 303
         assert [src for _, src in _store(db).golds_of(query)] == ["本人"]
         assert post("/remove", "tok") == 303
+        assert _count(db) == 0
+        assert post("/mark", "tok", g="記録に無い") == 303
+        assert _store(db).verdict_of(query) == "記録に無い"
+        assert post("/unmark", "tok") == 303
         assert _count(db) == 0
     finally:
         server.shutdown()
@@ -424,3 +428,36 @@ def test_a_silent_connection_does_not_hold_the_next_request(monkeypatch):
         idle.close()
         server.shutdown()
         server.server_close()
+
+
+def test_the_owner_can_mark_a_query_without_a_gold(db):
+    """本人は、正解の無い問いに判定（記録に無い・指摘ではない）を残せる。判定の問いは評価に入らず、自動の集めも飛ばす。
+    判定を付けると正解は外れ、正解を付けると判定は外れる（1 つの問いに両方は残らない）。"""
+    conn = db.conn()
+    gold = _obs(conn, "前の話", T0)
+    q = _obs(conn, "覚えてないの？", T0 + timedelta(days=1))
+    s = _store(db)
+    assert s.verdict_of(q) is None
+    s.add(q, gold, viewpoint=PAPA, source="自動")
+    s.mark(q, "記録に無い", viewpoint=PAPA)
+    assert s.verdict_of(q) == "記録に無い"
+    assert s.golds_of(q) == []
+    assert s.cases(source=None) == ([], 0)
+    assert s.has_pairs(q) is True  # 自動の集めはこの問いを飛ばす
+    s.mark(q, "指摘ではない", viewpoint=PAPA)
+    assert s.verdict_of(q) == "指摘ではない"
+    assert _count(db) == 1
+    s.add(q, gold, viewpoint=PAPA, source="本人")
+    assert s.verdict_of(q) is None
+    assert [src for _, src in s.golds_of(q)] == ["本人"]
+    with pytest.raises(
+        ValueError
+    ):  # 本人の正解がある問いには判定を付けない（誤って押して正解を消さないため）
+        s.mark(q, "指摘ではない", viewpoint=PAPA)
+    assert [src for _, src in s.golds_of(q)] == ["本人"]
+    assert s.remove(q, gold) is True
+    s.mark(q, "指摘ではない", viewpoint=PAPA)
+    assert s.unmark(q) is True
+    assert s.verdict_of(q) is None and _count(db) == 0
+    with pytest.raises(ValueError):
+        s.mark(q, "わからない", viewpoint=PAPA)
