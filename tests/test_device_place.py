@@ -234,3 +234,51 @@ def test_a_device_place_is_turned_into_a_where():
     asyncio.run(link._locate_then_push("t", "x", "", {"lat": LAT, "lon": LON, "in_car": True}))
     asyncio.run(link._locate_then_push("t", "x", "", {"lat": "x", "in_car": False}))
     assert got == [WHERE, None]
+
+
+def test_a_new_request_forgets_the_previous_recall_exclusion():
+    """前の求めで自分の調べ始めの版を想起から除いた印は、次の求めに持ち越さない（出-es・見直しの指摘）。
+
+    印は求めの器の外にあり、求めの変わり目で消していなかったので、次の求めで版がまだ無いあいだ、前の求めの版を
+    思い出せなかった。**反証の側**：同じ求めのあいだは印を残す（自分の版を拾わないため）。
+    """
+    a, ip = _ip_with(None, device=False)
+    ip._open_request = AsyncMock()
+    ip._write_origin = AsyncMock(return_value="obs-1")
+    ip._note_origin = MagicMock()
+    ip._confirm_frame = MagicMock(return_value="")
+    ip._recall_exclude_id = "ver-前の求め"
+    asyncio.run(ip._begin_request(kind="発話", text="やあ", utterance="やあ"))
+    assert ip._recall_exclude_id is None
+
+
+def test_an_aborted_request_drops_the_recall_exclusion():
+    """打ち切った求めでも、想起から除く印を外す（求めの外で走る想起が前の版を除かない・見直しの指摘）。"""
+    a, ip = _ip_with(None, device=False)
+    ip._to_state = AsyncMock()
+    ip._close_final = AsyncMock(return_value=None)
+    ip._close_exchange = MagicMock(return_value=[])
+    ip._req.request_id = "obs-1"  # 開いている求めを打ち切る
+    ip._recall_exclude_id = "ver-前の求め"
+    asyncio.run(ip._abort_lookups())
+    assert ip._recall_exclude_id is None
+
+
+def test_a_late_version_without_a_request_id_sets_no_exclusion():
+    """求めの番号が空の版が遅れて書けても、印を置かない（空どうしは求めをまたいで等しく見える・見直しの指摘）。
+
+    **反証の側**：同じ求めの版なら、これまでどおり印を置く。
+    """
+    a, ip = _ip_with(None, device=False)
+    a._oif.append = AsyncMock()
+
+    async def go(request_id, now_id):
+        ip._req.request_id = now_id
+        ip._recall_exclude_id = None
+        done: asyncio.Future = asyncio.get_running_loop().create_future()
+        done.set_result("ver-1")
+        await ip._write_lookup_version(done, request_id)
+        return ip._recall_exclude_id
+
+    assert asyncio.run(go(None, None)) is None
+    assert asyncio.run(go("obs-1", "obs-1")) == "ver-1"

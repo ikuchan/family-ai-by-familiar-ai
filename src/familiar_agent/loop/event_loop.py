@@ -2984,6 +2984,8 @@ class InformationProcessing:
         求めをまたいで畳む理由はない（環-g・段に）。
         """
         self._req.utterance = utterance
+        # 前の求めの調べ始めの版を想起から除いた印は持ち越さない（次の求めで前の版を思い出せなかった・出-es）。
+        self._recall_exclude_id = None
         # この求めを起こした発話の声（知-ae）。名乗りが話者に付いたら、この声を貯める（段 5）。`_pending_heard` と
         # 同じく脇から受けて空にする（求めの始め方に渡すものは種別・文面・発話の 3 つだけ・環-e-に）。
         self._req.voice = getattr(self, "_pending_voice", None)
@@ -3409,6 +3411,7 @@ class InformationProcessing:
         self._req.request_id = None
         await self._to_state("request_closed")  # 打ち切った求めも閉じる（環-aw）
         self._req.live_version_id = None
+        self._recall_exclude_id = None  # 想起から除く印も求めと一緒に外す（出-es）
         self._ledger.close_request(self._req.lookups, state=_intents.ABORTED)
         self._req.lookups.clear()
         self._req.cue = ""
@@ -7972,7 +7975,8 @@ class InformationProcessing:
             logger.exception("event-loop 調べ始めの版を書けなかった")
         # 自分が出した検索が、いま書いたばかりの版そのものを拾わないように狭く除外する。
         # 版の content は語を丸ごと含むので、その語で探せば必ず上位に来る。次の求めに移っていれば触らない。
-        if version_id and self._req.request_id == request_id:
+        # 求めの番号が空なら、求めをまたいで等しく見えるので置かない（見直しの指摘）。
+        if version_id and request_id is not None and self._req.request_id == request_id:
             self._recall_exclude_id = version_id
         # 発話の記録は鎖の外だが、検索を始めたことはそこからも辿れたほうがよい。
         # 一度だけ足す（何を調べているかは版の側が持つ）。埋め込みの作り直しを含むので
@@ -8215,6 +8219,7 @@ class InformationProcessing:
             self._req.request_id = None
             await self._to_state("request_closed")  # 頭は何もしていない、耳は聞く（環-aw）
             self._req.live_version_id = None
+            self._recall_exclude_id = None  # 想起から除く印も求めと一緒に外す（出-es）
             self._ledger.close_request(self._req.lookups, state=_intents.CLOSED)
             self._req.lookups.clear()
             self._req.told_unsaid = []
