@@ -37,7 +37,13 @@ def default_migration_dir() -> Path:
 
 
 def _ensure_migrations_table(conn: psycopg2.extensions.connection) -> None:
+    """適用済みの一覧の表を、無ければ作る。あれば作る文を出さない（読み取りだけの接続でも確かめが通る・記-an の評価の道具）。"""
     with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass(%s)", (_MIGRATIONS_TABLE,))
+        row = cur.fetchone()
+        if row and row[0] is not None:
+            conn.commit()
+            return
         cur.execute(
             f"""
             CREATE TABLE IF NOT EXISTS {_MIGRATIONS_TABLE} (

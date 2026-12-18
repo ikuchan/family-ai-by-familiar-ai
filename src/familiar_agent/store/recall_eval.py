@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ..db import under_db_lock
+from .relations import hidden, not_hidden
 
 TABLE = "testdata_ki_an_recall_eval"
 #: 正解の候補は、問いよりこれだけ前の記録から取る（いまの会話の中のことは、想起でなく直近のやりとりが受け持つ）。
@@ -34,6 +35,38 @@ class Record:
     id: str
     at: datetime
     text: str
+
+
+@dataclass(frozen=True)
+class Case:
+    """評価する問い 1 つと、その正解（記録に残っているものだけ）。"""
+
+    query_id: str
+    text: str
+    at: datetime
+    viewpoint: str
+    golds: "frozenset[str]"
+
+
+def rank_of(
+    recalled: "list[tuple[str, datetime | None]]",
+    golds: "set[str] | frozenset[str]",
+    *,
+    query_at: datetime,
+) -> "int | None":
+    """想起の並び（記録の番号と時刻）で、正解がいちばん上に来た順位（1 から）。問いの時点より前の記録だけで数える。
+
+    いまの DB には問い自身と、問いより後の記録も入っている。数えると、それが正解の上に並ぶ（`設計方針_想起を測る評価` §6）。
+    時刻の分からない記録も数えない。正解が並びに無ければ None。
+    """
+    rank = 0
+    for oid, at in recalled:
+        if at is None or at >= query_at:
+            continue
+        rank += 1
+        if oid in golds:
+            return rank
+    return None
 
 
 def _get(row, key: str, i: int):
@@ -96,7 +129,10 @@ class RecallEvalStore:
         return str(_get(row, "person_id", 0)) if row else AGENT_SELF_ID
 
     def candidates(self, query_id: str, *, viewpoint: str) -> "list[Record]":
-        """正解の候補（§5 の 4）。問いより `GAP` 以上前で、その面から見える記録を、面の近さと語の一致の 2 つの道で集める。"""
+        """正解の候補（§5 の 4）。問いより `GAP` 以上前で、その面から見える記録を、面の近さと語の一致の 2 つの道で集める。
+
+        隠れた記録（置き換えられた・畳まれた）は外す。想起が返さないので、正解にしても当たらない。
+        """
         with self._conn.cursor() as cur:
             cur.execute("SELECT timestamp, content FROM observations WHERE id = %s", (query_id,))
             q = cur.fetchone()
@@ -116,7 +152,7 @@ class RecallEvalStore:
                 cur.execute(
                     "SELECT o.id, o.timestamp, o.content FROM situated_memories s "
                     "JOIN observations o ON o.id = s.obs_id "
-                    "WHERE s.person_id = %s AND o.timestamp < %s AND s.vector IS NOT NULL "
+                    f"WHERE s.person_id = %s AND o.timestamp < %s AND s.vector IS NOT NULL AND {not_hidden('o')} "
                     "GROUP BY o.id, o.timestamp, o.content ORDER BY min(s.vector <=> %s::vector) LIMIT %s",
                     (viewpoint, cutoff, str(_get(vec, "vector", 0)), NEAR_N),
                 )
@@ -125,7 +161,7 @@ class RecallEvalStore:
             by_word: "list[Record]" = []
             if words:
                 cur.execute(
-                    "SELECT o.id, o.timestamp, o.content FROM observations o WHERE o.timestamp < %s "
+                    f"SELECT o.id, o.timestamp, o.content FROM observations o WHERE o.timestamp < %s AND {not_hidden('o')} "
                     "AND o.content ILIKE ANY(%s) AND EXISTS (SELECT 1 FROM situated_memories s "
                     "  WHERE s.obs_id = o.id AND s.person_id = %s) ORDER BY o.timestamp DESC LIMIT %s",
                     (cutoff, [f"%{w}%" for w in words], viewpoint, WORD_N),
@@ -136,10 +172,51 @@ class RecallEvalStore:
             seen.setdefault(r.id, r)
         return list(seen.values())
 
-    def has_pairs(self, query_id: str) -> bool:
-        """その問いの組がもう表にあるか（回し直しで正解を `GOLD_MAX` 件より増やさないため）。"""
+    def cases(self) -> "tuple[list[Case], int]":
+        """評価する問い（古い順）と、外した組の数。発話の本文は表に無いので、記録から読む。
+
+        正解の記録が消えた組と、隠れた（置き換えられた・畳まれた）組は外す。想起が返さないので、当たりようがない。
+        """
         with self._conn.cursor() as cur:
-            cur.execute(f"SELECT 1 FROM {TABLE} WHERE query_id = %s LIMIT 1", (query_id,))
+            cur.execute(
+                f"SELECT e.query_id, e.gold_id, e.viewpoint, q.content, q.timestamp AS qt, "
+                f"CASE WHEN {hidden('g')} THEN NULL ELSE g.id END AS gid "
+                f"FROM {TABLE} e LEFT JOIN observations q ON q.id = e.query_id "
+                "LEFT JOIN observations g ON g.id = e.gold_id ORDER BY q.timestamp, e.id"
+            )
+            rows = cur.fetchall()
+        by_query: "dict[str, Case]" = {}
+        dropped = 0
+        for r in rows:
+            qid, gold, viewpoint = (
+                str(_get(r, "query_id", 0)),
+                str(_get(r, "gold_id", 1)),
+                str(_get(r, "viewpoint", 2)),
+            )
+            at, gid = _get(r, "qt", 4), _get(r, "gid", 5)
+            if at is None or gid is None:
+                dropped += 1
+                continue
+            old = by_query.get(qid)
+            golds = (old.golds if old else frozenset()) | {gold}
+            by_query[qid] = Case(qid, _get(r, "content", 3) or "", at, viewpoint, golds)
+        return list(by_query.values()), dropped
+
+    def texts(self, ids: "list[str]") -> "dict[str, str]":
+        """記録の本文（評価の道具の確かめで、正解の本文を手がかりにするため）。無い番号は入らない。"""
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT id, content FROM observations WHERE id = ANY(%s)", (list(ids),))
+            return {str(_get(r, "id", 0)): _get(r, "content", 1) or "" for r in cur.fetchall()}
+
+    def has_pairs(self, query_id: str) -> bool:
+        """その問いの、正解が隠れていない組がもう表にあるか（回し直しで正解を `GOLD_MAX` 件より増やさないため）。
+        隠れた組しか無い問いは、集め直せる。"""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                f"SELECT 1 FROM {TABLE} e JOIN observations g ON g.id = e.gold_id "
+                f"WHERE e.query_id = %s AND {not_hidden('g')} LIMIT 1",
+                (query_id,),
+            )
             return cur.fetchone() is not None
 
     def add(self, query_id: str, gold_id: str, *, viewpoint: str, source: str) -> bool:

@@ -186,3 +186,68 @@ async def test_gold_is_the_top_three_at_or_above_the_line():
         fake, text="覚えてないの？", recent="", candidates=["a", "b", "c", "d", "e"]
     )
     assert got == [3, 0, 4]
+
+
+# --- 評価：正解の順位 ---
+
+
+def test_the_rank_counts_only_records_before_the_query():
+    """順位は、問いより前の記録だけで数える（**反証の側**：問い自身と後の記録を数えると、正解の順位が下がる）。"""
+    from familiar_agent.store.recall_eval import rank_of
+
+    q = T0 + timedelta(days=3)
+    got = [
+        ("query", q),
+        ("later", q + timedelta(days=1)),
+        ("other", T0),
+        ("gold", T0 + timedelta(days=1)),
+        ("no-time", None),
+    ]
+    assert rank_of(got, {"gold"}, query_at=q) == 2
+    assert rank_of(got, {"missing"}, query_at=q) is None
+
+
+def test_pairs_are_grouped_by_query_and_vanished_records_are_left_out(db):
+    conn = db.conn()
+    g1 = _obs(conn, "前の話 1", T0)
+    g2 = _obs(conn, "前の話 2", T0 + timedelta(hours=1))
+    q = _obs(conn, "覚えてないの？", T0 + timedelta(days=1))
+    s = _store(db)
+    s.add(q, g1, viewpoint=PAPA, source="自動")
+    s.add(q, g2, viewpoint=PAPA, source="自動")
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM observations WHERE id = %s", (g2,))
+    conn.commit()
+    cases, dropped = s.cases()
+    assert [(c.query_id, c.viewpoint, c.golds) for c in cases] == [(q, PAPA, frozenset({g1}))]
+    assert dropped == 1
+
+
+def test_texts_are_read_by_record_number(db):
+    conn = db.conn()
+    a = _obs(conn, "前の話", T0)
+    assert _store(db).texts([a, str(uuid.uuid4())]) == {a: "前の話"}
+
+
+def test_hidden_records_are_not_candidates_nor_counted_golds(db):
+    """隠れた記録（置き換えられた・畳まれた）は、想起が返さない。候補にせず、評価でも外す（**反証の側**：入れると、
+    想起がどう良くなっても当たらない正解が残る）。"""
+    from tests.hidden_helper import hide
+
+    conn = db.conn()
+    query = _obs(conn, "合宿のこと覚えてないの？", T0 + timedelta(days=3))
+    _face(conn, query, PAPA, vec=1)
+    old = _obs(conn, "合宿は来週（古い版）", T0)
+    _face(conn, old, PAPA, vec=1)
+    new = _obs(conn, "合宿は再来週", T0 + timedelta(hours=1))
+    _face(conn, new, PAPA, vec=1)
+    with conn.cursor() as cur:
+        hide(cur, old, new)
+    conn.commit()
+    s = _store(db)
+    got = {c.id for c in s.candidates(query, viewpoint=PAPA)}
+    assert new in got and old not in got
+    s.add(query, old, viewpoint=PAPA, source="自動")
+    assert s.has_pairs(query) is False  # 隠れた組しか無い問いは、集め直せる
+    cases, dropped = s.cases()
+    assert cases == [] and dropped == 1

@@ -170,3 +170,14 @@ def test_a_failed_migration_is_tried_again_on_the_next_connection(monkeypatch) -
             d.conn()
     assert len(calls) == 2, "落ちた接続を持ったまま、2 回目は当て直さなかった"
     assert d._conn is None
+
+
+def test_a_read_only_connection_can_check_the_migrations(tmp_path):
+    """読み取りだけの接続（記-an の評価の道具）でも、未適用の確かめが通る。表が既にあるときは作る文を出さない。
+    **反証の側**：作る文を出すと、読み取りだけのトランザクションで落ちる。"""
+    psycopg2.connect(_DB_URL).close()  # 表はこの試験 DB にもうある（ほかの接続が作った）
+    ro = psycopg2.connect(_DB_URL, options="-c default_transaction_read_only=on")
+    try:
+        assert pending_migration_ids(ro, tmp_path) == []
+    finally:
+        ro.close()
