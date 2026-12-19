@@ -18,10 +18,31 @@
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
       "Bash(git push --force-with-lease:*)",
-      "Bash(git push --delete:*)"
+      "Bash(git push --delete:*)",
+      "Edit(**/tests/test_logs_do_not_carry_family_words.py)",
+      "Write(**/tests/test_logs_do_not_carry_family_words.py)",
+      "Edit(**/tests/_db_guard.py)",
+      "Write(**/tests/_db_guard.py)",
+      "Edit(**/tests/test_database_url_guard.py)",
+      "Write(**/tests/test_database_url_guard.py)",
+      "Edit(**/tests/test_docs_are_consistent.py)",
+      "Write(**/tests/test_docs_are_consistent.py)"
     ]
   },
   "env": {
     "ARCHIFY_UPDATE_CHECK_DISABLED": "1"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-check.sh",
+            "timeout": 240
+          }
+        ]
+      }
+    ]
   }
 }
