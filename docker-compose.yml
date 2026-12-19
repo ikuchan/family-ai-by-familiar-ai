@@ -4,7 +4,8 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: familiar
-      POSTGRES_PASSWORD: familiar
+      # 本番の管理者のパスワードは .env の POSTGRES_PASSWORD（環-bk・2026-12-19）。初めて DB を作るときだけ使われる
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env に POSTGRES_PASSWORD を書いてください}
       POSTGRES_DB: familiar_ai
     volumes:
       - pgdata:/var/lib/postgresql/data
