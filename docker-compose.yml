@@ -11,7 +11,7 @@ services:
       - ./init/10-vault-schema.sh:/docker-entrypoint-initdb.d/10-vault-schema.sh:ro
       - ../ObsidianMemo/.backup/db:/docker-entrypoint-initdb.d/vault-schema:ro
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"  # この機械の中だけ（環-bk・2026-12-19 本人）。パジュは localhost でつなぐ
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U familiar -d familiar_ai"]
       interval: 5s
@@ -44,7 +44,7 @@ services:
     volumes:
       - pgdata-test:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"  # 試験の DB も、この機械の中だけ
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U familiar -d familiar_test"]
       interval: 5s
