@@ -16,6 +16,7 @@ from familiar_agent.loop import workspace
 from familiar_agent.loop.event_loop import InformationProcessing, Trigger
 from familiar_agent.loop.request import Request
 
+from tests._gate_wait import settled
 from tests.test_event_loop import _agent
 
 WAITED = "前の求めに答えているあいだに届き、答えのあとまで待たせた。"
@@ -51,7 +52,7 @@ def _pushed(*, open_request, ringing: bool) -> Trigger:
 
     async def go():
         task = asyncio.ensure_future(ip.push_utterance("パジュ、止めて", source="keyboard"))
-        await asyncio.sleep(0.01)
+        assert await settled(ip, task)
         got = ip._triggers.get_nowait()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

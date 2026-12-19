@@ -15,6 +15,7 @@ import pytest
 
 from familiar_agent.core.wake_window import KeyText, VoiceText, arrived_at, source_of
 from familiar_agent.realtime_stt_session import RealtimeSttSession
+from tests._gate_wait import settled
 
 
 def test_marked_text_carries_its_arrival_and_source():
@@ -96,7 +97,7 @@ def test_the_trigger_carries_its_arrival():
         )  # 控えを先に戻しておく（門の初めの 1 回だけ DB を読むので、短い待ちに入れない）
         ip._ensure_driver = lambda: None
         task = asyncio.ensure_future(ip.push_utterance("おはよう", source="voice", arrived=8.0))
-        await asyncio.sleep(0.01)
+        assert await settled(ip, task)
         trig = ip._triggers.get_nowait()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

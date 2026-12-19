@@ -14,6 +14,7 @@ import asyncio
 import pytest
 
 from familiar_agent.core.wake_window import fix_name
+from tests._gate_wait import settled
 
 NAMES = ["パジュ"]
 
@@ -71,7 +72,7 @@ def _push(text: str, *, named: bool):
 
     async def go():
         task = asyncio.ensure_future(ip.push_utterance(text, source="voice"))
-        await asyncio.sleep(0.05)
+        assert await settled(ip, task)
         queued = ip._triggers.get_nowait()
         task.cancel()
         await ip.close()

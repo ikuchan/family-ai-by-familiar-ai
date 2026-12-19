@@ -24,14 +24,15 @@ from familiar_agent.core.silence_hold import lifts
 from familiar_agent.loop.event_loop import InformationProcessing, Trigger
 from familiar_agent.loop.request import Lookup
 
+from tests._gate_wait import settled
 from tests.test_event_loop import _agent
 
 pytestmark = pytest.mark.real_window  # 門そのものを確かめる（conftest の窓の開き口を使わない）
 
 
 def _ip(*, timer: bool = False):
-    # 耳の入口（`_ear`）は関数の中で `familiar_agent.agent` を読み込む。初めての読み込み（数十 ms）が `_push` の 0.01 秒の
-    # 待ちに入ると、門を通り終える前に切れて落ちる（1 本だけで回すと落ちた・2026-11-16）。本番は起動で読み込み済み。
+    # 耳の入口（`_ear`）は関数の中で `familiar_agent.agent` を読み込む。本番は起動で読み込み済みなので、ここでも先に読む
+    # （以前は `_push` が 0.01 秒で打ち切っていて、初めての読み込みが間に合わずに落ちた・2026-11-16）。
     import familiar_agent.agent  # noqa: F401
 
     a = _agent(stream_returns=[])
@@ -54,14 +55,32 @@ def _push(ip, text, *, source="voice", arrived=None):
 
     async def go():
         task = asyncio.ensure_future(ip.push_utterance(text, source=source, arrived=arrived))
-        await asyncio.sleep(0.01)
-        queued = not task.done()
+        queued = await settled(ip, task)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
         return queued
 
     return asyncio.run(go())
+
+
+def test_push_waits_for_a_slow_gate_instead_of_timing_out():
+    """門の判断が遅くても（全体テストで機械が混んでいるとき）、捨てた声を「積まれた」と読み違えない（環-bn・2026-12-19）。
+
+    `_push` は以前 0.01 秒だけ待ち、そのとき終わっていなければ積まれたとみなしていた。門が 0.01 秒より遅いと、捨てる声を
+    確かめる試験だけが落ちた（単独では緑、全体テストの中で 12/17〜18 に 2 回）。**反証の側**：遅い門が声を通したときは積まれる。
+    """
+    ip, _ = _ip()
+    real = ip._swallow_if_unheard
+
+    async def slow(trigger):
+        await asyncio.sleep(0.05)
+        return await real(trigger)
+
+    ip._swallow_if_unheard = slow
+    assert _push(ip, "ごちそうさまでした") is False  # 窓の外：捨てる
+    ip._wake_window().open(time.monotonic())
+    assert _push(ip, "うん") is True  # 窓の中：積む
 
 
 # ── 窓の外の入力は、何も起こさない ─────────────────────────────────────────
@@ -209,8 +228,9 @@ def test_a_named_voice_while_noting_does_not_stop_the_version_save():
         ip._background_tasks.add(saving)
         gen = ip._request_generation
         task = asyncio.ensure_future(ip.push_utterance("パジュ、ありがとう", source="voice"))
-        await asyncio.sleep(0.01)
-        queued = not task.done()
+        queued = await settled(ip, task)
+        # 止める指示（`cancel()`）は、仕事が次に回るまで `cancelled()` に出ない。一度譲ってから見る（見直しの指摘）。
+        await asyncio.sleep(0)
         cancelled = saving.cancelled() or saving.done()
         task.cancel()
         saving.cancel()

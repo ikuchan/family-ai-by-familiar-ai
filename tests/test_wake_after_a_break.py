@@ -13,6 +13,7 @@ import asyncio
 import pytest
 
 from familiar_agent.core.wake_window import from_name
+from tests._gate_wait import settled
 
 NAMES = ["パジュ"]
 
@@ -76,7 +77,7 @@ def test_the_loop_gates_and_passes_the_words_from_the_name():
         task = asyncio.ensure_future(
             ip.push_utterance("ちょっとしていいの?パジュ、おはよう", source="voice")
         )
-        await asyncio.sleep(0.05)
+        assert await settled(ip, task)
         queued = ip._triggers.get_nowait()
         task.cancel()
         await ip.close()

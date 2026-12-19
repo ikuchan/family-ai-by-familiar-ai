@@ -22,6 +22,7 @@ import pytest
 from familiar_agent.backends.jev import JevAnswer
 from familiar_agent.loop.event_loop import InformationProcessing
 
+from tests._gate_wait import settled
 from tests.test_event_loop import _agent
 
 pytestmark = pytest.mark.real_window  # 門そのものを確かめる
@@ -60,8 +61,7 @@ def _ip(answer=None, *, exc=None):
 def _push(ip, text, *, source="voice", arrived=None):
     async def go():
         task = asyncio.ensure_future(ip.push_utterance(text, source=source, arrived=arrived))
-        await asyncio.sleep(0.01)
-        queued = not task.done()
+        queued = await settled(ip, task)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
