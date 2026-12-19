@@ -868,9 +868,10 @@ class EmbodiedAgent:
         except Exception:  # noqa: BLE001
             logger.warning("見えの変化を記憶に書けなかった：%s", pose, exc_info=True)
             return
-        logger.info(
-            "見えの変化を記憶に書いた：%s（%s）", pose, "書けた" if obs_id else "書けなかった"
-        )
+        if obs_id:  # 番号を残す（家で、W の記録の番号の行と突き合わせて、想起で浮かんだかを見る）
+            logger.info("見えの変化を記憶に書いた：%s（記録 %s）", pose, obs_id)
+        else:
+            logger.warning("見えの変化を記憶に書けなかった：%s", pose)
 
     def _observation_perspective(self) -> dict:
         """知覚観察の面の材料（P1）。書き手＝エージェント自身、顔ぶれは知覚から。
