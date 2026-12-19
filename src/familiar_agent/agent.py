@@ -700,6 +700,7 @@ class EmbodiedAgent:
                         threshold=cam_cfg.view_change_threshold,
                         settled=cam_cfg.view_change_settled,
                         cooldown_sec=cam_cfg.view_change_cooldown_sec,
+                        on_change=self._remember_view_change,
                     )
                 except Exception:  # noqa: BLE001
                     logger.warning(
@@ -844,6 +845,32 @@ class EmbodiedAgent:
         if not self.speaker_known():
             return self._pmm.get_agent_memory()
         return self._pmm.get_speaker_memory() or self._pmm.get_agent_memory()
+
+    async def _remember_view_change(self, pose: str, what: str) -> None:
+        """見回りで気づいた物の変化を、観察の記録として記憶に書く（知-i 段 2b・2026-12-19 本人「記憶に入れて、思い出したらにして」）。
+
+        話題にするかは、ふつうの想起でこの記録が浮かんだときに任せる（底上げも W への下限も付けない）。求めの外で書くので親は無い。
+        書けなくても見回りは続ける。
+        """
+        from . import view_change as _vc
+
+        try:
+            obs_id = await self._oif.write(
+                MI(
+                    id="",
+                    content=_vc.memory_text(pose, what)[: self.config.completion_content_max],
+                    timestamp=None,
+                    direction="観察",
+                    parent_id=None,
+                ),
+                **self._observation_perspective(),
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("見えの変化を記憶に書けなかった：%s", pose, exc_info=True)
+            return
+        logger.info(
+            "見えの変化を記憶に書いた：%s（%s）", pose, "書けた" if obs_id else "書けなかった"
+        )
 
     def _observation_perspective(self) -> dict:
         """知覚観察の面の材料（P1）。書き手＝エージェント自身、顔ぶれは知覚から。

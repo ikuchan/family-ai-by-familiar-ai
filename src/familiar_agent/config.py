@@ -183,8 +183,6 @@ class CameraConfig:
     view_change_settled: float = 0.02
     # 同じ定点を見比べ直すまで空ける秒（明るさだけの違いで繰り返し呼ばない）。
     view_change_cooldown_sec: float = 6 * 3600.0
-    # 物の変化を、次の話しかけで渡すまで残す時間（知-i 段 2b）。これより古い変化は渡さずに捨てる。〔仮・本人の確認待ち〕
-    view_notice_max_hours: float = 24.0
 
     def stream_url(self, stream: str = "stream1") -> str | int:
         """Build the RTSP or USB source URL — the single authoritative place.

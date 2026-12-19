@@ -18,12 +18,12 @@ import asyncio
 import contextlib
 import logging
 import time
-from datetime import datetime, timezone
 from collections.abc import Callable
 from typing import Any
 
 from .poses import nearest_pose
 from .core.aio import wait_within
+from .core.redact import chars
 from .core.occupancy_rules import StaticBoxes, count_moving, reset
 from .occupancy_map import OccupancyMap
 from . import view_change
@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 # 見比べ 1 回の締切（秒）。視覚のモデルが返らなくても、次の見比べを塞がない。
 _VIEW_JUDGE_SEC = 30.0
+# 見えの変化を記憶に書くのを待つ上限（秒）。止まると見比べの仕事が終わらず、以後の見回りが見比べを始めない（知-i 段 2b）。
+_VIEW_REMEMBER_SEC = 30.0
 
 
 #: 人を見なかった読みの種類（知-bg 段 1）。居なくなった行に、この順で回数を並べる。
@@ -96,6 +98,7 @@ class OccupancySensor:
         # 前の見えと見比べ（知-i 段 2）。挿されなければ見比べない。
         self._view_store: Any = None
         self._view_judge: Any = None
+        self._view_on_change: Any = None  # 物が変わったら記憶に書く口（知-i 段 2b）
         self._view_threshold = 0.0
         self._view_settled = 0.0
         self._view_cooldown_sec = 0.0
@@ -141,8 +144,11 @@ class OccupancySensor:
         threshold: float,
         settled: float,
         cooldown_sec: float,
+        on_change: Any = None,
     ) -> None:
         """前の見えの置き場と、前と今の画像（JPEG のバイト列 2 つ）を見比べる関数を挿す（知-i 段 2）。
+
+        `on_change(定点, 何が変わったか)` は物が変わったときに待つ口で、エージェントが記憶に書く（段 2b）。
 
         `judge(before, after)` は `("物" | "明るさ" | "なし", 何が変わったか)` か None を返す。値は
         `config.camera.view_change_*` から渡す（既定はそこにだけ置く）。
@@ -152,6 +158,7 @@ class OccupancySensor:
         self._view_threshold = threshold
         self._view_settled = settled
         self._view_cooldown_sec = cooldown_sec
+        self._view_on_change = on_change
 
     def scene_surprise(self) -> float | None:
         """直近の $\\widehat{S}_{景色}$（定点の「普通」からのコサイン距離）。
@@ -339,7 +346,7 @@ class OccupancySensor:
 
         人が映っていない・落ち着いた見えだけを扱う（毎回 DB を読まないよう、先にここで落とす）。前の見えが
         まだ無ければ、この見えを前の見えにする。見比べは視覚のモデルを呼ぶので、見回りを待たせないよう
-        1 回きりの仕事にし、同時には 1 つだけ走らせる。物が変わったら、次の話しかけで 1 回だけ書き手に渡す（段 2b・`view_change.note`）。
+        1 回きりの仕事にし、同時には 1 つだけ走らせる。物が変わったら、記憶に書く口へ渡す（段 2b・2026-12-19 本人「記憶に入れて、思い出したらにして」）。
         """
         if self._view_store is None or self._view_judge is None:
             return
@@ -398,14 +405,26 @@ class OccupancySensor:
                 return
             self._view_store.save(pose_name, seen, image)
             if verdict[0] == "物":
+                # 何が変わったかの文は家の中の様子なので、info には字数だけ（ログの決まり）。文は debug。
                 logger.info(
-                    "見えが変わった：%s（前の見えから %.3f）%s", pose_name, distance, verdict[1]
+                    "見えが変わった：%s（前の見えから %.3f・%s）",
+                    pose_name,
+                    distance,
+                    chars(verdict[1]),
                 )
-                # 次の話しかけで 1 回だけ書き手に渡す（段 2b）。明るさだけの違いは話題にしない。
-                if verdict[1] and not await asyncio.to_thread(
-                    view_change.note, pose_name, verdict[1], now=datetime.now(timezone.utc)
-                ):
-                    logger.warning("見えの変化を知らせ待ちに置けなかった：%s", pose_name)
+                logger.debug("見えが変わった：%s：%s", pose_name, verdict[1])
+                # 記憶に書く（段 2b）。話題にするかは想起に任せる。明るさだけの違いは書かない。
+                if verdict[1] and self._view_on_change is not None:
+                    try:
+                        await wait_within(
+                            self._view_on_change(pose_name, verdict[1]), _VIEW_REMEMBER_SEC
+                        )
+                    except asyncio.TimeoutError:
+                        logger.warning(
+                            "見えの変化を %.0f 秒で記憶に書き終えなかった：%s",
+                            _VIEW_REMEMBER_SEC,
+                            pose_name,
+                        )
             else:
                 logger.info(
                     "見比べた：%s は %s（前の見えから %.3f）", pose_name, verdict[0], distance

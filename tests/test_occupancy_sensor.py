@@ -304,7 +304,11 @@ def _sensor_with_views(*, earlier=None, verdict=None, people=0, tmp_path=None):
     views.save = MagicMock()
     views.mark_checked = MagicMock()
     judge = AsyncMock(return_value=verdict)
-    s.attach_view_change(views, judge, threshold=0.15, settled=0.02, cooldown_sec=6 * 3600.0)
+    changed = AsyncMock()
+    s.attach_view_change(
+        views, judge, threshold=0.15, settled=0.02, cooldown_sec=6 * 3600.0, on_change=changed
+    )
+    s._test_changed = changed
     return s, views, judge
 
 
@@ -388,21 +392,37 @@ def test_a_view_with_someone_in_it_is_neither_kept_nor_compared(tmp_path):
     views.mark_checked.assert_not_called()
 
 
-def test_a_moved_thing_is_noted_for_the_next_talk_and_light_is_not(tmp_path, monkeypatch):
-    """知-i 段 2b：「物」だけを知らせ待ちに置く。**反証の側**：明るさ・読めない判定は置かない。"""
-    from familiar_agent import view_change
-
-    noted: list = []
-    monkeypatch.setattr(
-        view_change, "note", lambda pose, what, *, now: noted.append((pose, what)) or True
-    )
+def test_a_moved_thing_is_told_to_memory_and_light_is_not(tmp_path):
+    """知-i 段 2b（2026-12-19 本人「記憶に入れて、思い出したらにして」）：「物」だけを記憶に書く口へ渡す。
+    **反証の側**：明るさ・読めない判定は渡さない。"""
     s, _views, _judge = _sensor_with_views(
         earlier=_OLD, verdict=("物", "棚に箱が増えた"), tmp_path=tmp_path
     )
     asyncio.run(_check_and_settle(s))
-    assert noted == [("出入り口", "棚に箱が増えた")]
+    s._test_changed.assert_awaited_once_with("出入り口", "棚に箱が増えた")
     for verdict in (("明るさ", ""), None):
-        noted.clear()
         s, _views, _judge = _sensor_with_views(earlier=_OLD, verdict=verdict, tmp_path=tmp_path)
         asyncio.run(_check_and_settle(s))
-        assert noted == []
+        s._test_changed.assert_not_awaited()
+
+
+def test_a_slow_memory_write_does_not_stop_later_comparisons(tmp_path, monkeypatch):
+    """記憶に書く口が止まっても、見比べの仕事は上限で終わる（終わらないと、以後の見回りが見比べを始めない・見直しの指摘）。
+    **反証の側**：上限が無ければ、この試験は settle_view で 1 秒待ち、仕事は書き終えるまで終わらない。"""
+    import time as _time
+
+    from familiar_agent import occupancy_sensor as occ
+
+    monkeypatch.setattr(occ, "_VIEW_REMEMBER_SEC", 0.05)
+    s, _views, _judge = _sensor_with_views(
+        earlier=_OLD, verdict=("物", "棚に箱が増えた"), tmp_path=tmp_path
+    )
+
+    async def slow(pose, what):
+        await asyncio.sleep(1.0)
+
+    s._view_on_change = slow
+    began = _time.monotonic()
+    asyncio.run(_check_and_settle(s))
+    assert _time.monotonic() - began < 0.8
+    assert s._view_task is not None and s._view_task.done()

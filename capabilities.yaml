@@ -102,10 +102,10 @@ capabilities:
       Uses the `tools/camera.py` module.
       While patrolling the named views, an empty settled view that differs a lot from the last one
       kept for that view is shown side by side with it to the light vision model. When things in
-      the room were added, removed or moved (not just the light), the change is noted and given
-      once, when someone at home next talks (not from the app), in the [いま] of the writer and the main
-      LLM; whether to mention it is up to them. Changes older than 24 hours are dropped.
-      Implemented in `view_change.py` and `occupancy_sensor.py`.
+      the room were added, removed or moved (not just the light), the change is written to memory as
+      an observation ("見回りで、<view>のほうが前に見たときと変わっていた：<what>"). Paju brings it up only
+      if ordinary recall surfaces that memory later; there is no queue and no special boost.
+      Implemented in `view_change.py`, `occupancy_sensor.py` and `Agent._remember_view_change`.
     enabled_env: CAMERA_HOST
   - id: deferred_fetch
     summary: Asynchronously fetch content from a URL and inject it on the next turn
