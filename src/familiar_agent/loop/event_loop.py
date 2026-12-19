@@ -4820,7 +4820,18 @@ class InformationProcessing:
         return _ReactionCue(self, thinking)
 
     def _arbiter(self) -> Arbiter:
+        from ..backends.gemini_decision import GeminiDecisionClient
+
         agent = self._agent
+        cfg = agent.config
+        # 返すか黙るかを先に聞く口（出-ew・2026-12-19 本人）。鍵は声の合成と同じ Gemini の鍵、待つ秒は Jev と同じ。鍵が無ければ
+        # 作らない（軽量LLM だけが判定する）
+        key = getattr(getattr(cfg, "tts", None), "gemini_api_key", "")
+        decider = (
+            GeminiDecisionClient(api_key=key, timeout=float(cfg.jev_timeout_sec))
+            if isinstance(key, str) and key
+            else None
+        )
         return Arbiter(
             jev=getattr(agent, "_jev", None),
             writer=agent._utility_backend,
@@ -4828,6 +4839,7 @@ class InformationProcessing:
             promise_min=float(getattr(agent.config, "arbiter_promise_min", 0.6)),
             mood_quiet_min=float(getattr(agent.config, "arbiter_mood_quiet_min", 0.5)),
             me=self._me,  # Jev の問いで自分を書く名前（W と同じ・記-z）
+            decider=decider,
         )
 
     def _arbiter_input(

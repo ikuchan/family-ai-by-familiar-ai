@@ -174,12 +174,13 @@ def system_of(writer: MagicMock) -> str:
 
 
 async def decide(
-    *, jev, writer=None, timeout: "float | None" = 2.0, on_decided=None, **inp
+    *, jev, writer=None, timeout: "float | None" = 2.0, on_decided=None, decider=None, **inp
 ) -> Decision:
-    """材料（`ArbiterInput` の欄）から本物の `Arbiter.decide` を呼ぶ。`on_decided` は決まったら知らせる口（出-bg）。"""
+    """材料（`ArbiterInput` の欄）から本物の `Arbiter.decide` を呼ぶ。`on_decided` は決まったら知らせる口（出-bg）。
+    `decider` は返すか黙るかを先に聞く判断の口（Gemini Decision 2・出-ew）。"""
     inp.setdefault("workspace_ctx", "")
     # 意味と動作の線は `utterance_meaning` が持つ。確認の答えの下限（`min_conf`）は既定の 0.6 のまま（環-at）。
-    arbiter = Arbiter(jev=jev, writer=writer or writer_says(), timeout=timeout)
+    arbiter = Arbiter(jev=jev, writer=writer or writer_says(), timeout=timeout, decider=decider)
     if on_decided is None:
         return await arbiter.decide(ArbiterInput(**inp))
     return await arbiter.decide(ArbiterInput(**inp), on_decided=on_decided)

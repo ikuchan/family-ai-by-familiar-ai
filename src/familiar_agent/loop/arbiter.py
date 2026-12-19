@@ -773,8 +773,11 @@ class Arbiter:
         promise_min: float = 0.6,
         mood_quiet_min: float = 0.5,
         me: "Callable[[], str] | None" = None,
+        decider=None,
     ) -> None:
         self._jev = jev
+        #: 返すか黙るかを先に聞く判断の口（Gemini Decision 2・出-ew・2026-12-19 本人）。無い・聞けなければ軽量LLM が判定する。
+        self._decider = decider
         #: Jev の問いでパジュ自身を書く名前を返す口（W と同じ `config.agent_names`・記-z）。無ければ判定の既定（「わたし」）。
         self._me: "Callable[[], str | None]" = me or (lambda: None)
         #: 軽い返事が約束していると見なすはいの確率の境目（`AgentConfig.arbiter_promise_min`・出-dl）。
@@ -1800,27 +1803,57 @@ _MISHEARD = (
     "聞き取れなかったと伝えて、もう一度言ってほしいと短く問いかける（「？」で終える）"
 )
 
-#: 返すか黙るかの判定の指示（出-db 段 E・2026-10-25・本人の決定ウ・形 2）。書く呼び出しの中で確かめさせると、長い指示に
+#: 返すか黙るかの判定の決まり（出-db 段 E・2026-10-25・本人の決定ウ・形 2）。書く呼び出しの中で確かめさせると、長い指示に
 #: 埋もれて 12 件中 5 件しか黙らなかった。短い指示で判定だけを聞くと 9 件黙った（gemini-3.1-flash-lite・本物は全部返した）。
-#: 2026-12-19（本人）：Jev と同じ状態・窓の前のやりとり・いまの気分を読ませ、理由を書いてから判定させる。12/01〜19 の 35 回で
-#: 3 回ずつ試し、テレビや崩れた言葉 11 回は黙るまま、お礼とあいさつは気分どおりに分かれた（`設計方針_判定の段` §2.2.5）。
-_SILENCE_JUDGE = """\
-あなたは家庭のロボット。家族と声で話す。
+#: 2026-12-19（本人）：Jev と同じ状態・窓の前のやりとり・いまの気分を読ませる。文は本人と直した案で、12/01〜19 の 35 回で
+#: テレビや崩れた言葉には黙り、アプリの説明には返し、お礼とあいさつは気分どおりに分かれた（`設計方針_判定の段` §2.2.5）。
+#: Gemini Decision 2 には選択肢の問いとして、軽量LLM には書き方を足して渡す（同じ決まりを 1 か所に持つ）。
+_SILENCE_RULES = """あなたは家族と声で話すロボット。
 [ロボットの呼び名]
 {names}
 
-いま届いた言葉は、音声の書き起こし。テレビや動画の声、家族どうしの話、聞き間違いで崩れた文も届く。
 下の状態（いまの時刻・誰が居るか・作業状態・窓の前のやりとり・窓の会話・思い出したこと）を全部読んでから決める。窓の前のやりとりと窓の会話は、ひと続きの会話として読む。
 
-次の三つを確かめる。
-1. 書き起こしが、意味の通る日本語になっているか
-2. あなたに向けた言葉か（あなたへの頼み・問い、あなたの問いへの返事、あなたとしている遊びの続き）
-3. 返す中身があるか
-三つとも当てはまるときだけ「判定：返す」。一つでも当てはまらない、または迷うときは「判定：黙る」。迷って聞き返すより、黙る方を選ぶ。
+まず、次の三つを確かめる。
+1. 書き起こしが、意味の通る日本語になっているか（いま届いた言葉は音声の書き起こしで、聞き間違いで崩れた文も届く）
+2. あなたに向けた言葉か（あなたへの頼み・問い、あなたの問いや言葉への返事、あなたとしている遊びの続きであるか。ただし、テレビや動画の声、家族どうしの話も届くことに注意）
+3. 返す中身があるか（お礼、あいさつ、あなたの言葉への返事なら、短く返すことが中身になる）
 
-あなたに向けたお礼、あいさつ、あなたの言葉への短い返事（「ありがとう」「大丈夫だよ」「さようなら」など）に返すかは、[いまの気分]で決める。気分がふだんの幅か、それより明るければ短く返す。快がふだんの幅より低いか、不快がふだんの幅より高く沈んでいれば「判定：気分で黙る」。
+三つとも当てはまるときは「判定：返す」。一つでも当てはまらない、または迷うときは「判定：黙る」。迷って聞き返すより、黙る方を選ぶ。
 
-書き方：三つの確かめを、それぞれ 1 行で理由とともに書いてから、最後に「判定：返す」か「判定：黙る」か「判定：気分で黙る」の 1 行を書く。"""
+ただし、あなたに向けたお礼、あいさつ、あなたの言葉への短い返事（「ありがとう」「大丈夫だよ」「さようなら」など）だけは、[いまの気分]で決める。快がふだんの幅より低いか、不快がふだんの幅より高く沈んでいれば「判定：気分で黙る」。そうでなければ短く返す。それ以外の言葉には「判定：気分で黙る」を使わない。"""
+#: 軽量LLM の書き方。1 行だけの判定は揺れたので、三つの確かめの理由を書いてから判定させる（選んだ理由だけでは、雑音に返し、
+#: アプリの説明に黙り、気分の決まりが抜けた・2026-12-19 の 35 回）。
+_SILENCE_JUDGE = (
+    _SILENCE_RULES
+    + "\n\n書き方：三つの確かめを、それぞれ 1 行で理由とともに書いてから、最後に「判定：返す」か「判定：黙る」か"
+    "「判定：気分で黙る」の 1 行を書く。"
+)
+#: Gemini Decision 2 への選択肢（キーは軽量LLM の判定の語と同じ）。
+_SILENCE_CHOICES = {
+    "返す": "三つとも当てはまる（意味が通る・あなたに向けた言葉・返す中身がある）。お礼やあいさつで、気分がふだんの幅か、"
+    "それより明るいときもこれ",
+    "黙る": "一つでも当てはまらない、または迷う（崩れた書き起こし、テレビや動画の声、家族どうしの話など）",
+    "気分で黙る": "あなたに向けたお礼・あいさつ・短い返事で、快がふだんの幅より低いか、不快がふだんの幅より高く沈んでいる。"
+    "それ以外の言葉には選ばない",
+}
+
+
+#: Gemini Decision 2 に聞けなかったあと、聞かずに軽量LLM に回す時刻（判断の口の切り替えと同じ間・`backends/judge`）。
+#: 調停は発話ごとに作り直すので、間は部品の側に持つ（止まっている試用版を、発話ごとに待たない・見直しの指摘）。
+_DECIDER_DOWN: "dict[str, float]" = {"until": 0.0}
+#: 返すか黙るかの待つ秒のうち、Gemini Decision 2 に使う割合（〔仮〕2026-12-19）。12/19 の 210 回で最長 0.64 秒なので、4 秒なら
+#: 1 秒で足り、軽量LLM（理由を書くので最長 2.92 秒）に 3 秒が残る。止まった口に秒を取られて、軽量LLM が時間切れで「返す」に
+#: 倒れ、テレビに返すのを防ぐ（見直しの指摘）。
+_DECIDER_SHARE = 0.25
+
+
+def _silence_question(names: str) -> dict:
+    """Gemini Decision 2 への問い。呼び名も渡す（調停の状態には呼び名が無い・12/19 の 35 回で判定は変わらなかった）。"""
+    from ..backends.jev import choice
+
+    rules = _SILENCE_RULES.format(names=names)
+    return choice(rules + "\n\n[いま届いた言葉]に、どう応じるかを選ぶ。", _SILENCE_CHOICES)
 
 
 def _timeout_of(arbiter: "Arbiter") -> float:
@@ -1873,10 +1906,29 @@ async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput) -> str:
     started = time.monotonic()
     try:
         prompt = _silence_prompt(arbiter, inp)  # W を組み直す（DB を読む）。失敗も返す側へ
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001
+        logger.warning("返すか黙るかを決められなかった（返す）", exc_info=True)
+        return "返す"
+    names = "、".join(inp.agent_names) or "（なし）"
+    budget = _silence_timeout_of(
+        arbiter
+    )  # 判断の口と軽量LLM で分け合う（遅れの上限を変えない・見直しの指摘）
+    decided = await _decided_by_model(arbiter, prompt, names, budget)
+    if decided is not None:
+        got, who = decided
+        took = time.monotonic() - started
+        logger.info("調停：返すか黙るか %.2f 秒（%s・判断の口）", took, got)
+        measure.record("返すか黙るか", 秒=f"{took:.2f}", 判定=got, 担い手=who)
+        return got
+    left = budget - (time.monotonic() - started)
+    try:
+        if left <= 0:
+            raise asyncio.TimeoutError
         reply = str(
             await wait_within(
-                arbiter._writer.complete(prompt, _SILENCE_JUDGE_TOKENS, system=system),
-                _silence_timeout_of(arbiter),
+                arbiter._writer.complete(prompt, _SILENCE_JUDGE_TOKENS, system=system), left
             )
         )
     except asyncio.CancelledError:
@@ -1887,9 +1939,47 @@ async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput) -> str:
     verdicts = _JUDGED.findall(reply)
     got = verdicts[-1] if verdicts else ""
     took = time.monotonic() - started
-    logger.info("調停：返すか黙るか %.2f 秒（%s）", took, got or "読めないので返す")
-    measure.record("返すか黙るか", 秒=f"{took:.2f}", 判定=got or "読めない")
+    logger.info("調停：返すか黙るか %.2f 秒（%s・軽量LLM）", took, got or "読めないので返す")
+    measure.record("返すか黙るか", 秒=f"{took:.2f}", 判定=got or "読めない", 担い手="軽量LLM")
     return got or "返す"
+
+
+async def _decided_by_model(
+    arbiter: "Arbiter", prompt: str, names: str, budget: float
+) -> "tuple[str, str] | None":
+    """Gemini Decision 2 に先に聞いた判定と、答えたモデルの名前。口が無い・聞けない・確信度が下限（`jev_confidence_min`）より
+    低い・選択肢の外・答えの形が違うときは None（軽量LLM に回す）。聞けなかったあとは少しのあいだ聞かない。"""
+    from ..backends.judge import SKIP_AFTER_FAILURE_SEC
+    from ..core.jev_judges import picked
+
+    decider = arbiter._decider
+    if decider is None or not getattr(decider, "available", False):
+        return None
+    if time.monotonic() < _DECIDER_DOWN["until"]:
+        return None
+    try:
+        answer = await wait_within(
+            decider.ask(prompt, {"verdict": _silence_question(names)}), budget * _DECIDER_SHARE
+        )
+        got = picked(answer, "verdict", arbiter._min_conf) if answer.ok else None
+        if not answer.ok:
+            raise RuntimeError(answer.error or "聞けなかった")
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        _DECIDER_DOWN["until"] = time.monotonic() + SKIP_AFTER_FAILURE_SEC
+        logger.warning(
+            "返すか黙るかを判断の口に聞けなかった（%.0f 秒は軽量LLM に回す）：%s",
+            SKIP_AFTER_FAILURE_SEC,
+            type(e).__name__,
+        )
+        return None
+    if got not in _SILENCE_CHOICES:
+        logger.info(
+            "返すか黙るかの判断の口の答えが使えない（確信度が低い・選択肢の外）ので軽量LLM に回す"
+        )
+        return None
+    return got, answer.model or "判断の口"
 
 
 #: 沈んで黙るときに機械が言う一言（記-al 決定 137・本人「話したくない。と機械的に付け加えて」）。

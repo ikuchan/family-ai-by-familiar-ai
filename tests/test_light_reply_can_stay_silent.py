@@ -341,3 +341,179 @@ def test_the_extra_wait_of_the_judge_is_kept_out_of_the_arbiter_time(monkeypatch
     judge_secs = [float(f["秒"]) for k, f in rows if k == "返すか黙るか"]
     assert judge_secs and judge_secs[0] >= 0.3
     assert arbiter_secs and arbiter_secs[0] < 0.2  # 判定の余分な 0.3 秒は入らない
+
+
+# ── 返すか黙るかは Gemini Decision 2 に先に聞く（2026-12-19 本人「はい」）────────────────────────────────
+#
+# 家の 35 回で、Gemini Decision 2 は Haiku の直した案と同じくテレビや崩れた言葉に全部黙り、今日のアプリの言葉に返し、
+# 秒は中央 0.27（Haiku 1.60）だった。聞けない・答えが読めないときは、これまでの Haiku の判定に回す。
+
+
+@pytest.fixture(autouse=True)
+def _decider_is_up():
+    """聞けなかったあとの間は部品の側に残るので、試験ごとに戻す。"""
+    from familiar_agent.loop import arbiter
+
+    arbiter._DECIDER_DOWN["until"] = 0.0
+    yield
+    arbiter._DECIDER_DOWN["until"] = 0.0
+
+
+def _decider(
+    choice: "str | None" = "返す",
+    *,
+    ok: bool = True,
+    raises=None,
+    confidence: float = 0.9,
+    answers: "dict | None" = None,
+    delay: float = 0.0,
+) -> MagicMock:
+    d = MagicMock()
+    d.available = True
+    if raises is not None:
+        d.ask = AsyncMock(side_effect=raises)
+        return d
+    got = (
+        answers
+        if answers is not None
+        else {"verdict": {"choice": choice, "confidence": confidence}}
+    )
+
+    async def ask(state, questions):
+        if delay:
+            await asyncio.sleep(delay)
+        return JevAnswer(ok=ok, answers=got if ok else {}, model="gemini-decision-2")
+
+    d.ask = AsyncMock(side_effect=ask)
+    return d
+
+
+def test_the_decision_model_is_asked_first_and_haiku_is_not_called(monkeypatch):
+    from familiar_agent.core import measure
+
+    got: list = []
+    monkeypatch.setattr(measure, "record", lambda kind, **f: got.append((kind, f)))
+    w = _writer(judge="判定：返す")
+    d = _run(_LIGHT, w, decider=_decider("黙る"))
+    assert (d.branch, d.text) == ("light", "")
+    assert [c for c in w.calls if c[0] == "judge"] == []
+    assert ("返すか黙るか", "gemini-decision-2") in [(k, f.get("担い手")) for k, f in got]
+    # **反証の側**：返すなら、書いた文を話す
+    assert _run(_LIGHT, _writer(), decider=_decider("返す")).text == "うん、いいよ。"
+
+
+def test_the_decision_model_reads_the_same_state_and_rules_as_haiku():
+    dm = _decider("返す")
+    _run(_LIGHT, _writer(), decider=dm, mood_ctx="快 0.17・不快 0.10")
+    state, questions = dm.ask.call_args.args
+    assert "[いまの気分]" in state and "快 0.17" in state
+    assert state.rstrip().endswith("きょうも退屈してたんだ")
+    q = questions["verdict"]
+    assert q["type"] == "choice"
+    assert set(q["criteria"]) == {"返す", "黙る", "気分で黙る"}
+    assert "[いまの気分]で決める" in q["instructions"]
+    assert "テレビや動画の声" in q["instructions"]
+
+
+@pytest.mark.parametrize(
+    "dm",
+    [
+        _decider(ok=False),
+        _decider("わからない"),
+        _decider(raises=RuntimeError("試用版")),
+    ],
+    ids=["聞けない", "選択肢の外", "例外"],
+)
+def test_when_the_decision_model_fails_haiku_judges(dm):
+    w = _writer(judge="判定：黙る")
+    assert _run(_LIGHT, w, decider=dm).text == ""
+    assert [c for c in w.calls if c[0] == "judge"]
+
+
+def test_mood_quiet_from_the_decision_model_says_it_does_not_want_to_talk():
+    d = _run(_LIGHT, _writer(), decider=_decider("気分で黙る"), mood_ctx="快 0.02・不快 0.40")
+    assert d.text == "話したくない"
+
+
+def test_haiku_reads_the_rules_the_family_chose():
+    """Haiku の判定の指示（2026-12-19 本人と直した案）。"""
+    w = _writer()
+    _run(_LIGHT, w)
+    system = _judge_call(w).kwargs["system"]
+    assert "あなたの問いや言葉への返事" in system
+    assert "短く返すことが中身になる" in system
+    assert "それ以外の言葉には「判定：気分で黙る」を使わない" in system
+
+
+def test_the_loop_gives_the_arbiter_the_decision_model():
+    from familiar_agent.backends.gemini_decision import GeminiDecisionClient
+    from tests.test_search_twice_then_answer import _ip
+
+    ip = _ip()
+    ip._agent.config.tts.gemini_api_key = "鍵"
+    ip._agent.config.jev_timeout_sec = 2.0
+    dm = ip._arbiter()._decider
+    assert isinstance(dm, GeminiDecisionClient)
+    assert dm.available and dm.model == "gemini-decision-2" and dm.timeout == 2.0
+    # **反証の側**：鍵が無ければ作らない（軽量LLM だけが判定する・偽の設定で本物へつながない）
+    ip._agent.config.tts.gemini_api_key = ""
+    assert ip._arbiter()._decider is None
+
+
+def test_the_decision_model_is_told_the_robot_names():
+    dm = _decider("返す")
+    _run(_LIGHT, _writer(), decider=dm, agent_names=("パジュ", "パチュ"))
+    _state, questions = dm.ask.call_args.args
+    assert "パジュ、パチュ" in questions["verdict"]["instructions"]
+
+
+@pytest.mark.parametrize(
+    "dm",
+    [
+        _decider("黙る", confidence=0.4),
+        _decider(answers={"verdict": "返す"}),
+        _decider(answers={"verdict": {"choice": ["黙る"], "confidence": 0.9}}),
+    ],
+    ids=["確信度が低い", "答えが文字列", "選択肢が一覧"],
+)
+def test_an_unusable_answer_goes_to_haiku_without_raising(dm):
+    w = _writer(judge="判定：返す")
+    assert _run(_LIGHT, w, decider=dm).text == "うん、いいよ。"
+    assert [c for c in w.calls if c[0] == "judge"]
+
+
+def test_after_a_failure_the_decision_model_is_skipped_for_a_while():
+    _run(_LIGHT, _writer(), decider=_decider(ok=False))
+    again = _decider("黙る")
+    assert _run(_LIGHT, _writer(judge="判定：返す"), decider=again).text == "うん、いいよ。"
+    again.ask.assert_not_called()
+    # **反証の側**：確信度が低いだけ（答えはあった）なら、次も聞く
+    from familiar_agent.loop import arbiter
+
+    arbiter._DECIDER_DOWN["until"] = 0.0
+    _run(_LIGHT, _writer(), decider=_decider("黙る", confidence=0.4))
+    later = _decider("黙る")
+    assert _run(_LIGHT, _writer(), decider=later).text == ""
+    later.ask.assert_called_once()
+
+
+def test_a_hanging_decision_model_does_not_stretch_the_wait():
+    """判断の口と軽量LLM は、返すか黙るかの待つ秒を分け合う（遅れの上限を変えない）。判断の口は 4 分の 1 まで。"""
+    import time
+
+    from tests._arbiter_fakes import decide
+
+    started = time.monotonic()
+    d = asyncio.run(
+        decide(
+            jev=_jev(_LIGHT),
+            writer=_writer(judge="判定：黙る", delay=0.2),
+            utterance="きょうも退屈してたんだ",
+            origin="発話",
+            timeout=0.5,
+            decider=_decider("黙る", delay=5.0),
+        )
+    )
+    assert time.monotonic() - started < 1.5
+    # 止まった口は待つ秒の 4 分の 1 しか取らないので、軽量LLM が黙ると決められる（「返す」に倒れてテレビに返さない）
+    assert d.text == ""
