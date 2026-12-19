@@ -4787,6 +4787,10 @@ class InformationProcessing:
         if getattr(decision, "offer_accepted", False) is True:
             self._req.accepted_offer = offer  # 主LLM に 1 行添える（`_build_system`・出-dj）
             self._req.accepted_offer_lookups = len(self._req.lookups)
+        if decision.branch == "light" and decision.text:
+            # 書き手が文を書いた回だけ、渡した W の記録の番号を 1 行残す（記-an 決定 (8)・軽い道で答えた回を分ける）。
+            # 書き手を呼ばなかった回に出すと、見ていない W を「書き手に渡した」と読ませる（見直しの指摘）。
+            ws.sent_to_writer()
         # 何を選んだかは INFO（出-k-い の材料。DEBUG では実機で見えなかった）。
         logger.info(
             "event-loop 調停=%s effort=%s action=%s",

@@ -222,6 +222,7 @@ def test_a_tool_return_iteration_does_not_use_up_the_check():
     _decide_with(ip, _asked(), "3分測って")
     ws = MagicMock(
         for_arbiter="",
+        sent_to_writer=lambda: "",
         memories=[],
         returned_actions=frozenset({"recall"}),
         returned_lookups=(("recall", False, "r"),),

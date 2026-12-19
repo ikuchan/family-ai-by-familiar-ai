@@ -192,6 +192,7 @@ def ws_of(*, text: str = "", memories=None, returned_lookups=()) -> SimpleNamesp
     """
     ws = SimpleNamespace(
         for_arbiter=text,
+        sent_to_writer=lambda: text,
         memories=memories or [],
         returned_actions=frozenset(a for a, _f, _r in returned_lookups),
         returned_lookups=returned_lookups,

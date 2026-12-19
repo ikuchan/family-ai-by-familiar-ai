@@ -688,6 +688,10 @@ class Workspace:
         """書き手（軽量LLM）へ渡す W。窓の会話の中なら [直近のやりとり] を外す（窓の会話は別に渡す・環-ar 段 C）。"""
         return self.render(self.n_arbiter, window=True, with_talk=False)
 
+    def sent_to_writer(self) -> str:
+        """書き手（軽量LLM）に渡す W（`for_arbiter` と同じ）。渡した記録の番号をログに 1 行残す（記-an 決定 (8)・軽い道で答えた回）。"""
+        return self.render(self.n_arbiter, window=True, with_talk=False, log_as="書き手")
+
     # ── Jev へ送る W（出-bw・2026-10-12・本人の決定）────────────────────────────────
     # 送る前に測って、上限を超えたら一度で削る。重なりは 3 つの道（Jev・主LLM・軽量LLM）とも除く（出-br）。
 

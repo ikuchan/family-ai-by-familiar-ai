@@ -70,3 +70,52 @@ def test_the_line_splits_recalled_and_recent_ids(caplog):
     recalled, recent = lines[0].split("｜")
     assert "m-9" in recalled and "q1" in recent and "q1" not in recalled
     assert "架空の言葉" not in lines[0]
+
+
+def test_the_w_sent_to_the_writer_logs_its_ids_too(caplog):
+    """書き手（軽量LLM）に渡す W も、組むときに番号を 1 行出す（2026-12-19・相談役の指摘）。「覚えてないの？」への返事が軽い
+    書き手の道で閉じると、主LLM の行が出ず、W に正解があったかを分けられない。**反証の側**：`for_arbiter` を読むだけでは出さない。
+    ループは書き手が文を書いた回だけ呼ぶ（`test_the_loop_logs_the_writer_w_only_when_the_writer_wrote`）。"""
+    from tests.test_jev_gets_a_measured_state import _ws
+
+    ws = _ws([_r("m-9", "架空の言葉その九")])
+    caplog.set_level(logging.INFO, logger="familiar_agent.loop.workspace")
+    _ = ws.for_arbiter
+    assert not [r for r in caplog.records if "W の記録" in r.getMessage()]
+    assert ws.sent_to_writer() == ws.for_arbiter
+    lines = [r.getMessage() for r in caplog.records if "W の記録" in r.getMessage()]
+    assert len(lines) == 1
+    assert lines[0].startswith("W の記録（書き手）：思い出した ") and "m-9" in lines[0]
+    assert "架空の言葉" not in lines[0]
+
+
+def _decide_to(decision):
+    """偽の調停が `decision` を返したとき、ループが書き手の W の番号を出したか（`sent_to_writer` を呼んだ回数）。"""
+    import asyncio
+    from unittest.mock import patch
+
+    from tests._arbiter_fakes import ws_of
+    from tests.test_deep_research import _ip
+
+    ip = _ip()
+    ws = ws_of(text="W")
+    calls: list = []
+    ws.sent_to_writer = lambda: calls.append(1) or "W"
+
+    async def fake_decide(self, inp, on_decided=None):
+        assert inp.workspace_ctx == "W"
+        return decision
+
+    with patch("familiar_agent.loop.arbiter.Arbiter.decide", new=fake_decide):
+        asyncio.run(ip._decide(utterance="ねえ", ws=ws, present_ctx="", capped=False, round_=1))
+    return len(calls)
+
+
+def test_the_loop_logs_the_writer_w_only_when_the_writer_wrote():
+    """書き手が文を書いた回（light で文あり）だけ、書き手の W の番号を出す（2026-12-19 見直しの指摘）。**反証の側**：主LLM へ
+    回した回、文の無い light では出さない（書き手が見ていない W を「書き手に渡した」と読ませない）。"""
+    from familiar_agent.loop.arbiter import Decision
+
+    assert _decide_to(Decision(branch="light", text="うん")) == 1
+    assert _decide_to(Decision(branch="full")) == 0
+    assert _decide_to(Decision(branch="light", text="")) == 0
