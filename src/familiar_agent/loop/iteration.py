@@ -269,7 +269,7 @@ class Iteration:
     async def _throw_main_llm(self) -> str:
         """(b) 主LLM を投げる。前につなぎは挟まない——待たせたら待ちの知らせが言う（出-aq 段 7）。"""
         ip, agent, decision, ws = self.ip, self.agent, self.decision, self.ws
-        memories, workspace_ctx = ws.memories, ws.for_main
+        memories, workspace_ctx = ws.memories, ws.sent_to_main()
         mood = asyncio.ensure_future(
             ip._judge_companion(self.utterance or "")
         )  # 相手の気分（出-av）

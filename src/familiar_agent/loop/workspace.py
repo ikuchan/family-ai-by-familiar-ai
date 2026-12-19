@@ -646,6 +646,7 @@ class Workspace:
         memories: "list[Recalled] | None" = None,
         window: bool = False,
         with_talk: bool = True,
+        log_as: str = "",
     ) -> str:
         # 窓の会話はやりとりの代わりで、[そのあいだに起きたこと]（タイマー・入室など）はいまどおり載せる（環-ar 段 B）。
         # 書き手は窓の会話を文の別の場所に置くので、W には載せない（`with_talk=False`・段 C）。
@@ -660,13 +661,17 @@ class Workspace:
             recent = "\n\n".join(p for p in (self.window_talk if with_talk else "", recent) if p)
             # 記憶の列から外すのは、窓の会話の行になった記録と [そのあいだに起きたこと] に載った行だけ（本人の決定ア）。
             shown = set(self.window_ids) | {r.obs_id for r in rows if _happened(r)}
-        past, _ = compose(
-            self.oif,
-            self._memories_once() if memories is None else memories,
-            self.req,
-            exclude=shown,
-            basis=self.basis,
-        )
+        mems = self._memories_once() if memories is None else memories
+        past, _ = compose(self.oif, mems, self.req, exclude=shown, basis=self.basis)
+        if log_as:
+            # 渡した W の記録の番号だけを残す（記-an 決定 (8)・家で思い出せなかったとき、正解が W に載っていたかを分けるため）。
+            # 思い出した列と、直近の枠（窓の会話を含む）に分けて書く。言葉は出さない。
+            past_ids = [r.mi.obs_id for r in _shown(_fit_in(mems), self.req, shown) if r.mi.obs_id]
+            logger.info(
+                "W の記録（%s）：思い出した %d 件 %s｜直近 %d 件 %s",
+                log_as, len(past_ids), ",".join(past_ids) or "なし",
+                len(shown), ",".join(sorted(shown)) or "なし",
+            )  # fmt: skip
         head, today, past = (
             _as_of_now(p, self.date_max_days, now)
             for p in (
@@ -741,6 +746,10 @@ class Workspace:
     def for_main(self) -> str:
         """主LLM へ渡す W。窓の会話の中なら [直近のやりとり] を外す（窓の会話は system に別に置く・環-ar 段 D）。"""
         return self.render(self.n_main, window=True, with_talk=False)
+
+    def sent_to_main(self) -> str:
+        """主LLM を呼ぶときに渡す W（`for_main` と同じ）。渡した記録の番号をログに 1 行残す（記-an 決定 (8)）。"""
+        return self.render(self.n_main, window=True, with_talk=False, log_as="主LLM")
 
 
 #: 確かさがこれを下回ったら印を付ける（`format_for_context` から引き継いだ値）。
