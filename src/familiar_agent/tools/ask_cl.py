@@ -33,6 +33,11 @@ POLL_EVERY_SEC = 1.0
 NO_SPEAKER = "話し手が分からないので cl に頼めない"
 NO_CL = "cl が居ないので頼めない"
 NOT_TAKEN = "cl が頼みを受けなかった"
+#: メールの送信・転送・返信の頼みは、だれの頼みでも cl に送らない（環-bl・2026-12-19 本人「両方に置く」）。cl の側でもフック
+#: （ObsidianMemo の paju-guard）が送信の道具を止める。ここは送る前に断って、家族に下書きの道を伝えるため。
+NO_MAIL_SEND = "メールの送信・転送・返信は、パジュからは cl に頼めない（持ち主の決まり）。下書きを作ることなら頼める"
+#: 送る頼みとみなす確率の境目（仮・2026-12-19 作った頼みで試した値）。
+SENDS_MAIL_MIN = 0.5
 TOOL_DEF: "dict[str, Any]" = {
     "name": "ask_cl",
     "description": (
@@ -63,12 +68,31 @@ class AskClTool:
         self,
         *,
         speaker: "Callable[[], str]",
+        judge: Any,
         wait_sec: float = WAIT_SEC,
         poll_sec: float = POLL_EVERY_SEC,
     ) -> None:
         self._speaker = speaker
+        self._judge = judge  # 判定の相手（メールを送る頼みかを聞く）。必ず渡す（渡し忘れで守りが抜けないように・見直しの指摘）
         self._wait_sec = wait_sec
         self._poll_sec = poll_sec
+
+    async def _sends_mail(self, request: str) -> bool:
+        """メールの送信・転送・返信を頼んでいるか。判定が答えなければ偽（送る・実際の送信は cl のフックが止める）。"""
+        from ..core import jev_judges
+
+        try:
+            p = await jev_judges.judge_sends_mail(self._judge, text=request)
+        except Exception:  # noqa: BLE001
+            logger.warning("cl：メールを送る頼みかを聞けなかったので、そのまま送る", exc_info=True)
+            return False
+        if p is None:
+            logger.info("cl：メールを送る頼みかの判定が答えなかったので、そのまま送る")
+            return False
+        if p >= SENDS_MAIL_MIN:
+            logger.info("cl：メールを送る頼みなので頼まない（%.2f・%s）", p, chars(request))
+            return True
+        return False
 
     def get_tool_definitions(self) -> "list[dict[str, Any]]":
         """口の待ち受けの場所が無い機体（`XDG_RUNTIME_DIR` が無い）では渡さない。"""
@@ -87,6 +111,8 @@ class AskClTool:
         if not who:
             logger.info("cl：話し手が分からないので頼まない（%s）", chars(request))
             return NO_SPEAKER, False
+        if await self._sends_mail(request):
+            return NO_MAIL_SEND, False
         request_id = uuid.uuid4().hex
         began = time.monotonic()
         try:

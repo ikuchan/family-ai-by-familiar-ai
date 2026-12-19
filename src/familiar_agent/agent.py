@@ -286,7 +286,7 @@ class EmbodiedAgent:
         # ニュースの見出し（知-ca 段 2・2026-12-18）。Google ニュースのトピックのページを読む（検索 RSS は robots.txt が禁じる）。
         self._news_tool = NewsTool()
         # cl に頼む（環-bj・2026-12-18）。頼んだ人は、分かっているときだけの話し手（分からなければ送らない・決定 6）。
-        self._cl_tool = AskClTool(speaker=self._speaker_name_if_known)
+        self._cl_tool = AskClTool(speaker=self._speaker_name_if_known, judge=self._jev)
         # ストップウォッチ（知-u・2026-09-18）。タイマーとは別物：表 `stopwatches`・鳴らない・確認しない・
         # 黙らない・同時 1 本・寿命 6 時間で T が止める。止める口は道具 `stop_stopwatch` と命令 `/stopwatch stop`。
         self._stopwatch_tool = StopwatchTool(

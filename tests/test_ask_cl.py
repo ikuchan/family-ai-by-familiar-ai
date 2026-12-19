@@ -64,8 +64,19 @@ def cl(tmp_path, monkeypatch):
     httpd.server_close()
 
 
+@pytest.fixture(autouse=True)
+def _not_mail(monkeypatch):
+    """既定の判定の相手の代わり：どの頼みもメールを送る頼みではないと答える（送る頼みの試験は `_judged` で上書き）。"""
+    from familiar_agent.core import jev_judges
+
+    async def never(client, *, text):
+        return 0.0
+
+    monkeypatch.setattr(jev_judges, "judge_sends_mail", never)
+
+
 def _tool(who="パパ", wait=0.3):
-    return AskClTool(speaker=lambda: who, wait_sec=wait, poll_sec=0.05)
+    return AskClTool(speaker=lambda: who, judge=object(), wait_sec=wait, poll_sec=0.05)
 
 
 def test_no_speaker_means_nothing_is_sent(cl, state):
@@ -268,3 +279,64 @@ def test_details_are_asked_again_from_cl():
     """
     said = TOOL_DEF["description"]
     assert "詳しく" in said and "書き添えて" in said
+
+
+def _judged(monkeypatch, p):
+    """判定の相手の代わり：メールを送る頼みかの確率に `p` を返す（None は答えなかった）。"""
+    from familiar_agent.core import jev_judges
+
+    seen: list = []
+
+    async def fake(client, *, text):
+        seen.append(text)
+        return p
+
+    monkeypatch.setattr(jev_judges, "judge_sends_mail", fake)
+    return seen
+
+
+def test_a_request_to_send_mail_is_not_sent_to_cl(cl, state, monkeypatch):
+    """メールを送る・転送する・返信する頼みは、だれの頼みでも cl に送らない（環-bl・2026-12-19 本人「両方に置く」）。
+    下書きなら作れると返す。**反証の側**：送る頼みでないと判定されたら送る（下の試験）。"""
+    from familiar_agent.tools.ask_cl import NO_MAIL_SEND
+
+    asks, _ = cl
+    seen = _judged(monkeypatch, 0.92)
+    tool = AskClTool(speaker=lambda: "パパ", judge=object(), wait_sec=0.3, poll_sec=0.05)
+    out, ok = asyncio.run(tool.call({"request": "先生にお礼のメールを送っておいて"}))
+    assert (out, ok) == (NO_MAIL_SEND, False)
+    assert "下書き" in NO_MAIL_SEND
+    assert asks == [] and seen == ["先生にお礼のメールを送っておいて"]
+
+
+def test_a_request_that_does_not_send_mail_goes_to_cl(cl, state, monkeypatch):
+    asks, answer = cl
+    _judged(monkeypatch, 0.08)
+    tool = AskClTool(speaker=lambda: "パパ", judge=object(), wait_sec=0.3, poll_sec=0.05)
+
+    async def run():
+        task = asyncio.create_task(tool.call({"request": "今日のメールに急ぎのものがあるか見て"}))
+        while not asks:
+            await asyncio.sleep(0.01)
+        answer("急ぎはありません", True)
+        return await task
+
+    out, ok = asyncio.run(run())
+    assert ok and out.endswith("急ぎはありません")
+
+
+def test_when_the_judge_does_not_answer_the_request_still_goes_to_cl(cl, state, monkeypatch):
+    """判定が答えないときは送る。実際の送信は cl のフック（paju-guard）が止める（取りこぼしはそこで受ける）。"""
+    asks, answer = cl
+    _judged(monkeypatch, None)
+    tool = AskClTool(speaker=lambda: "パパ", judge=object(), wait_sec=0.3, poll_sec=0.05)
+
+    async def run():
+        task = asyncio.create_task(tool.call({"request": "メールを送って"}))
+        while not asks:
+            await asyncio.sleep(0.01)
+        answer("フックで止まりました", True)
+        return await task
+
+    out, ok = asyncio.run(run())
+    assert len(asks) == 1 and ok

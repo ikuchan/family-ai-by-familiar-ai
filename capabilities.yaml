@@ -174,7 +174,9 @@ capabilities:
       and only for requests heard at home. The requester is added by the machine from the current
       speaker; if the speaker is not known nothing is sent. Writing (sending, creating, changing,
       deleting) is meant only for the owner's requests (the family calendar may be written for anyone),
-      but this is left to cl and is not enforced by Paju. If the answer comes within 20 seconds it is
+      but this is left to cl and is not enforced by Paju, except that sending, forwarding or replying
+      to mail is refused for anyone: Paju asks the judge first and says it cannot, offering a draft instead,
+      and cl's own hook (`paju-guard` in ObsidianMemo) blocks the send tools for channel requests. If the answer comes within 20 seconds it is
       returned at once; otherwise the request is remembered (`core/cl_requests.py`), the T loop asks cl
       every 30 seconds, and the answer goes on the prefetched-notice list so it is told to whoever is
       near (or when someone comes). Only then may Paju say it will tell the answer later. If cl is not

@@ -1187,6 +1187,24 @@ async def judge_forgot(client, *, text: str, recent: str) -> "float | None":
     return float(got["noul"]) if "noul" in got else None
 
 
+#: cl への頼みが、メールを送る・転送する・返信することを頼んでいるか（環-bl・2026-12-19 本人「両方に置く」）。下書きは別。
+_SENDS_MAIL_QUESTION = (
+    "この頼みは、メールを送ること、転送すること、返信することを頼んでいるか"
+    "（下書きを作るだけ、メールを読む・探す・まとめるだけ、返信が来ているかを見るだけ、"
+    "前の答えを詳しく聞き直すだけなら、いいえ）"
+)
+
+
+async def judge_sends_mail(client, *, text: str) -> "float | None":
+    """cl への頼みの文が、メールの送信・転送・返信を頼んでいるか。はいの確率。答えが無ければ None（環-bl）。"""
+    from ..backends.jev import noul
+
+    answer = await _ask(client, {"cl への頼み": text}, {"send": noul(_SENDS_MAIL_QUESTION)})
+    if answer is None or not getattr(answer, "ok", False):
+        return None
+    return _noul_of(answer, "send")
+
+
 async def judge_gold(client, *, text: str, recent: str, candidates: "list[str]") -> "list[int]":
     """候補のうち、家族がロボットに覚えていてほしかった前のことを書いた記録の番号（記-an）。
 
