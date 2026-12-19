@@ -538,11 +538,18 @@ class ArbiterInput:
     workspace_ctx: str
     #: 名前で呼ばれた発話か（`_req.named`）。文脈に合わない言葉でも黙らずに読み直す（出-db 段 B）。
     named: bool = False
-    #: ロボットの呼び名（`ME.md`）と直近のやりとり（3 往復）。軽く返すか黙るかの判定に渡す（出-db 段 E）。
+    #: ロボットの呼び名（`ME.md`）と直近のやりとり（3 往復。窓の中なら窓の会話）。軽く返すか黙るかの判定（出-db 段 E）は、
+    #: 2026-12-19 から Jev と同じ状態を読み、直近のやりとりは Jev の W が組めないときの予備にだけ使う。
     agent_names: tuple[str, ...] = ()
     recent_ctx: str = ""
     #: 窓の会話の全部（環-ar 段 C）。書き手の文で、起点の言葉のすぐ前に置く。窓の外・行がまだ無ければ空。
     window_ctx: str = ""
+    #: 窓が開く前のやりとり（見出し `BEFORE_WINDOW_HEADING` つき・人との言葉だけ）を組む口。返すか黙るかの判定を走らせるとき
+    #: だけ呼ぶ（DB を読むので・2026-12-19・窓が開いた直後の言葉は、窓の前のパジュの言葉への返事のことがある）。窓の外・行が
+    #: 無ければ空を返す。
+    before_window: "Callable[[], str] | None" = None
+    #: 発話の調停が Jev へ送った状態（調停が自分で入れる）。返すか黙るかの判定は、これを組み直さずに読む。空なら組む。
+    jev_state: str = ""
     #: パジュ用のスキルの候補（`skills/`・環-au）と、すでに載せているものの名前（窓の中なら窓が閉じるまで）。
     skills: "tuple[Skill, ...]" = ()
     active_skills: "tuple[str, ...]" = ()
@@ -780,6 +787,9 @@ class Arbiter:
         self._min_conf = min_conf
         #: 文章の口が時間切れになったか（計測ログの「時間切れ」・層 3 が調停の秒数を見直す材料）
         self._timed_out = False
+        self._judge_extra = (
+            0.0  # 返すか黙るかの判定が書く呼び出しより長くかかった秒（調停の計測から外す）
+        )
 
     def _jev_state(self, inp: ArbiterInput, path: str) -> "str | None":
         """Jev へ送る文を、送る前に測って組む（出-bw）。収まらなければ None（呼び手は聞かずに倒し先へ倒す）。
@@ -846,14 +856,16 @@ class Arbiter:
         """
         started = time.monotonic()
         self._on_decided = on_decided
+        self._judge_extra = 0.0
         decision = await self._by_rule(inp, started)
         if decision is None:
             logger.info("調停：どの道にも当たらないので full（%s）", inp.origin)
             decision = _FALLBACK
-        # 計測ログは層 3 が調停の待ち時間を調整するのに使う（出-ay 段 4-4b）。
+        # 計測ログは層 3 が調停の待ち時間を調整するのに使う（出-ay 段 4-4b）。返すか黙るかの判定が書く呼び出しより長く
+        # かかった分は、調停の待ち時間（`arbiter_timeout_sec`）が縛らないので外す（`返すか黙るか` の行に別に残す）。
         measure.record(
             "調停",
-            秒=f"{time.monotonic() - started:.2f}",
+            秒=f"{time.monotonic() - started - self._judge_extra:.2f}",
             分岐=decision.branch,
             時間切れ="yes" if self._timed_out else "no",
         )
@@ -1185,6 +1197,8 @@ class Arbiter:
         if state is None:
             self._tell_decided("reply_full")
             return _FALLBACK
+        # 返すか黙るかの判定は、この状態をそのまま読む（W を組み直さない・DB を読む待ちに上限が無いので）。
+        inp = replace(inp, jev_state=state)
         # すすめた曲への返事を待っているときだけ、調停の候補に返事の道具が載る（段 4-4f）。
         suggesting = "music_suggestion_reply" in inp.extra_actions
         questions = um.fanout_questions(
@@ -1457,7 +1471,14 @@ class Arbiter:
         )
         if fields:
             decision = replace(decision if decision is not None else _FALLBACK, **fields)
-        if heard and final == "ask_back" and decision is not None and decision.text:
+        if (
+            heard
+            and final == "ask_back"
+            and decision is not None
+            and decision.text
+            and decision.text
+            != MOOD_QUIET_WORDS  # 気分で黙った一言に確認を付けない（次の「うん」で動作が走る）
+        ):
             decision = replace(decision, heard_check={"action": heard, "utterance": inp.utterance})
         logger.info(
             "調停 %.2f 秒（発話・意味で決めた：%s → %s・%s）",
@@ -1544,16 +1565,38 @@ class Arbiter:
                 self, inp, {"decided": decided, "ask": ask, "guess": bool(guess)}, ["text"]
             )
 
-            # 返すか黙るか（出-db 段 E）と、沈んで黙るか（記-al 決定 139）は、待ちを足さないよう書く呼び出しと同時に走らせる。
+            # 返すか黙るか（出-db 段 E）と、沈んで黙るか（記-al 決定 139）は、書く呼び出しと同時に走らせる。返すか黙るかは理由を
+            # 書いてから判定する（2026-12-19）ので書く呼び出しより遅く、軽い返事は 1〜2 秒遅れる。
             async def _no() -> bool:
                 return False
 
-            quiet, sunken, texts = await asyncio.gather(
-                _stays_silent(self, inp) if judge_silence else _no(),
+            async def _replies() -> str:
+                return "返す"
+
+            ends: dict[str, float] = {}
+
+            async def _timed(name: str, job: Any) -> Any:
+                try:
+                    return await job
+                finally:
+                    ends[name] = time.monotonic()
+
+            verdict, sunken, texts = await asyncio.gather(
+                _timed("judge", _stays_silent(self, inp) if judge_silence else _replies()),
                 _mood_stays_quiet(self, inp) if judge_mood else _no(),
-                write,
+                _timed("write", write),
             )
-            if quiet:
+            if judge_silence and "judge" in ends and "write" in ends:
+                self._judge_extra = max(0.0, ends["judge"] - ends["write"])
+            if verdict == "気分で黙る" and not inp.mood_ctx:
+                verdict = (
+                    "返す"  # 気分が測れていないのに「話したくない」とは言わない（見直しの指摘）
+                )
+            if verdict == "気分で黙る":
+                # お礼・あいさつに、沈んだ気分で黙る（2026-12-19 本人）。決定 137 と同じく決まった一言を言う。
+                logger.info("調停：返すか黙るかが、気分が沈んでいるので黙ると決めた（%s）", final)
+                return Decision(branch="light", text=MOOD_QUIET_WORDS)
+            if verdict == "黙る":
                 # 返しようがないなら、書いた文を捨て、主LLM にも回さない（本人の決定ウ・形 2）。
                 logger.info("調停：軽量LLM が返しようがないと決めたので黙る（%s）", final)
                 return Decision(branch="light", text="", judged_silent=True)
@@ -1746,6 +1789,8 @@ def _text_field(inp: ArbiterInput) -> str:
     return "text_talk" if inp.talking else "text_self"
 
 
+#: 窓の前のやりとりの見出し（返すか黙るかの判定・2026-12-19）。
+BEFORE_WINDOW_HEADING = "[窓の前のやりとり（窓が開く前・人との言葉だけ・古い順）]"
 #: 返すか黙るかを先に決めさせる軽量LLM の一言（出-db 段 E・本人の決定イ：軽く返す・聞き返すだけ）。
 _SILENCE_JUDGED = frozenset({"reply_light", "ask_back"})
 #: 名前で呼ばれたのに崩れて聞こえた言葉への聞き返しで、書き手に渡すこと（2026-12-07・本人の決定ア）。
@@ -1757,13 +1802,15 @@ _MISHEARD = (
 
 #: 返すか黙るかの判定の指示（出-db 段 E・2026-10-25・本人の決定ウ・形 2）。書く呼び出しの中で確かめさせると、長い指示に
 #: 埋もれて 12 件中 5 件しか黙らなかった。短い指示で判定だけを聞くと 9 件黙った（gemini-3.1-flash-lite・本物は全部返した）。
+#: 2026-12-19（本人）：Jev と同じ状態・窓の前のやりとり・いまの気分を読ませ、理由を書いてから判定させる。12/01〜19 の 35 回で
+#: 3 回ずつ試し、テレビや崩れた言葉 11 回は黙るまま、お礼とあいさつは気分どおりに分かれた（`設計方針_判定の段` §2.2.5）。
 _SILENCE_JUDGE = """\
 あなたは家庭のロボット。家族と声で話す。
 [ロボットの呼び名]
 {names}
 
 いま届いた言葉は、音声の書き起こし。テレビや動画の声、家族どうしの話、聞き間違いで崩れた文も届く。
-直前のやりとりはひと続きの会話として読む。
+下の状態（いまの時刻・誰が居るか・作業状態・窓の前のやりとり・窓の会話・思い出したこと）を全部読んでから決める。窓の前のやりとりと窓の会話は、ひと続きの会話として読む。
 
 次の三つを確かめる。
 1. 書き起こしが、意味の通る日本語になっているか
@@ -1771,7 +1818,9 @@ _SILENCE_JUDGE = """\
 3. 返す中身があるか
 三つとも当てはまるときだけ「判定：返す」。一つでも当てはまらない、または迷うときは「判定：黙る」。迷って聞き返すより、黙る方を選ぶ。
 
-書き方：「判定：返す」か「判定：黙る」の 1 行だけを書く。"""
+あなたに向けたお礼、あいさつ、あなたの言葉への短い返事（「ありがとう」「大丈夫だよ」「さようなら」など）に返すかは、[いまの気分]で決める。気分がふだんの幅か、それより明るければ短く返す。快がふだんの幅より低いか、不快がふだんの幅より高く沈んでいれば「判定：気分で黙る」。
+
+書き方：三つの確かめを、それぞれ 1 行で理由とともに書いてから、最後に「判定：返す」か「判定：黙る」か「判定：気分で黙る」の 1 行を書く。"""
 
 
 def _timeout_of(arbiter: "Arbiter") -> float:
@@ -1783,38 +1832,64 @@ def _timeout_of(arbiter: "Arbiter") -> float:
     return AgentConfig().arbiter_timeout_sec
 
 
-#: 判定の行（「判定：返す」「判定：黙る」）。説明が続いても、この行だけを読む。
-_JUDGED = re.compile(r"判定[：:]\s*(返す|黙る)")
+#: 判定の行（「判定：返す」「判定：黙る」）。理由のあとの最後の行を読む（理由の中に同じ語が出ることがある）。
+_JUDGED = re.compile(r"判定[：:]\s*(返す|気分で黙る|黙る)")
+#: 理由を書いてから判定させるので、1 行より長く書ける上限（12/19 の試しで出力は 150〜380 字）。
+_SILENCE_JUDGE_TOKENS = 600
 
 
-async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput) -> bool:
-    """人の言葉に、返しようがないので黙るか（出-db 段 E）。失敗・時間切れ・読めない答えは返す（偽）。本文はログに出さない。"""
+def _silence_timeout_of(arbiter: "Arbiter") -> float:
+    """返すか黙るかを待つ秒。調停の時間切れ（内省が縮める）とは別に、`AgentConfig.silence_judge_timeout_sec`。"""
+    if arbiter._timeout is not None:
+        return arbiter._timeout  # 試験が渡した秒
+    from ..config import AgentConfig
+
+    return AgentConfig().silence_judge_timeout_sec
+
+
+def _silence_prompt(arbiter: "Arbiter", inp: ArbiterInput) -> str:
+    """返すか黙るかに渡す文。調停の Jev と同じ状態に、窓の前のやりとりといまの気分を足す（2026-12-19 本人）。
+
+    窓の前のやりとりは、窓の会話の見出しの前に置く（古い順に読める）。窓の会話が無ければ状態の後ろに置く。
+    """
+    state = inp.jev_state or arbiter._jev_state(inp, "発話")
+    before = inp.before_window() if inp.before_window is not None else ""
+    if state is None:
+        # Jev の W が長すぎるときの予備：書き手の W には窓の会話が載らないので、窓の会話（無ければ直近）を足す。
+        talk = inp.window_ctx or inp.recent_ctx
+        state = arbiter._state(inp) + (f"\n\n[窓の会話（古い順）]\n{talk}" if talk else "")
+    if before:
+        block = f"{before}\n\n"
+        at = state.find("[窓の会話")
+        state = state[:at] + block + state[at:] if at >= 0 else f"{state}\n\n{block.rstrip()}"
+    mood = inp.mood_ctx or "気分は測れていない"
+    return f"{state}\n\n[いまの気分]\n{mood}\n\n[いま届いた言葉]\n{inp.utterance}"
+
+
+async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput) -> str:
+    """人の言葉に返すか（出-db 段 E）。「返す」「黙る」（返しようがない）「気分で黙る」（お礼・あいさつに、沈んだ気分で・
+    2026-12-19 本人）のどれか。失敗・時間切れ・読めない答えは「返す」。本文はログに出さない。"""
     system = _SILENCE_JUDGE.format(names="、".join(inp.agent_names) or "（なし）")
-    prompt = (
-        f"[いま部屋に居る人]\n{inp.present_ctx or '（分からない）'}\n\n"
-        f"[直前のやりとり（古い順）]\n{inp.recent_ctx or '（なし）'}\n\n"
-        f"[いま届いた言葉]\n{inp.utterance}"
-    )
     started = time.monotonic()
     try:
+        prompt = _silence_prompt(arbiter, inp)  # W を組み直す（DB を読む）。失敗も返す側へ
         reply = str(
             await wait_within(
-                arbiter._writer.complete(prompt, 50, system=system), _timeout_of(arbiter)
+                arbiter._writer.complete(prompt, _SILENCE_JUDGE_TOKENS, system=system),
+                _silence_timeout_of(arbiter),
             )
         )
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001
         logger.warning("返すか黙るかを決められなかった（返す）", exc_info=True)
-        return False
-    got = _JUDGED.search(reply)
-    quiet = got is not None and got.group(1) == "黙る"
-    logger.info(
-        "調停：返すか黙るか %.2f 秒（%s）",
-        time.monotonic() - started,
-        "黙る" if quiet else ("返す" if got else "読めないので返す"),
-    )
-    return quiet
+        return "返す"
+    verdicts = _JUDGED.findall(reply)
+    got = verdicts[-1] if verdicts else ""
+    took = time.monotonic() - started
+    logger.info("調停：返すか黙るか %.2f 秒（%s）", took, got or "読めないので返す")
+    measure.record("返すか黙るか", 秒=f"{took:.2f}", 判定=got or "読めない")
+    return got or "返す"
 
 
 #: 沈んで黙るときに機械が言う一言（記-al 決定 137・本人「話したくない。と機械的に付け加えて」）。

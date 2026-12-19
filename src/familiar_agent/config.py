@@ -900,6 +900,9 @@ class AgentConfig:
     arbiter_timeout_sec: float = field(
         default_factory=lambda: _resolve_setting("AgentConfig.arbiter_timeout_sec", 5.0)
     )
+    # 返すか黙るかの判定（軽量LLM）を待つ上限（秒・2026-12-19）。理由を書いてから判定させるので 1.3〜2.6 秒かかる（35 回の試し）。
+    # `arbiter_timeout_sec` は内省が調停の書く速さから縮める（12/19 は 1.5 秒）ので、別にする。時間切れは返す。〔仮〕
+    silence_judge_timeout_sec: float = 4.0
     # 軽い返事が先のことを約束していると見なす、Jev のはいの確率の境目（出-dl・2026-11-04 本人の決定）。
     # 13 文×3 回の試しで、約束の文は 0.83〜0.97・約束しない文は 0.05〜0.42 に分かれた。そのあいだに置く。
     arbiter_promise_min: float = 0.6

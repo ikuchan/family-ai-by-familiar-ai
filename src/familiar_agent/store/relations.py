@@ -419,8 +419,11 @@ class RelationStore:
             return False
         return rid is not None
 
-    def latest_origins(self, n: int, kind: str = KIND_EXCHANGE) -> list[str]:
-        """時系列で新しい順に、やりとりの起点を n 件返す（記-h）。
+    def latest_origins(
+        self, n: int, kind: str = KIND_EXCHANGE, *, before: "datetime | None" = None
+    ) -> list[str]:
+        """時系列で新しい順に、やりとりの起点を n 件返す（記-h）。`before` があれば、その時刻より前の起点だけ（窓の前の
+        やりとり・2026-12-19）。
 
         **辺は見ない。** 直近のやりとりは「最近何があったか」で、継起の辺があるかどうかに
         関係なく要る（辺だけを頼ると、話題が切り替わった瞬間に直近が空になる）。順序は
@@ -435,8 +438,9 @@ class RelationStore:
                     "SELECT m.obs_id FROM relation_members m "
                     "JOIN relations r ON r.id = m.relation_id AND r.kind = %s "
                     "JOIN observations o ON o.id = m.obs_id "
-                    "WHERE m.role = '起点' ORDER BY o.timestamp DESC, r.id DESC LIMIT %s",
-                    (kind, int(n)),
+                    "WHERE m.role = '起点' AND (%s::timestamptz IS NULL OR o.timestamp < %s) "
+                    "ORDER BY o.timestamp DESC, r.id DESC LIMIT %s",
+                    (kind, before, before, int(n)),
                 )
                 return [str(r["obs_id"]) for r in cur.fetchall()]
 

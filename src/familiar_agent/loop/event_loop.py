@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 from ..poses import nearest_pose
 from ..scene import extract_entities, read_photo
 from ..store import clock
-from .arbiter import Arbiter, ArbiterInput, Decision as ArbiterDecision
+from .arbiter import BEFORE_WINDOW_HEADING, Arbiter, ArbiterInput, Decision as ArbiterDecision
 from ..store.relations import KIND_EXCHANGE, KIND_REACTION, KIND_REVISION
 from ..io.dif import DIF
 from ..voice_guard import get_shared_voice_guard
@@ -4868,6 +4868,10 @@ class InformationProcessing:
             recent_ctx=self._recent_for_judges()
             if self._req.trigger_kind == "発話" and not returned_lookups
             else "",
+            # 返すか黙るかの判定にだけ渡す、窓が開く前のやりとり（2026-12-19 本人）。判定を走らせるときだけ組む。
+            before_window=self._before_window_for_judges
+            if self._req.trigger_kind == "発話" and not returned_lookups
+            else None,
             # 端末の言葉は、家の声と同じく黙るかを判定する（2026-12-12・本人の決定。端末は返事のあと名前の無い言葉も送るので、
             # 締めの「了解」に「はい、了解です。」と返した）。
             typed=self._req.source == "keyboard",
@@ -6788,6 +6792,31 @@ class InformationProcessing:
             return self._recent_from_memory(talk=True)
         # 窓の会話はやりとりの代わり。タイマー・入室などの [そのあいだに起きたこと] は Jev の W と同じく添える。
         return "\n\n".join(p for p in (talk.render(), self._recent_from_memory(talk=False)) if p)
+
+    def _before_window_for_judges(self) -> str:
+        """窓が開く前のやりとり（人との言葉だけ・直近 3 往復・W と同じ時間の上限）。窓の外・行が無ければ空。
+
+        窓が開いた直後の言葉は、窓の前のパジュの言葉への返事のことがある（12/12 20:51「もう1度言って」に、返すか黙るかが
+        「直前にパジュが何か言った記録が無い」と黙った）。返すか黙るかの判定にだけ渡す（2026-12-19 本人）。
+        """
+        talk = self._talk_of(self._req.window_session)
+        if talk is None:
+            return ""
+        with contextlib.suppress(Exception):
+            agent = self._agent
+            # 窓が開いた時刻より前に始まった往復を、DB から直に 3 つ引く（見直しの指摘：新しい往復から引いて捨てると、
+            # 窓の中のパジュの声や機器の知らせが枠を埋め、長い窓では読みも増え続ける）。
+            _rows, text, _ids = workspace.render_recent(
+                agent._oif,
+                workspace.recent_chains(agent._oif, 3, before=talk.opened_at),
+                3,
+                max_age_sec=int(agent.config.memory.recent_exchanges_max_sec),
+                until=talk.opened_at,
+                heading=BEFORE_WINDOW_HEADING,
+                happened=False,  # やりとりの枠だけ（[そのあいだに起きたこと] は窓の会話の側に載る）
+            )
+            return str(text or "")
+        return ""
 
     def _recent_from_memory(self, *, talk: bool) -> str:
         """記録から引いた直近 3 往復（W と同じ時間の上限）。`talk` が偽なら [そのあいだに起きたこと] だけ。読めなければ空。"""

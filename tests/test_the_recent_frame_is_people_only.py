@@ -102,3 +102,115 @@ def test_ids_from_both_frames_are_in_the_map():
     rows = [_said("o1", "こんにちは"), _said("o2", "[タイマー] 鳴った", direction="機器")]
     _, _, id_map = workspace.render_recent(_OIF(), [("o", rows)], 3)
     assert set(id_map.values()) == {"o1", "o2"}
+
+
+# ── 窓の前のやりとり（返すか黙るかの判定・2026-12-19 本人）──────────────────────
+
+
+def test_the_talk_before_the_window_keeps_only_rows_before_it_under_its_own_heading():
+    """窓の前のやりとりは、窓が開いた時刻より前の行だけを、渡された見出しで載せる。窓の中の行は窓の会話の側に載る。"""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from familiar_agent.io.oif import OIF
+    from familiar_agent.loop import workspace
+
+    opened = datetime(2026, 12, 19, 11, 27, 54, tzinfo=timezone.utc)
+
+    def row(obs_id, role, content, ago):
+        return SimpleNamespace(
+            obs_id=obs_id,
+            role=role,
+            content=content,
+            when=opened - timedelta(seconds=ago),
+            direction="発話",
+        )
+
+    mem = MagicMock()
+    mem.voices_of = MagicMock(return_value={})
+    mem.exchange_roles_of = MagicMock(return_value={})
+    oif = OIF(mem, names=lambda: ["パジュ"])
+    rows = [
+        row("a", "起点", "予定を見て", 120),
+        row("b", "答え", "自分が答えた：朝9時が重なっています", 100),
+        row("c", "起点", "もう書いてあるわ", -5),  # 窓の中の行
+    ]
+    _, text, _ = workspace.render_recent(
+        oif, [("a", rows)], 3, now=opened, until=opened, heading="[窓の前]"
+    )
+    assert text.startswith("[窓の前]\n")
+    assert "朝9時が重なっています" in text and "予定を見て" in text
+    assert "もう書いてあるわ" not in text  # **反証の側**：窓の中の行は載せない
+    # **反証の側**：区切りが無ければ、いまどおり全部の行を、いつもの見出しで載せる
+    _, plain, _ = workspace.render_recent(oif, [("a", rows)], 3, now=opened)
+    assert "もう書いてあるわ" in plain and plain.startswith("[直近のやりとり")
+
+
+def test_the_talk_before_the_window_also_cuts_rows_without_a_time_zone():
+    """**反証の側**：時刻帯の無い行でも区切れる（混ぜて比べると TypeError になり、呼び手が握りつぶして常に空になる）。"""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from familiar_agent.io.oif import OIF
+    from familiar_agent.loop import workspace
+
+    opened = datetime(2026, 12, 19, 11, 27, 54, tzinfo=timezone.utc)
+    naive = opened.replace(tzinfo=None)
+    mem = MagicMock()
+    mem.voices_of = MagicMock(return_value={})
+    mem.exchange_roles_of = MagicMock(return_value={})
+    oif = OIF(mem, names=lambda: ["パジュ"])
+    rows = [
+        SimpleNamespace(
+            obs_id="a",
+            role="起点",
+            content="予定を見て",
+            when=naive - timedelta(seconds=60),
+            direction="発話",
+        )
+    ]
+    _, text, _ = workspace.render_recent(oif, [("a", rows)], 3, until=opened, heading="[窓の前]")
+    assert "予定を見て" in text
+
+
+def test_without_happenings_a_blank_line_in_a_record_keeps_the_newest_lines():
+    """やりとりの枠だけを出すとき、記録の本文に空行があっても、あとの（新しい）行が切れない（見直しの指摘）。"""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from familiar_agent.io.oif import OIF
+    from familiar_agent.loop import workspace
+
+    now = datetime(2026, 12, 19, 11, 30, tzinfo=timezone.utc)
+    mem = MagicMock()
+    mem.voices_of = MagicMock(return_value={})
+    mem.exchange_roles_of = MagicMock(return_value={})
+    oif = OIF(mem, names=lambda: ["パジュ"])
+    rows = [
+        SimpleNamespace(
+            obs_id="a",
+            role="答え",
+            content="自分が答えた：一つめ。\n\n二つめ。",
+            when=now - timedelta(seconds=60),
+            direction="発話",
+        ),
+        SimpleNamespace(
+            obs_id="b",
+            role="起点",
+            content="[タイマー] 3 分たった",
+            when=now - timedelta(seconds=50),
+            direction="機器",
+        ),
+        SimpleNamespace(
+            obs_id="c",
+            role="答え",
+            content="自分が答えた：重なっています",
+            when=now - timedelta(seconds=40),
+            direction="発話",
+        ),
+    ]
+    _, text, _ = workspace.render_recent(oif, [("a", rows)], 3, now=now, happened=False)
+    assert "重なっています" in text and "[タイマー]" not in text

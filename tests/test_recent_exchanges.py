@@ -96,3 +96,6 @@ def test_the_latest_origins_come_in_time_order_regardless_of_edges(ctx):
     assert store.latest_origins(2) == [c, b]
     assert store.latest_origins(5) == [c, b, a]
     assert store.latest_origins(0) == []
+    # 窓の前のやりとり（2026-12-19）：その時刻より前に始まった起点だけ
+    assert store.latest_origins(5, before=now - timedelta(minutes=1, seconds=30)) == [b, a]
+    assert store.latest_origins(5, before=now - timedelta(minutes=4)) == []

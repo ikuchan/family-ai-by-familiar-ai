@@ -688,9 +688,9 @@ class ObservationMemory:
         """参照されなかった核の根づきを減らす（記-a-ろ-ろ・記憶の箱へ委譲）。"""
         return self._observations.decay_groundedness(int(delta))
 
-    def latest_exchange_origins(self, n: int) -> list[str]:
-        """時系列で新しい順に、やりとりの起点を n 件（記-h・辺は見ない）。"""
-        return RelationStore(self._ctx).latest_origins(int(n), KIND_EXCHANGE)
+    def latest_exchange_origins(self, n: int, *, before: "datetime | None" = None) -> list[str]:
+        """時系列で新しい順に、やりとりの起点を n 件（記-h・辺は見ない）。`before` より前だけ（窓の前のやりとり）。"""
+        return RelationStore(self._ctx).latest_origins(int(n), KIND_EXCHANGE, before=before)
 
     def recent_finals(self, since: datetime, until: datetime, *, exclude_id: str) -> list[dict]:
         """`since` から `until` までに閉じた最終版を新しい順に（記-t 段 2・継起の候補）。"""

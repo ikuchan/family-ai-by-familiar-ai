@@ -631,13 +631,17 @@ class OIF:
         """W に印字した 12 桁の id から完全な id を引く（記-q）。"""
         return self._memory.id_from_short(short)
 
-    def latest_origins(self, n: int) -> list[str]:
+    def latest_origins(self, n: int, *, before: "datetime | None" = None) -> list[str]:
         """時系列で新しい順に、やりとりの起点を n 件（記-h）。
 
         **辺は見ない。** 直近のやりとりは「最近何があったか」で、継起の辺があるかどうかに
         関係なく要る。各起点からのさかのぼりは `exchanges` が担う。
         """
-        got = self._memory.latest_exchange_origins(n)
+        got = (
+            self._memory.latest_exchange_origins(n, before=before)
+            if before is not None
+            else self._memory.latest_exchange_origins(n)
+        )
         logger.debug("OIF latest_origins ← %d → %d件", n, len(got))
         return got
 

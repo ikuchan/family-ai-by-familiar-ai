@@ -386,13 +386,17 @@ def just_returned(req: Request, *, idx: "frozenset[int] | None" = None) -> str:
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
-def recent_chains(oif, n: int) -> "list[tuple[str, list]]":
-    """直近 n 往復の起点と、各起点から継起をさかのぼった鎖（新しい順）。引くのは 1 度。"""
+def recent_chains(oif, n: int, *, before: "datetime | None" = None) -> "list[tuple[str, list]]":
+    """直近 n 往復の起点と、各起点から継起をさかのぼった鎖（新しい順）。引くのは 1 度。`before` があれば、その時刻より前に
+    始まった往復だけ（窓の前のやりとり・2026-12-19）。"""
     if n <= 0:
         return []
     origins: list[str] = []
     with contextlib.suppress(Exception):
-        origins = list(oif.latest_origins(n))
+        cut = (
+            {} if before is None else {"before": before}
+        )  # 区切りがあるときだけ渡す（口の古い偽物は n だけを取る）
+        origins = list(oif.latest_origins(n, **cut))
     out: "list[tuple[str, list]]" = []
     for origin in origins:
         chain: list = []
@@ -410,11 +414,17 @@ def render_recent(
     max_age_sec: int = 0,
     now: "datetime | None" = None,
     talk: bool = True,
+    until: "datetime | None" = None,
+    heading: str = "",
+    happened: bool = True,
 ) -> "tuple[list, str, dict[str, str]]":
     """直近の枠を文にする。窓 n は新しい側から n 往復（鎖ごと）。
 
     `talk` が偽なら [直近のやりとり] を出さず、[そのあいだに起きたこと] だけを文にする（窓の会話が代わりに載るとき・
     環-ar 段 B）。行と対応表はどちらでも同じ。
+
+    `until` があれば、その時刻より前の行だけを載せる（窓の前のやりとり・2026-12-19）。`heading` があれば、やりとりの見出しを
+    それにする。`happened` が偽なら [そのあいだに起きたこと] を出さない。
 
     `max_age_sec`（0 で無し）より古い行は、起点でも鎖でさかのぼった行でも載せない（出-ae(2)）。
     往復数だけで切ると再起動をまたいで前の相手の名前が最上部に居続ける。外した行は直近の
@@ -436,6 +446,9 @@ def render_recent(
         if len(kept) < len(rows):
             logger.info("直近: %d 秒より古い %d 行を外した", max_age_sec, len(rows) - len(kept))
         rows = kept
+    if until is not None:
+        # 時刻帯の無い行もあるので、すぐ上の floor と同じく timestamp どうしで比べる（混ぜて比べると TypeError）。
+        rows = [r for r in rows if r.when and r.when.timestamp() < until.timestamp()]
     if not rows:
         return [], "", {}
     rows.sort(key=lambda r: r.when.timestamp() if r.when else 0.0)
@@ -454,7 +467,7 @@ def render_recent(
     # `[タイマー]` の 1 行だけで、人とのやりとりが 1 行も無いのに「直近のやりとり」だった。
     me = me_of(oif)  # パジュ自身を書く名前（記-x）。行ごとに引かない
     lines: list[str] = []
-    happened: list[str] = []
+    happenings: list[str] = []
     for r in rows:
         sid = r.obs_id.replace("-", "")[:12]
         # 時刻のあとに、いまからの距離を添える（出-ds）。窓の会話の行には付けない（環-ar 段 D の写しを保つ）。
@@ -466,7 +479,7 @@ def render_recent(
             who = f"{me}（{'・'.join(heard)}へ）" if heard else me
         elif _happened(r):
             # 札（`[タイマー]`・`[内的な促し:…]`）は本文の先頭にあるので、誰かは書かない。
-            happened.append(f"- {at} id:{sid} {r.content}")
+            happenings.append(f"- {at} id:{sid} {r.content}")
             continue
         else:
             who = names.get(r.obs_id) or "相手"
@@ -477,10 +490,12 @@ def render_recent(
     blocks: list[str] = []
     if lines and talk:
         blocks.append(
-            "\n".join([f"[直近のやりとり（人との言葉だけ・古い順・最新 {n} 往復）]", *lines])
+            "\n".join(
+                [heading or f"[直近のやりとり（人との言葉だけ・古い順・最新 {n} 往復）]", *lines]
+            )
         )
-    if happened:
-        blocks.append("\n".join(["[そのあいだに起きたこと]", *happened]))
+    if happenings and happened:
+        blocks.append("\n".join(["[そのあいだに起きたこと]", *happenings]))
     return rows, "\n\n".join(blocks), id_map
 
 

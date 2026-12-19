@@ -366,3 +366,49 @@ def test_the_final_version_of_a_request_in_the_window_is_not_shown_twice():
     final.mi.direction = final_version.DIRECTION  # 最終版は向きで見分ける（記-u 段 1）
     ws.memories.append(final)
     assert "その答え" not in _past(ws.for_jev_arbiter(28_000))
+
+
+# --- 窓の前のやりとり（返すか黙るかの判定・2026-12-19 本人）---
+
+
+def test_the_silence_judge_gets_the_talk_from_before_the_window(monkeypatch):
+    """窓が開いた時刻より前に始まった往復を、DB から直に 3 つ引いて渡す（見直しの指摘：新しい往復から引いて捨てると、窓の中の
+    パジュの声や機器の知らせが枠を埋める）。判定を走らせるときだけ組む（DB を読むので）。"""
+    from familiar_agent.loop import workspace
+    from familiar_agent.loop.arbiter import BEFORE_WINDOW_HEADING
+
+    ip = _ip()
+    _in_window_request(ip)
+    ip._talk_line("パパ", "窓の中", obs_id="in-0")
+    opened = ip._window_talk().opened_at
+    asked: list = []
+    monkeypatch.setattr(
+        workspace,
+        "recent_chains",
+        lambda oif, n, **k: asked.append((n, k.get("before"))) or [("b1", [])],
+    )
+    got: list = []
+
+    def render(oif, chains, n, **k):
+        got.append(([c[0] for c in chains], k))
+        return [], f"{BEFORE_WINDOW_HEADING}\n- 窓の前の行", {}
+
+    monkeypatch.setattr(workspace, "render_recent", render)
+    ip._req.trigger_kind = "発話"
+    inp = ip._arbiter_input(utterance="大丈夫だよ", workspace_ctx="", present_ctx="")
+    assert (3, opened) not in asked  # 判定を走らせるまでは組まない
+    text = inp.before_window()
+    assert (3, opened) in asked  # 窓が開いた時刻より前の往復を 3 つ
+    names, kwargs = next(g for g in got if "until" in g[1])
+    assert names == ["b1"]
+    assert kwargs["until"] == opened and kwargs["heading"] == BEFORE_WINDOW_HEADING
+    assert kwargs["happened"] is False  # やりとりの枠だけ（文を切って取り出さない）
+    assert text.startswith(BEFORE_WINDOW_HEADING)
+
+
+def test_outside_a_window_there_is_no_talk_before_it():
+    """**反証の側**：窓の外なら、窓の前のやりとりは空（直近は W の側に載る）。"""
+    ip = _ip()
+    ip._req.trigger_kind = "発話"
+    inp = ip._arbiter_input(utterance="大丈夫だよ", workspace_ctx="", present_ctx="")
+    assert inp.before_window is not None and inp.before_window() == ""
