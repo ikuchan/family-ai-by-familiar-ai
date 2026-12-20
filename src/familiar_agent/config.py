@@ -316,6 +316,10 @@ class TurnEmotionConfig:
     rest_gate: float = 0.5
     #: Bond の効き（会話をした・決定 (7)）。
     bond: float = 0.3
+    #: Bond の効きの S 字（ロジスティック関数）の中心と傾き（決定 (7)・2026-12-21 本人「堺ではなくでロジスティクス写像的な動きに
+    #: してほしい」）。中心で半分、低いうちはほとんど足さない。値は仮（Seeking の境と同じ中心）。
+    bond_center: float = 0.5
+    bond_steep: float = 10.0
     #: その人の記憶の量の目安。この件数で効きが半分になる（決定 (3)）。
     person_n0: float = 300.0
     #: 自尊の倍率は `esteem_gain_at_zero − 自尊`（自尊 0 で 1.5 倍、1 で 0.5 倍・決定 (9)）。

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -346,11 +345,22 @@ def test_bond_distance_and_low_seeking_each_really_move():
         assert asked.pn > _run(c).pn and asked.dom < _run(c).dom, seeking
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="決定 (7) の「Bond が低いときは何も足さない」を、コードは境を持たず比例で小さくする形で作っている（本人の確認待ち・2026-12-20）",
-)
-def test_low_bond_adds_nothing_as_decided():
-    """決定 (7)：Bond が低いとき（0 ではない 0.2）は、会話をしても何も足さない。"""
-    c = {**_plain(bond=0.2), "person": None}
-    assert _run(c).p == _run({**c, "talked": False}).p
+def _bond_pleasure(bond: float) -> float:
+    """Bond だけを変えたときに、会話で足す快（Bond 0 の回との差）。"""
+    c = {**_plain(bond=bond), "person": None}
+    return _run(c).p - _run({**c, "drives": AiDrivers(bond=0.0)}).p
+
+
+def test_bond_rises_like_an_s_curve():
+    """決定 (7)（2026-12-21 本人「堺ではなくでロジスティクス写像的な動きにしてほしい」）：Bond の快は S 字に立ち上がる。低いうちは
+    ほとんど足さず、中心（0.5）でちょうど半分、高いと上限近くまで足す。境のように段で跳ばず、比例のようにまっすぐでもない。"""
+    full = _bond_pleasure(1.0)
+    assert full > 0
+    assert _bond_pleasure(0.2) < 0.1 * full  # 低いうちはほとんど足さない（比例なら 0.2）
+    assert abs(_bond_pleasure(0.5) - 0.5 * full) < 1e-9  # 中心でちょうど半分
+    assert _bond_pleasure(0.8) > 0.9 * full  # 高いと上限近く（比例なら 0.8）
+    steps = [_bond_pleasure(b / 20) for b in range(21)]
+    assert all(b > a for a, b in zip(steps, steps[1:]))  # どこでも少しずつ増える（段で跳ばない）
+    assert (
+        max(b - a for a, b in zip(steps, steps[1:])) < 0.2 * full
+    )  # 0.05 刻みで上限の 2 割より大きく跳ばない

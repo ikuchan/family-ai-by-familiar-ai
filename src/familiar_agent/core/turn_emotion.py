@@ -7,6 +7,7 @@ DB も Jev も呼ばない。材料は呼び手（`loop/evaluator`）がそろ�
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from ..config import TurnEmotionConfig
@@ -80,6 +81,16 @@ def _clip(x: float) -> float:
     return max(0.0, min(1.0, x))
 
 
+def _s_curve(x: float, center: float, steep: float) -> float:
+    """0〜1 を S 字（ロジスティック関数）に写す。0 で 0、1 で 1、中心で半分になるようにそろえる（決定 (7)）。"""
+
+    def raw(v: float) -> float:
+        return 1.0 / (1.0 + math.exp(-steep * (v - center)))
+
+    lo, hi = raw(0.0), raw(1.0)
+    return (raw(_clip(x)) - lo) / (hi - lo)
+
+
 def _get(pad: MoodPAD, axis: str) -> float:
     return float(getattr(pad, axis))
 
@@ -147,8 +158,10 @@ def turn_emotion(
     rest = _clip(drives.rest)
     if scene.spoken and rest > k.rest_gate:  # 決定 (6)
         d["pn"] += k.rest * (rest - k.rest_gate) / (1 - k.rest_gate) * (2 - warm) * known
-    if talked:  # 決定 (7)：会話をするだけで
-        d["p"] += k.bond * _clip(drives.bond) * warm * known
+    if (
+        talked
+    ):  # 決定 (7)：会話をするだけで。Bond の高さは S 字で効かせる（低いうちはほとんど足さない）
+        d["p"] += k.bond * _s_curve(drives.bond, k.bond_center, k.bond_steep) * warm * known
 
     gain = k.esteem_gain_at_zero - _clip(esteem)  # 決定 (9)
     out = {ax: _clip(base[ax] + gain * d[ax]) for ax in _AXES}
