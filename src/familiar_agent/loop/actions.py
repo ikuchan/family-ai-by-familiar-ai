@@ -304,21 +304,24 @@ def _mood_ctx() -> str:
         from ..core.inner_state import mood_words
         from ..mood_register import load_current_mood, load_current_usual_range
 
-        return mood_words(load_current_mood(), load_current_usual_range())
+        mood = load_current_mood()
+        # 測れていない気分は渡さない（「気分は測れていない」の文で沈んで黙るかを聞かない・見直しの指摘）。
+        return "" if mood is None else mood_words(mood, load_current_usual_range())
     except Exception:  # noqa: BLE001
         logger.warning("気分を読めなかったので、沈んで黙るかは聞かない", exc_info=True)
         return ""
 
 
-def _mood_quiet() -> bool:
-    """掌握が、沈んで黙る境目（晩ごとの p05）より下か（`UsualRange.sunken`・記-al 決定 139）。読めなければ偽（返す）。"""
+def _quiet_line() -> str:
+    """沈んで黙るかの基準（晩ごとの掌握の下側 5％点・`UsualRange.quiet_dom`・記-al 決定 158）を「掌握 0.44」の形で。
+    読めなければ空で、調停は沈んで黙るかを聞かない。"""
     try:
-        from ..mood_register import load_current_mood, load_current_usual_range
+        from ..mood_register import load_current_usual_range
 
-        return load_current_usual_range().sunken(load_current_mood())
+        return f"掌握 {load_current_usual_range().quiet_dom:.2f}"
     except Exception:  # noqa: BLE001
-        logger.warning("気分を読めなかったので、沈んで黙るかは見ない", exc_info=True)
-        return False
+        logger.warning("沈んで黙る基準を読めなかったので、沈んで黙るかは聞かない", exc_info=True)
+        return ""
 
 
 def _load_bands() -> dict:

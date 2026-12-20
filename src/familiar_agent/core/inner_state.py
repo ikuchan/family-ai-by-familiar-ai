@@ -47,8 +47,9 @@ class UsualRange:
     pn: tuple[float, float] = (0.06, 0.11)
     a: tuple[float, float] = (0.50, 0.57)
     dom: tuple[float, float] = (0.45, 0.58)
-    #: 沈んで家族の言葉に黙る境目：掌握の下側 5％点（p05）。掌握がこれより下なら黙る（記-al 決定 139 を 2026-12-20 に変えた・
-    #: 本人「不快で黙らないのはいいけど掌握に対応してほしい」「毎晩調節できますか？90％タイル。片側五％にしきいちを」）。
+    #: 沈んで家族の言葉に黙るかの基準：掌握の下側 5％点（p05）。調停がこれを Jev に渡し、黙るかは Jev が考える（記-al 決定 158・
+    #: 本人「不快で黙らないのはいいけど掌握に対応してほしい」「毎晩調節できますか？90％タイル。片側五％にしきいちを」
+    #: 「基準を決めるのが先ほどの仕組みで、それに対して今の値をjevに渡して、考えさせてください」）。
     #: 初めの値は、入れる時点の計測ログの 1 週間ぶん（24 行）の p05。
     quiet_dom: float = 0.44
 
@@ -65,10 +66,6 @@ class UsualRange:
             **{axis: (float(d[axis][0]), float(d[axis][1])) for axis, _n, _c in MOOD_AXES},
             quiet_dom=quiet,
         )
-
-    def sunken(self, mood) -> bool:
-        """掌握が、沈んで黙る境目より下か（不快は見ない・2026-12-20 本人）。"""
-        return mood.dom < self.quiet_dom
 
 
 def measure_usual(rows, last: UsualRange) -> "UsualRange | None":
