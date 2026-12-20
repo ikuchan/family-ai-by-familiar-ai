@@ -182,6 +182,21 @@ def quiet(
     }
 
 
+def named(folder: Path) -> "set[str]":
+    """名前に似た声として残した録音の名前（説明の `why` が「名前」・環-bi A3・2026-12-20）。
+
+    集める側（`local_stt._write`）は、名前に似た声を 5 分の静けさを問わずに残す。名前があって起きなかった声は出-eh で
+    分けたい声そのものなので、間を問わず並べる。説明が読めない録音は入れない。"""
+    out = set()
+    for f in folder.glob("seg_*.json"):
+        try:
+            if json.loads(f.read_text(encoding="utf-8")).get("why") == "名前":
+                out.add(f.stem)
+        except (OSError, ValueError, AttributeError):
+            continue
+    return out
+
+
 def _starts(lines: "list[str]") -> "list[datetime]":
     """パジュが起動した時刻（ログの「familiar-ai v… starting」の行）。"""
     out = []
@@ -400,8 +415,10 @@ def main() -> int:
         except OSError:
             continue  # 写しているあいだに消えた録音
     recs = untaken(COPY_DIR, _log_lines(COPY_DIR))
-    # 並べるのは、直前の録音から 5 分以上あいて、まだ判定の無い録音だけ（2026-12-19 本人「出し直して」）。
+    # 並べるのは、直前の録音から 5 分以上あいたか名前に似た声として残した録音で、まだ判定の無いものだけ（2026-12-19 本人「出し直して」）。
     calm = quiet(_times(AUDIO_DIR), QUIET_SEC, _starts(_log_lines(AUDIO_DIR)))
+    # 名前に似た声として残した録音は、間を問わず並べる（環-bi A3）。a3 は古い録音を消すので、写しの説明からも読む（見直しの指摘）。
+    calm |= named(AUDIO_DIR) | named(COPY_DIR)
     with DB_LOCK:
         try:
             done = App.store().labels()

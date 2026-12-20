@@ -287,3 +287,21 @@ def test_only_recordings_after_five_quiet_minutes_are_listed(monkeypatch):
     assert mod.quiet(times, 300.0) == {"d"}
     # 直前の録音とのあいだにパジュが起動していたら、起動したあとの最初の音なので入れない（集める側も残さない）。
     assert mod.quiet(times, 300.0, [t0 + timedelta(seconds=400)]) == set()
+
+
+def test_a_recording_kept_for_the_name_is_listed_even_without_quiet_minutes(monkeypatch, tmp_path):
+    """名前に似た声として残した録音（`why` が「名前」・環-bi A3・2026-12-20）は、5 分あいていなくても並べる。
+
+    名前があって起きなかった声は、出-eh で分けたい声そのものである。**反証の側**：静かなあとで残した録音は、いままでどおり
+    間で決める（ここでは並べない）。"""
+    mod = _page_module(monkeypatch)
+    (tmp_path / "seg_20261220_100000_000000.json").write_text(
+        json.dumps({"text": "x", "why": "名前"}), encoding="utf-8"
+    )
+    (tmp_path / "seg_20261220_100004_000000.json").write_text(
+        json.dumps({"text": "x", "why": "静かなあと"}), encoding="utf-8"
+    )
+    (tmp_path / "seg_20261220_100008_000000.json").write_text(
+        json.dumps({"text": "x"}), encoding="utf-8"
+    )
+    assert mod.named(tmp_path) == {"seg_20261220_100000_000000"}

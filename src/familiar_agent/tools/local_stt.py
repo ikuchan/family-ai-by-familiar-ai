@@ -247,13 +247,23 @@ class LocalSttEngine:
         quiet = float(getattr(self._cfg, "save_audio_quiet_sec", 0.0) or 0.0)
         # 直前の時刻が無い（起動した、つなぎ直した）ときは残さず、時計を始めるだけにする（テレビが続いていても、つなぎ直した
         # あとの最初の音が残ってしまうため・見直しの指摘）。
-        collecting = self._collecting() and (
-            quiet <= 0 or (before is not None and heard - before >= quiet)
-        )
+        # 名前に似た声は、間を問わず残す（環-bi A3・2026-12-20 本人「A3 の録音を名前に絞って集め直す」）。5 分の静けさの
+        # あとの声だけでは、12/18〜20 の 500 件に名前を呼んだ声が 0 件だった。
+        quiet_enough = quiet <= 0 or (before is not None and heard - before >= quiet)
+        why = "静かなあと" if quiet_enough else ("名前" if self._sounds_like_name(text) else "")
+        collecting = self._collecting() and bool(why)
         if collecting or getattr(self._cfg, "save_audio", False):
             await asyncio.to_thread(
-                self._save_segment, audio, text, collecting, (no_speech, logprob)
+                self._save_segment, audio, text, collecting, (no_speech, logprob), why
             )
+
+    def _sounds_like_name(self, text: str) -> bool:
+        """書き起こしに、名前の終わりの 2 音があるか（`wake_window.sounds_like_name`）。名前は `ME.md` の呼び名
+        （`STTConfig.names`）で、無ければ何も名前とみなさない。"""
+        from ..core.wake_window import sounds_like_name
+
+        names = [n for n in (getattr(self._cfg, "names", ()) or ()) if n]
+        return bool(text and names) and sounds_like_name(text, names)
 
     def _collecting(self) -> bool:
         """録音を集める期限の日までか（環-bi A3）。期限で止まるのは残すことだけで、集めた録音は自動では消さない（比べ終えて
@@ -273,6 +283,7 @@ class LocalSttEngine:
         text: str,
         collecting: bool = False,
         measures: "tuple[float | None, float | None]" = (None, None),
+        why: str = "",
     ) -> None:
         """区切りの音と記録を残す（知-z-は・`STT_SAVE_AUDIO=1` のときだけ）。失敗しても書き起こしは止めない。
 
@@ -304,6 +315,8 @@ class LocalSttEngine:
                 "no_speech": no_speech,
                 "logprob": logprob,
                 "seconds": round(len(samples) / _RATE, 3),
+                # なぜ残したか（集めた録音だけ・「静かなあと」か「名前」・環-bi A3）。
+                **({"why": why} if collecting else {}),
             }
             base.with_suffix(".json").write_text(
                 json.dumps(record, ensure_ascii=False), encoding="utf-8"

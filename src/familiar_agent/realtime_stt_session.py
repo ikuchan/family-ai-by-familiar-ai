@@ -558,6 +558,7 @@ def create_realtime_stt_session(
         # `ME.md` の「名前：」が先頭の組（先頭の綴りが直すべき語・以降があり得る語）。
         # env（`STT_WORD_GROUPS`）の組はその後ろに続く。
         stt_config.word_groups = ((names[0], tuple(names[1:])),) + stt_config.word_groups
+        stt_config.names = tuple(names)  # 名前に似た声を集める（環-bi A3）
 
     if not enabled:
         return None

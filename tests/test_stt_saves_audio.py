@@ -175,3 +175,71 @@ def test_only_a_voice_after_five_quiet_minutes_is_collected(monkeypatch, tmp_pat
 
 def test_the_quiet_minutes_default_to_five(monkeypatch):
     assert STTConfig().save_audio_quiet_sec == 300.0
+
+
+def _write_text(engine, text):
+    def transcribe(a):
+        engine._last_measures = (0.12, -0.5)
+        return text
+
+    engine._transcribe = transcribe
+    asyncio.run(engine._write(_AUDIO))
+
+
+def test_a_voice_that_sounds_like_the_name_is_collected_even_while_the_tv_goes_on(
+    monkeypatch, tmp_path
+):
+    """名前に似た声は、5 分あいていなくても残す（環-bi A3・2026-12-20 本人「A3 の録音を名前に絞って集め直す」）。
+
+    12/18〜20 に集めた 500 件は、5 分の静けさのあとの声だけで、名前を呼んだ声が 0 件だった。名前に似た声は、テレビが続く
+    あいだでも残し、なぜ残したかを記録に書く。**反証の側**：名前の無い声は、いままでどおり 5 分の決まりで残さない。"""
+    import familiar_agent.tools.local_stt as stt
+
+    now = [1000.0]
+    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
+    cfg = _cfg(tmp_path, on=False, keep=500)
+    cfg.save_audio_until = "2999-12-31"
+    cfg.names = ("パジュ", "はじゅ")
+    engine = _engine(vad_says=[], cfg=cfg)
+    _write_text(engine, "テレビの音")
+    now[0] += 4.0
+    _write_text(engine, "テレビの音")  # 名前が無い：残さない
+    assert not list((tmp_path / "a3").glob("*.wav"))
+    now[0] += 4.0
+    _write_text(engine, "アジュー、音楽かけて")  # 頭の崩れた名前：残す
+    now[0] += 4.0
+    _write_text(engine, "はじゅ、いま何時")  # 聞き違いの形：残す
+    records = sorted((tmp_path / "a3").glob("*.json"))
+    assert len(records) == 2
+    assert {json.loads(r.read_text(encoding="utf-8"))["why"] for r in records} == {"名前"}
+
+
+def test_a_voice_after_quiet_minutes_says_why_it_was_kept(monkeypatch, tmp_path):
+    import familiar_agent.tools.local_stt as stt
+
+    now = [1000.0]
+    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
+    cfg = _cfg(tmp_path, on=False, keep=500)
+    cfg.save_audio_until = "2999-12-31"
+    engine = _engine(vad_says=[], cfg=cfg)
+    _write_text(engine, "おはよう")
+    now[0] += 301.0
+    _write_text(engine, "おはよう")
+    (record,) = (tmp_path / "a3").glob("*.json")
+    assert json.loads(record.read_text(encoding="utf-8"))["why"] == "静かなあと"
+
+
+def test_without_names_nothing_counts_as_the_name(monkeypatch, tmp_path):
+    """呼び名が無いとき（ME.md に「名前：」が無い）、語の組の先頭の組を名前とみなさない（見直しの指摘）。"""
+    import familiar_agent.tools.local_stt as stt
+
+    now = [1000.0]
+    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
+    cfg = _cfg(tmp_path, on=False, keep=500)
+    cfg.save_audio_until = "2999-12-31"
+    cfg.word_groups = (("-", ("えーと",)),)
+    engine = _engine(vad_says=[], cfg=cfg)
+    _write_text(engine, "テレビの音")
+    now[0] += 4.0
+    _write_text(engine, "えーと、それで")
+    assert not list((tmp_path / "a3").glob("*.wav"))
