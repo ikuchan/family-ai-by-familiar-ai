@@ -2,7 +2,8 @@
 
 返しようのない言葉（テレビや動画の声、家族どうしの話、崩れた書き起こし）に、軽量LLM は何か一言を返してしまう。書く呼び出しの
 中で確かめさせると 12 件中 5 件しか黙らず、短い指示で「返す／黙る」だけを先に聞くと 9 件黙った（gemini-3.1-flash-lite）。
-2026-12-19（本人）から、判定には調停の Jev と同じ状態・窓の前のやりとり・いまの気分を渡し、理由を書いてから判定させる。
+2026-12-19（本人）から、判定には調停の Jev と同じ状態・窓の前のやりとりを渡し、理由を書いてから判定させる。気分は、2026-12-20 から
+いまの掌握と沈んで黙る線だけを渡す（快や不快の数字は見せない）。
 判定と書く呼び出しは同時に走らせ、黙るなら書いた文を捨てる（判定は理由を書くぶん遅く、軽い返事は 1〜2 秒遅れる）。黙るときは主LLM に回さない（文が空だと
 「書けなかった」として主LLM に回っていた）。判定が失敗したら返す。入れるのは人の言葉への軽く返す・聞き返すだけ。
 """
@@ -117,8 +118,8 @@ def test_the_judge_reads_the_names_the_recent_talk_and_the_words():
     assert "しりとりしよう" in prompt and "きょうも退屈してたんだ" in prompt
 
 
-def test_the_judge_reads_what_jev_read_the_talk_before_the_window_and_the_mood():
-    """返すか黙るかには、調停の Jev と同じ状態（W・窓の会話）と、窓の前のやりとり、いまの気分を渡す（2026-12-19 本人「軽量にも
+def test_the_judge_reads_what_jev_read_the_talk_before_the_window_and_the_hold():
+    """返すか黙るかには、調停の Jev と同じ状態（W・窓の会話）と、窓の前のやりとり、いまの掌握と線を渡す（2026-12-19 本人「軽量にも
     Jev と同じ情報を渡していないのが問題」）。12/19 20:28 のアプリの会話で、思い出したことも窓の前のパジュの言葉も見ずに黙った。"""
     w = _writer()
     _run(
@@ -128,24 +129,30 @@ def test_the_judge_reads_what_jev_read_the_talk_before_the_window_and_the_mood()
         "[思い出したこと]\n- 10/18 フットサルの予定",
         before_window=lambda: f"{BEFORE_WINDOW_HEADING}\n- 20:20:00 パジュ：朝9時が重なっています",
         mood_ctx="快 0.17・不快 0.10（ふだんの幅 快 0.08〜0.17）",
+        hold_now="0.50",
+        quiet_line="掌握 0.45",
     )
     prompt = _judge_call(w).args[0]
     assert "10/18 フットサルの予定" in prompt  # Jev の W
     assert "もう書いてあるわ" in prompt  # 窓の会話
     assert "[窓の前のやりとり" in prompt and "朝9時が重なっています" in prompt
-    assert "[いまの気分]" in prompt and "快 0.17" in prompt
+    assert "[いまの掌握]\n0.50" in prompt and "[沈んで黙る線]\n0.45" in prompt
+    assert (
+        "快 0.17" not in prompt and "[いまの気分]" not in prompt
+    )  # **反証の側**：快や不快の数字は見せない
     assert prompt.index("[窓の前のやりとり") < prompt.index("[窓の会話")
     assert prompt.rstrip().endswith("きょうも退屈してたんだ")
 
 
 def test_greetings_and_thanks_are_left_to_the_mood_and_reasons_come_first():
-    """お礼・あいさつ・パジュの言葉への短い返事に返すかは、気分で決める（2026-12-19 本人「判定にいまの気分を渡して決めさせる」）。
+    """お礼・あいさつ・パジュの言葉への短い返事に返すかは、気分で決める（2026-12-19 本人「判定にいまの気分を渡して決めさせる」。
+    2026-12-20 から、いまの掌握で）。
     1 行だけの判定は揺れたので、三つの確かめの理由を書いてから判定させる。書ける長さを与える。"""
     w = _writer()
     _run(_LIGHT, w)
     call = _judge_call(w)
     system = call.kwargs["system"]
-    assert "[いまの気分]で決める" in system
+    assert "[いまの掌握]で決める" in system
     assert "理由とともに書いてから" in system
     assert (call.args[1] if len(call.args) > 1 else call.kwargs.get("max_tokens")) >= 300
 
@@ -244,7 +251,8 @@ def test_a_mood_silence_says_it_does_not_want_to_talk():
     d = _run(
         _LIGHT,
         _writer(judge="1. 通る\n2. 向いている\n3. ある\n判定：気分で黙る"),
-        mood_ctx="快 0.04・不快 0.20（ふだんの幅 快 0.08〜0.17・不快 0.06〜0.11）",
+        hold_now="0.38",
+        quiet_line="掌握 0.45",
     )
     assert (d.branch, d.text) == ("light", MOOD_QUIET_WORDS)
     assert not d.judged_silent  # **反証の側**：返しようがなくて黙るのとは別（無言にしない）
@@ -284,7 +292,8 @@ def test_a_mood_silence_on_a_guessed_ask_back_keeps_no_heard_check(monkeypatch):
             writer=_writer(judge="判定：気分で黙る"),
             utterance="3分測って",
             origin="発話",
-            mood_ctx="快 0.04・不快 0.20",
+            hold_now="0.38",
+            quiet_line="掌握 0.45",
         )
     )
     assert d.text == MOOD_QUIET_WORDS
@@ -302,9 +311,39 @@ def test_a_mood_silence_on_a_guessed_ask_back_keeps_no_heard_check(monkeypatch):
 
 
 def test_without_a_mood_it_does_not_say_it_does_not_want_to_talk():
-    """気分が測れていない（起動の直後など）のに「話したくない」とは言わない。返す（見直しの指摘）。"""
-    d = _run(_LIGHT, _writer(judge="判定：気分で黙る"), mood_ctx="")
+    """掌握が測れていない（起動の直後など）のに「話したくない」とは言わない。返す（見直しの指摘）。"""
+    d = _run(_LIGHT, _writer(judge="判定：気分で黙る"), hold_now="", quiet_line="掌握 0.45")
     assert d.text == "うん、いいよ。"
+
+
+def test_without_a_quiet_line_it_does_not_say_it_does_not_want_to_talk():
+    """沈んで黙る線が測れていないのに「話したくない」とは言わない。返す。"""
+    d = _run(_LIGHT, _writer(judge="判定：気分で黙る"), hold_now="0.38", quiet_line="")
+    assert d.text == "うん、いいよ。"
+
+
+def test_greetings_go_quiet_by_the_hold_line_not_by_pleasure_or_displeasure():
+    """お礼・あいさつに気分で黙るかも、掌握と沈んで黙る線で見る（2026-12-20 本人「お礼や挨拶も同じで」・決定 158）。
+    判定には、いまの掌握と線の数字だけを渡す（2026-12-20 本人「判定の文をもう少し直して試す」）。"""
+    w = _writer()
+    dm = _decider("返す")
+    _run(_LIGHT, w, mood_ctx="快 0.04・不快 0.20", hold_now="0.50", quiet_line="掌握 0.45")
+    _run(_LIGHT, _writer(), decider=dm, mood_ctx="快 0.04", hold_now="0.50", quiet_line="掌握 0.45")
+    call = _judge_call(w)
+    system, prompt = (
+        call.kwargs["system"],
+        call.args[0] if call.args else call.kwargs.get("prompt", ""),
+    )
+    for rules in (system, dm.ask.call_args.args[1]["verdict"]["instructions"]):
+        assert "[いまの掌握]が[沈んで黙る線]より下にあれば「判定：気分で黙る」" in rules
+        assert "線と同じか上なら短く返す" in rules
+        assert (
+            "快がふだんの幅より低い" not in rules
+        )  # **反証の側**：12/19 の快・不快の決まりは消えた
+    for text in (str(prompt), dm.ask.call_args.args[0]):
+        assert "[いまの掌握]\n0.50" in text and "[沈んで黙る線]\n0.45" in text
+        assert "快 0.04" not in text  # **反証の側**：快や不快の数字は見せない
+    assert "[沈んで黙る線]より下" in dm.ask.call_args.args[1]["verdict"]["criteria"]["気分で黙る"]
 
 
 def test_the_judge_reads_the_state_the_arbiter_already_built():
@@ -404,14 +443,14 @@ def test_the_decision_model_is_asked_first_and_haiku_is_not_called(monkeypatch):
 
 def test_the_decision_model_reads_the_same_state_and_rules_as_haiku():
     dm = _decider("返す")
-    _run(_LIGHT, _writer(), decider=dm, mood_ctx="快 0.17・不快 0.10")
+    _run(_LIGHT, _writer(), decider=dm, hold_now="0.50", quiet_line="掌握 0.45")
     state, questions = dm.ask.call_args.args
-    assert "[いまの気分]" in state and "快 0.17" in state
+    assert "[いまの掌握]\n0.50" in state
     assert state.rstrip().endswith("きょうも退屈してたんだ")
     q = questions["verdict"]
     assert q["type"] == "choice"
     assert set(q["criteria"]) == {"返す", "黙る", "気分で黙る"}
-    assert "[いまの気分]で決める" in q["instructions"]
+    assert "[いまの掌握]で決める" in q["instructions"]
     assert "テレビや動画の声" in q["instructions"]
 
 
@@ -431,7 +470,13 @@ def test_when_the_decision_model_fails_haiku_judges(dm):
 
 
 def test_mood_quiet_from_the_decision_model_says_it_does_not_want_to_talk():
-    d = _run(_LIGHT, _writer(), decider=_decider("気分で黙る"), mood_ctx="快 0.02・不快 0.40")
+    d = _run(
+        _LIGHT,
+        _writer(),
+        decider=_decider("気分で黙る"),
+        hold_now="0.38",
+        quiet_line="掌握 0.45",
+    )
     assert d.text == "話したくない"
 
 

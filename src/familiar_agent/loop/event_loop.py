@@ -109,6 +109,7 @@ from .actions import (
     _cl_def,
     _mood_ctx,
     _quiet_line,
+    _hold_now,
     _esteem_low,
     _ask_ctx,
     _query_label,
@@ -4906,6 +4907,7 @@ class InformationProcessing:
             # 家族の言葉の回だけ、気分の数字と家のふだんの幅（沈んで黙るか・記-al 決定 139）。
             mood_ctx=_mood_ctx() if self._req.trigger_kind == "発話" else "",
             quiet_line=_quiet_line() if self._req.trigger_kind == "発話" else "",
+            hold_now=_hold_now() if self._req.trigger_kind == "発話" else "",
             extra_actions=self._extra_actions(exclude=returned),
             spent_actions=frozenset(self._req.spent_actions),
             search_arrived=_search_arrived(self._req),

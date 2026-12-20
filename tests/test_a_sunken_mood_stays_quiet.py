@@ -182,12 +182,13 @@ def test_the_input_carries_the_mood_for_family_words(monkeypatch):
     got = _input(monkeypatch, "発話")
     assert "掌握 0.38" in got.mood_ctx and "ふだんの幅" in got.mood_ctx
     assert got.quiet_line == "掌握 0.45"  # 晩ごとの掌握の p05（初めの値・4 週間）
+    assert got.hold_now == "0.38"  # 返すか黙るかの判定に渡す、いまの掌握（決定 157）
 
 
 def test_the_input_has_no_mood_for_self_driven_talk(monkeypatch):
     """**反証の側**：情動の回には渡さない（読みに行かない）。"""
     got = _input(monkeypatch, "情動")
-    assert got.mood_ctx == "" and got.quiet_line == ""
+    assert got.mood_ctx == "" and got.quiet_line == "" and got.hold_now == ""
 
 
 # ── 見直しの指摘（2026-12-16） ─────────────────────────────────────
@@ -265,4 +266,5 @@ def test_an_unmeasured_mood_is_not_passed(monkeypatch):
     monkeypatch.setattr(mood_register, "load_current_usual_range", lambda: UsualRange())
     ip = _ip()
     ip._req.trigger_kind = "発話"
-    assert ip._arbiter_input(utterance="x", workspace_ctx="", present_ctx="").mood_ctx == ""
+    got = ip._arbiter_input(utterance="x", workspace_ctx="", present_ctx="")
+    assert got.mood_ctx == "" and got.hold_now == ""

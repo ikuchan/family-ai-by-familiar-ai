@@ -312,6 +312,20 @@ def _mood_ctx() -> str:
         return ""
 
 
+def _hold_now() -> str:
+    """いまの掌握を「0.46」の形で（返すか黙るかの判定に渡す・決定 157）。測れていない・読めなければ空。"""
+    try:
+        from ..mood_register import load_current_mood
+
+        mood = load_current_mood()
+        return "" if mood is None else f"{mood.dom:.2f}"
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "いまの掌握を読めなかったので、お礼やあいさつに気分では黙らない", exc_info=True
+        )
+        return ""
+
+
 def _quiet_line() -> str:
     """沈んで黙るかの基準（晩ごとの掌握の下側 5％点・`UsualRange.quiet_dom`・記-al 決定 158）を「掌握 0.44」の形で。
     読めなければ空で、調停は沈んで黙るかを聞かない。"""
