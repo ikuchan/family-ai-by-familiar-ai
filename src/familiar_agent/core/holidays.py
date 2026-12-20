@@ -72,9 +72,10 @@ def holiday_of(day: date) -> str:
 
 
 def next_holiday(day: date) -> "tuple[date, str]":
-    """その日より後の、最初の祝日。"""
+    """その日より後の、最初の国民の祝日。振替休日と国民の休日は祝日と呼ばないので選ばない（暦の行の言い方・2026-12-21
+    見直しの指摘。5 月 5 日に「次の祝日は5/6（水）振替休日」と言っていた）。"""
     for y in (day.year, day.year + 1):
         for d, n in holidays(y).items():
-            if d > day:
+            if d > day and n not in RESTS:
                 return d, n
     raise ValueError("祝日が見つからない")  # 毎年 1 月 1 日があるので来ない
