@@ -431,10 +431,16 @@ class ObservationStore:
         frm = "FROM situated_memories s JOIN observations o ON o.id = s.obs_id"
         calm = MoodPAD()
         with conn.cursor() as cur:
+            # ベクトルの平均は並列に分けさせない。pgvector 0.8.6 は、並列に分けた平均を「vector must have at least 1
+            # dimension」で落とすことがある（家でいちばん記憶の多い家族で 8 回中 3 回・並列を切ると 8 回とも通った・
+            # 2026-12-20）。切るのはこの文だけで、すぐ既定に戻す。
+            cur.execute("SET LOCAL max_parallel_workers_per_gather = 0")
             cur.execute(
                 f"SELECT count(*) AS n, avg(s.vector)::text AS c {frm} WHERE {where}", (person_id,)
             )
             row = cur.fetchone()
+            # 落ちたときは取引ごと戻るので、戻す文は送らない（送ると、落ちた取引への誤りで元の誤りが隠れる）。
+            cur.execute("SET LOCAL max_parallel_workers_per_gather TO DEFAULT")
             n = int(row["n"] or 0)
             if n < 2 or not row["c"]:
                 return None

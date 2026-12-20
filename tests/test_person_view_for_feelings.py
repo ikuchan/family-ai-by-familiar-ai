@@ -185,3 +185,47 @@ def test_a_person_who_has_said_little_brings_no_distance():
     mem = _memory()
     far = _far_word(mem, pid, _vec(3))
     assert far is not None and far.spread == 0.0 and far.surprise() == 0.0
+
+
+def test_the_mean_is_taken_without_splitting_the_work():
+    """その人の記憶の平均は、DB に並列で分けさせずに取る（情-t・2026-12-20）。
+
+    pgvector 0.8.6 のベクトルの平均は、並列に分けると「vector must have at least 1 dimension」で落ちることがある。家でいちばん
+    記憶の多い家族の集計は 8 回中 3 回落ち、並列を切ると 8 回とも通った（テストの DB では、並列に分けて 1 行も当たらないと必ず
+    落ちる。ただ、テストの小さな表では、その人の集計を DB が並列に分けないので、落ちる形をそのまま作れない）。平均の文の前に、
+    その取引の中だけ並列を切ることを、送った文の順で確かめる。
+    """
+    pid = _person()
+    for i in range(3):
+        _plant(pid, _vec(0) + _vec(1 + i))
+    mem = _memory()
+    sent: list[str] = []
+    with mem._db_lock:
+        conn = mem._ctx.conn()
+        real = conn.cursor
+
+        def spying_cursor(*a, **k):
+            cur = real(*a, **k)
+            execute = cur.execute
+
+            def spy(sql, *args, **kw):
+                sent.append(" ".join(str(sql).split()))
+                return execute(sql, *args, **kw)
+
+            cur.execute = spy
+            return cur
+
+        conn.cursor = spying_cursor
+        try:
+            prof = mem._observations.person_profile(pid, conn)
+        finally:
+            conn.cursor = real
+            conn.rollback()
+    assert prof is not None and prof["n"] == 3
+    mean = next(i for i, q in enumerate(sent) if "avg(s.vector)" in q)
+    off = [
+        i
+        for i, q in enumerate(sent)
+        if q.startswith("SET LOCAL max_parallel_workers_per_gather = 0")
+    ]
+    assert off and off[0] < mean  # **反証の側**：切らずに送れば、この組が無い
