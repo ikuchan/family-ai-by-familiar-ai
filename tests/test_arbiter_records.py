@@ -114,3 +114,18 @@ def test_the_last_final_is_the_newest_on_the_same_road_and_axis():
     assert (
         arbiter_records.last_final(path="情動", outcome="esteem") == ""
     )  # **反証の側**：無ければ空
+
+
+def test_the_last_time_an_action_was_chosen_is_the_newest_on_any_road():
+    """前に天気を見た時刻（知-ca・2026-12-20 本人）。発話で頼まれた天気も、探索で見た天気も数える。"""
+    base = dict(utterance="", state="", questions={}, answer={})
+    assert arbiter_records.last_at(final="get_weather") is None  # **反証の側**：無ければ None
+    arbiter_records._insert(origin="発話", path="発話", outcome="", final="get_weather", **base)
+    first = arbiter_records.last_at(final="get_weather")
+    arbiter_records._insert(
+        origin="情動", path="情動", outcome="seeking", final="get_weather", **base
+    )
+    arbiter_records._insert(origin="情動", path="情動", outcome="seeking", final="get_news", **base)
+    last = arbiter_records.last_at(final="get_weather")
+    assert first is not None and last is not None and last >= first
+    assert last.tzinfo is not None

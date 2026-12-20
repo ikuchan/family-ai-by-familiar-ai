@@ -106,6 +106,21 @@ def near(at: datetime, *, seconds: float) -> "list[dict]":
     return rows
 
 
+def last_at(*, final: str) -> datetime | None:
+    """道を問わず、最終の動作が `final` だったいちばん新しい記録の時刻。無ければ None（知-ca・前に天気を見た時刻）。"""
+    from ..db import get_db
+
+    db = get_db()
+    with db.lock:
+        conn = db.conn()
+        with conn.cursor() as cur:
+            # 記録は数千行で、索引は主キーだけ。全部をなめても軽い（12/20 に 5,281 行）。
+            cur.execute("SELECT max(at) FROM arbiter_records WHERE final = %s", (final,))
+            row = cur.fetchone()
+        conn.commit()
+    return row[0] if row and row[0] else None
+
+
 def last_final(*, path: str, outcome: str) -> str:
     """同じ道・同じ理由（情動なら発火した軸）のいちばん新しい記録の最終の動作。無ければ空（知-ca・前回の探索の先）。"""
     from ..db import get_db

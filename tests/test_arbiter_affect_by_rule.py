@@ -113,8 +113,8 @@ def test_seeking_may_also_look_at_the_weather():
         "get_weather",
     }
     assert (d.branch, d.action) == ("action", "get_weather")
-    assert jev.ask.await_args.args[1]["action"]["criteria"]["get_weather"] == (
-        "天気予報（気象庁とウェザーニュース）を見る"
+    assert jev.ask.await_args.args[1]["action"]["criteria"]["get_weather"].startswith(
+        "今日と明日の天気予報（気象庁とウェザーニュース）を見る"
     )
 
 
@@ -279,3 +279,41 @@ def test_seeking_does_not_wait_forever_for_the_last_place(monkeypatch, caplog):
         d = _seek(monkeypatch, last=lambda: time.sleep(1) or "get_news", probs=_PROBS)
     assert d.action == "get_football"
     assert any("前回の探索の先を読めなかった" in r.getMessage() for r in caplog.records)
+
+
+# ── 前に天気を見てからの時間（知-ca・2026-12-20 本人「前に天気を見てからの時間を Jev に渡す」） ─────────────
+
+
+def _weather_text(monkeypatch, last):
+    """探索の発火で Jev に渡る天気の選択肢の文。前に天気を見た時刻は `last`（読めなければ例外を渡す）。"""
+    from datetime import datetime, timedelta, timezone
+
+    from familiar_agent.store import arbiter_records
+
+    def last_at(**_kw):
+        if isinstance(last, Exception):
+            raise last
+        return None if last is None else datetime.now(timezone.utc) - timedelta(hours=last)
+
+    monkeypatch.setattr(arbiter_records, "last_at", last_at)
+    _d, jev = asyncio.run(_seeking_with_weather(_jev_picks("get_weather")))
+    return jev.ask.await_args.args[1]["action"]["criteria"]["get_weather"]
+
+
+def test_the_weather_choice_says_how_long_ago_it_was_looked_at(monkeypatch):
+    """12/20 の探索 20 回で、天気は毎回並んでいたのに Jev の確率は 0.00〜0.08 で、一度も選ばれなかった。使い道と前に見てからの
+    時間を書くと、13 時間前なら 40 回中 15 回、3 日前なら 5 回選び、1 時間前なら 0 回だった（jev-1.16.0）。"""
+    text = _weather_text(monkeypatch, 13.4)
+    assert "家族の外出や洗濯の役に立つ" in text
+    assert "前に見たのは 13 時間前（予報は半日ほどで新しくなる）" in text
+    assert "前に見たのは 3 日前" in _weather_text(monkeypatch, 75)
+    assert "前に見たのは 1 時間以内" in _weather_text(monkeypatch, 0.5)
+    assert "前に見た記録は無い" in _weather_text(monkeypatch, None)
+
+
+def test_the_weather_choice_stays_as_before_when_the_last_time_cannot_be_read(monkeypatch):
+    """**反証の側**：前に見た時刻が読めないときは、使い道も時間も書かない（時間の無い使い道だけでは、見たばかりでも選びうる）。"""
+    assert (
+        _weather_text(monkeypatch, RuntimeError("DB"))
+        == "天気予報（気象庁とウェザーニュース）を見る"
+    )

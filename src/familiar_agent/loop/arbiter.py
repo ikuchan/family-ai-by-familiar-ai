@@ -28,6 +28,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Any
 from collections.abc import Awaitable, Callable
 
@@ -762,6 +763,40 @@ def _family_call_names(family_md: str) -> "list[str]":
     return [n for n in (call_name_of(m) for m in members) if n]
 
 
+async def _weather_choice(timeout: float) -> str:
+    """探索で Jev に並べる天気の選択肢の文に、使い道と前に見てからの時間を書く（知-ca・2026-12-20 本人「前に天気を見てからの
+    時間を Jev に渡す」）。12/20 の探索 20 回で、天気は毎回並んでいたのに Jev の確率は 0.00〜0.08 で、一度も選ばれなかった。
+    同じ 20 回の状態で聞き直すと（jev-1.16.0・各 2 回）、時間だけを足した文では 0.10〜0.13 に上がるが選ばれず、使い道も書くと
+    13 時間前で 40 回中 15 回、3 日前で 5 回選び、1 時間前では 0 回だった。
+
+    前に見た時刻は、道を問わず調停が天気を選んだ記録から読む（発話で頼まれた天気も数える。主LLM が自分で天気の道具を呼んだ回は
+    記録に残らないので数えない）。読めない・`timeout` 秒で読めないときは、前の文のままにする（時間の無い使い道だけでは、見た
+    ばかりでも選びうる）。
+    """
+    from ..store import arbiter_records
+
+    try:
+        last = await wait_within(
+            asyncio.to_thread(arbiter_records.last_at, final="get_weather"), timeout
+        )
+    except Exception:  # noqa: BLE001  時間切れも含む
+        logger.warning(
+            "前に天気を見た時刻を読めなかったので、天気の選択肢は前の文のままにする", exc_info=True
+        )
+        return _AFFECT_TEXT["get_weather"]
+    if last is None:
+        ago = "前に見た記録は無い"
+    else:
+        hours = (datetime.now(timezone.utc) - last).total_seconds() / 3600
+        if hours < 1:
+            ago = "前に見たのは 1 時間以内"
+        elif hours < 48:
+            ago = f"前に見たのは {int(hours)} 時間前"
+        else:
+            ago = f"前に見たのは {int(hours // 24)} 日前"
+    return f"今日と明日の{_AFFECT_TEXT['get_weather']}。家族の外出や洗濯の役に立つ。{ago}（予報は半日ほどで新しくなる）"
+
+
 async def _not_the_last_seeking(
     picked: str, answer: Any, actions: "tuple[str, ...]", timeout: float
 ) -> str:
@@ -1182,14 +1217,17 @@ class Arbiter:
             logger.info("調停（情動・%s）：Jev に聞けなかったので調べに行く", inp.fired_axis)
             final = unanswered
         elif state is not None:
+            texts = {
+                a: _AFFECT_TEXT.get(a) or _COMPLETION_TEXT.get(a, _action_note(a) or a)
+                for a in actions
+            }
+            if "get_weather" in texts:
+                texts["get_weather"] = await _weather_choice(_timeout_of(self))
             questions = {
                 "action": _with_esteem(
                     choice(
                         f"自分の内から求めが起きた（{inp.fired_axis}）。パジュは次にどうするか",
-                        {
-                            a: _AFFECT_TEXT.get(a) or _COMPLETION_TEXT.get(a, _action_note(a) or a)
-                            for a in actions
-                        },
+                        texts,
                     ),
                     inp.esteem_low and inp.fired_axis == "bond",
                 )
