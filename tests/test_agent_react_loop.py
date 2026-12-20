@@ -247,6 +247,87 @@ async def test_post_response_pipeline_runs_without_the_removed_engines():
     agent._summarize_exchange.assert_awaited_once()
 
 
+@pytest.mark.asyncio
+async def test_the_turn_emotion_hears_what_the_family_said():
+    """家族が話した回は、その言葉も感情の見立てに渡す（情-t・2026-12-19）。"""
+    from familiar_agent.agent import EmbodiedAgent
+
+    agent = _make_agent()
+    agent._emotion_for_turn = AsyncMock(return_value=(MoodPAD(), 0.5, "tender"))
+    agent._summarize_exchange = AsyncMock(return_value="summary")
+
+    await EmbodiedAgent._run_post_response_pipeline(
+        agent, user_input="勝ったよ", heard="勝ったよ", final_text="おめでとう", camera_used=False
+    )
+
+    assert agent._emotion_for_turn.await_args.kwargs["heard"] == "勝ったよ"
+
+
+@pytest.mark.asyncio
+async def test_the_turn_emotion_gets_w_the_person_the_drives_and_esteem():
+    """会話の回は、W の感情の平均、話し手の記憶から見た言葉、情動、自尊を材料に渡す（情-t・2026-12-20）。"""
+    from types import SimpleNamespace
+
+    from familiar_agent.agent import EmbodiedAgent
+    from familiar_agent.core.turn_emotion import PersonView
+    from familiar_agent.drive_register import AiDrivers
+
+    agent = _make_agent()
+    agent._emotion_for_turn = AsyncMock(return_value=(MoodPAD(), 0.5, "tender"))
+    agent._summarize_exchange = AsyncMock(return_value="summary")
+    view = PersonView(n=10, pad=MoodPAD(), closeness=0.5, usual=0.5, spread=0.1)
+    agent._memory.person_view_async = AsyncMock(return_value=view)
+    recalled = [
+        SimpleNamespace(mi=SimpleNamespace(pad=MoodPAD(p=0.6)), groundedness=1.0),
+        SimpleNamespace(mi=SimpleNamespace(pad=None), groundedness=5.0),  # 未測定は入れない（050）
+    ]
+    drives = AiDrivers(seeking=0.2, bond=0.9)
+    with (
+        patch("familiar_agent.agent.load_current_drives", return_value=drives),
+        patch("familiar_agent.agent.load_current_esteem", return_value=0.4),
+    ):
+        await EmbodiedAgent._run_post_response_pipeline(
+            agent,
+            user_input="勝ったよ",
+            heard="勝ったよ",
+            person_id="pid-1",
+            final_text="おめでとう",
+            camera_used=False,
+            memories=recalled,
+        )
+
+    ctx = agent._emotion_for_turn.await_args.kwargs["context"]
+    assert ctx.w.p == pytest.approx(0.6)
+    assert ctx.person is view and ctx.drives == drives and ctx.esteem == pytest.approx(0.4)
+    agent._memory.person_view_async.assert_awaited_once_with("勝ったよ", "pid-1")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_i_started_has_no_person():
+    """自分から話した回（家族の言葉が無い）は、話し手の記憶を引かない（期待との差は 0）。"""
+    from familiar_agent.agent import EmbodiedAgent
+
+    agent = _make_agent()
+    agent._emotion_for_turn = AsyncMock(return_value=(MoodPAD(), 0.5, "tender"))
+    agent._summarize_exchange = AsyncMock(return_value="summary")
+    agent._memory.person_view_async = AsyncMock()
+    with (
+        patch("familiar_agent.agent.load_current_drives", return_value=None),
+        patch("familiar_agent.agent.load_current_esteem", return_value=0.85),
+    ):
+        await EmbodiedAgent._run_post_response_pipeline(
+            agent,
+            user_input="cue",
+            heard="",
+            person_id="pid-1",
+            final_text="やあ",
+            camera_used=False,
+        )
+    ctx = agent._emotion_for_turn.await_args.kwargs["context"]
+    assert ctx.person is None and ctx.w is None
+    agent._memory.person_view_async.assert_not_awaited()
+
+
 # ---------------------------------------------------------------------------
 # Tests: deferred search result delivery inner_voice injection
 # ---------------------------------------------------------------------------

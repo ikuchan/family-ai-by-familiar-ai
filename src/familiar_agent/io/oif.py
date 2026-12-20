@@ -651,6 +651,12 @@ class OIF:
         logger.debug("OIF novelty ← %d字 → %.3f", len(content), got)
         return got
 
+    async def person_view(self, content: str, person_id: str):
+        """話している相手の記憶全体から見た、いま届いた言葉（情-t）。見られなければ None。"""
+        got = await self._memory.person_view_async(content, person_id)
+        logger.debug("OIF person_view ← %d字 → %s", len(content), "あり" if got else "なし")
+        return got
+
     def supersede(self, old_id: str, new_id: str, kind: str = KIND_REVISION) -> bool:
         """old を現行から外し、new を新しい側にする。先着勝ち。
 

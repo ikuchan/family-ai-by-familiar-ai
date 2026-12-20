@@ -133,5 +133,7 @@ def test_the_surface_got_narrower():
     2026-12-13 に記-al 段 2 で、反応を見て声の記録の感情を書く口（`set_emotion`）を足し、呼び手が試験だけだった同期の
     `get_earliest_date` を落とした（非同期の `get_earliest_date_async` は残す）。根づきを ±1 動かすのは `set_groundedness` の
     `by=True` にまとめた。数は据え置き。上限の 59 は変えていない。
+    2026-12-20 に情-t で、話し手の記憶から言葉を見る口（`person_view_async`）を足し、呼び手が試験だけだった同期の
+    `content_novelty` を内側へ隠した（非同期の `content_novelty_async` は残す）。数は据え置き。上限の 59 は変えていない。
     """
     assert len(_public_faces()) <= 59

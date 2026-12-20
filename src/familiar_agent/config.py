@@ -299,6 +299,30 @@ class TTSConfig:
 
 
 @dataclass(frozen=True)
+class TurnEmotionConfig:
+    """やり取りの感情の見立ての重さ（情-t・2026-12-20・`設計方針_感情の見立て`）。
+
+    値は家族の発話 53 件で試した仮の値で、本人が「このままで」とした（家で気分の振れを見て直す）。
+    """
+
+    #: いまの文の読み（Jev が快と不快を答える）が平静からどれだけベースを動かすか（決定 (8)）。
+    text: float = 0.5
+    #: その人の記憶の平均から遠いとき（期待との差）の効き（決定 (2)）。
+    dist: float = 0.3
+    #: Seeking の効き（質問された、新しいことを知った・決定 (5)）。
+    seek: float = 0.3
+    #: Rest の効き（一定を超えて家族から話しかけられた・決定 (6)）と、その一定。
+    rest: float = 0.4
+    rest_gate: float = 0.5
+    #: Bond の効き（会話をした・決定 (7)）。
+    bond: float = 0.3
+    #: その人の記憶の量の目安。この件数で効きが半分になる（決定 (3)）。
+    person_n0: float = 300.0
+    #: 自尊の倍率は `esteem_gain_at_zero − 自尊`（自尊 0 で 1.5 倍、1 で 0.5 倍・決定 (9)）。
+    esteem_gain_at_zero: float = 1.5
+
+
+@dataclass(frozen=True)
 class RecallWeights:
     """想起の5軸重み1組。`w_r` は関連ゲートの指数、残りは加算部 M の加重平均係数。"""
 

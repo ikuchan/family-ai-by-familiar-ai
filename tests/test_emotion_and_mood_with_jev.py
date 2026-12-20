@@ -99,3 +99,64 @@ def test_the_evaluator_uses_jev_and_the_light_llm_parts_are_gone():
         "_companion_mood_heuristic",
     ):
         assert not hasattr(evaluator, gone), gone
+
+
+# ── 情-t（2026-12-19 本人「渡しているプロンプトの問題ではないですか？」）────────────────────────────────
+# 段の名前だけ（まったく無い〜とても大きい）だと、「15時20分だよ」のような用件だけの返事も快 0.4 前後に読まれ、
+# 嬉しい話（0.55〜0.6）との差が小さかった。段ごとに場面を書き、家族の言葉と返事を両方渡すと、作った会話 23 個
+# （練るときに見ていない 10 個を含む）で、用件だけは快 0.00〜0.01、嬉しい話は 0.30〜0.64、悲しい話は不快 0.28〜0.50 に分かれた。
+
+
+def _turn(client, *, heard):
+    return asyncio.run(
+        jev_judges.judge_emotion(
+            client, text="おめでとう！", heard=heard, arousal=0.6, a_gate=0.25, me="ルル"
+        )
+    )
+
+
+def test_the_family_words_and_my_reply_are_both_sent():
+    c = _client()
+    _turn(c, heard="テスト100点だった")
+    state, _q = c.ask.await_args.args
+    assert "家族：テスト100点だった" in state and "ルル：おめでとう！" in state
+
+
+def test_a_turn_i_started_sends_only_my_words():
+    c = _client()
+    _turn(c, heard=None)
+    state, _q = c.ask.await_args.args
+    assert "家族：" not in state and "おめでとう！" in state
+
+
+def test_the_levels_of_a_turn_name_the_scenes():
+    """会話の回（`judge_turn`）の快と不快の段には場面を書く。"""
+    c = _client()
+    asyncio.run(
+        jev_judges.judge_turn(
+            c, text="おめでとう！", heard="u", arousal=0.6, a_gate=0.25, me="ルル"
+        )
+    )
+    _state, q = c.ask.await_args.args
+    assert "時刻や天気を答えるだけ" in q["p"]["criteria"][0]
+    assert "お礼を言われて役に立てた" in q["p"]["criteria"][2]
+    assert "心配な知らせ" in q["pn"]["criteria"][2]
+    assert all(len(q[k]["criteria"]) == 5 for k in ("p", "pn"))
+
+
+def test_the_night_fold_keeps_the_amount_levels():
+    """夜の畳みの出来事も測る `judge_emotion` は、量だけの段のまま（会話の場面を書かない・見直し 2026-12-20）。"""
+    c = _client()
+    _turn(c, heard=None)
+    _state, q = c.ask.await_args.args
+    assert q["p"]["criteria"] == jev_judges._AMOUNT_LEVELS
+    assert q["pn"]["criteria"] == jev_judges._AMOUNT_LEVELS
+
+
+def test_the_reaction_to_my_voice_keeps_its_levels():
+    """声への反応（記-al 段 2）の問いは 12 月 15 日に試したまま変えない。"""
+    c = _client()
+    asyncio.run(jev_judges.judge_outcome(c, talk="t", outcome="o", min_conf=0.5, me="ルル"))
+    _state, q = c.ask.await_args.args
+    assert q["p"]["criteria"] == jev_judges._AMOUNT_LEVELS
+    assert q["pn"]["criteria"] == jev_judges._AMOUNT_LEVELS

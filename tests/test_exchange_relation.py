@@ -52,6 +52,7 @@ def _pipeline_agent():
     agent = MagicMock()
     agent.config = MagicMock()
     agent._emotion_for_turn = AsyncMock(return_value=(None, 0.0, "neutral"))
+    agent._turn_context = AsyncMock(return_value=None)  # 感情の材料（情-t）は見ない
     agent._update_mood = MagicMock()
     agent._summarize_exchange = AsyncMock(return_value="summary")
     agent._maybe_discharge_satisfied_drives = AsyncMock()

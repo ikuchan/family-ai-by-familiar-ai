@@ -6,6 +6,8 @@ AGENT_SELF 視点・situated 近傍 K 件の平均コサインの裏返し（1�
 
 from __future__ import annotations
 
+import asyncio
+
 import os
 from unittest.mock import MagicMock, patch
 
@@ -148,8 +150,9 @@ def test_content_novelty_facade_empty_returns_default():
         p.start()
     try:
         mem = ObservationMemory()
-        assert mem.content_novelty("") == pytest.approx(MemoryConfig().novelty_default)
-        assert mem.content_novelty("   ") == pytest.approx(MemoryConfig().novelty_default)
+        default = MemoryConfig().novelty_default
+        assert asyncio.run(mem.content_novelty_async("")) == pytest.approx(default)
+        assert asyncio.run(mem.content_novelty_async("   ")) == pytest.approx(default)
     finally:
         for p in ps:
             p.stop()

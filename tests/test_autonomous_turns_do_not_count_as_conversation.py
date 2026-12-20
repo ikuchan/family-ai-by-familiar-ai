@@ -37,6 +37,11 @@ def test_an_affect_turn_does_not_move_the_human_mark():
     asyncio.run(scenario())
     assert a._run_post_response_pipeline.call_args is not None
     assert a._last_human_at == 1000.0  # 自発ターンは人の印を動かさない
+    # 自発ターンの cue は家族の言葉ではないので、感情の見立てに「家族：」として渡さない（情-t・2026-12-19）。
+    assert a._run_post_response_pipeline.call_args.kwargs["heard"] == ""
+    assert (
+        a._run_post_response_pipeline.call_args.kwargs["person_id"] is None
+    )  # 話し手の記憶は引かない
 
 
 def _bare_agent():
@@ -47,6 +52,7 @@ def _bare_agent():
     agent._oif.extend = MagicMock()
     agent._oif.recall = AsyncMock(return_value=[])
     agent._oif.write = AsyncMock(return_value="conv-1")
+    agent._turn_context = AsyncMock(return_value=None)
     agent._last_human_at = 1000.0
     return agent
 
@@ -66,3 +72,17 @@ def test_the_pipeline_never_writes_the_human_mark():
     agent = _bare_agent()
     _run(agent)
     assert agent._last_human_at == 1000.0  # 印は入口が付ける。pipeline は書かない
+
+
+def test_a_family_turn_names_the_speaker_for_the_feeling():
+    """家族が話した回は、話し手の人物 id も渡す（その人の記憶から言葉を見る・情-t・2026-12-20）。"""
+    from tests.test_event_loop import _run
+    from tests.test_event_loop import ToolCall as _TC
+
+    a = _agent(stream_returns=[_turn([_TC(id="t", name="say", input={"text": "晴れだよ"})])])
+    a._conversation_perspective = MagicMock(
+        return_value={"writer_id": "pid-1"}
+    )  # 会話の書き手＝話し手
+    _run(a, utterance="今日の天気は？")
+    kwargs = a._run_post_response_pipeline.call_args.kwargs
+    assert kwargs["heard"] == "今日の天気は？" and kwargs["person_id"] == "pid-1"

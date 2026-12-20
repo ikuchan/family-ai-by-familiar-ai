@@ -28,7 +28,9 @@ from .relationship import PersonRegistry
 from .routines import quiet_hours_rule
 from .io.aif import AIF, Nudge
 from .io.oif import MI, OIF, Recalled
-from .mood_register import MoodPAD
+from .drive_register import AiDrivers, load_current_drives
+from .mood_register import MoodPAD, load_current_esteem
+from .core.turn_emotion import TurnContext, w_mean
 from .poses import Pose, build_pose_registry, parse_poses
 from .occupancy_sensor import OccupancySensor
 from .memory_worker import MemoryJobWorker
@@ -493,8 +495,15 @@ class EmbodiedAgent:
         memories: "list[Recalled] | None" = None,
         exchange_id: "int | None" = None,
         perspective: "dict | None" = None,
+        heard: str = "",
+        person_id: "str | None" = None,
     ) -> None:
         """Persist and adapt after a reply without blocking that reply.
+
+        person_id: いまの話し手の人物 id（分からなければ None）。家族が話した回だけ、その人の記憶から言葉を見る（情-t）。
+
+        heard: 家族が話した回のその言葉（自分から話した回は空）。感情の見立てに返事と一緒に渡す（情-t・2026-12-19）。
+            `user_input` は自分から話した回は cue（機械の合図）なので、見立てには使わない。
 
         perspective: 会話要約の面の材料（書き手と顔ぶれ）。呼び手が求めを閉じる前に決めて渡す（裏で要約を作るあいだに次の
         求めが始まっても、書き手を取り違えない・端-b 段 1-ろ-3）。無ければいまの `_conversation_perspective()`。
@@ -509,7 +518,12 @@ class EmbodiedAgent:
         # 会話 summary）にこの PAD を書き、派生ラベルは既存消費者へ渡す。
         # PAD は測れないことがある（050）。`emotion_pad` が None なら未測定で、
         # 気分では埋めない。A（高ぶり）は機械値なので常に返る。
-        emotion_pad, emotion_a, emotion = await self._emotion_for_turn(final_text, arousal)
+        emotion_pad, emotion_a, emotion = await self._emotion_for_turn(
+            final_text,
+            arousal,
+            heard=heard or None,
+            context=await self._turn_context(heard, person_id, memories),
+        )
         self._update_mood(emotion)
 
         # mood を W トーンで nudge（mood-c）。材料は想起記憶（PAD, 根づき）と、その回の感情 E_cur（`current`・
@@ -1186,10 +1200,34 @@ class EmbodiedAgent:
                 logger.warning("Could not register family member %s: %s", tag(name), exc)
 
     async def _emotion_for_turn(
-        self, text: str, arousal: float
+        self,
+        text: str,
+        arousal: float,
+        heard: "str | None" = None,
+        context: "TurnContext | None" = None,
     ) -> "tuple[MoodPAD | None, float, str]":
         """評価器へ委譲（loop/evaluator.py）。テスト差し替え点として残す。"""
-        return await self._evaluator.emotion_for_turn(text, arousal)
+        return await self._evaluator.emotion_for_turn(text, arousal, heard=heard, context=context)
+
+    async def _turn_context(
+        self, heard: str, person_id: "str | None", memories: "list[Recalled] | None"
+    ) -> TurnContext:
+        """会話の回の感情の材料（情-t・2026-12-20・`設計方針_感情の見立て`）。
+
+        W の感情の平均（測った記憶だけ・050）、話し手の記憶から見た言葉（家族が話した回で、話し手が分かるときだけ）、
+        いまの情動と自尊。情動が読めなければ既定（すべて 0）、自尊は読めなければ上限（`load_current_esteem`）。
+        """
+        w = w_mean([(r.mi.pad, r.groundedness) for r in (memories or []) if r.mi.pad is not None])
+        person = None
+        if heard and person_id:
+            person = await self._oif.person_view(heard, person_id)
+        try:
+            drives = await asyncio.to_thread(load_current_drives) or AiDrivers()
+        except Exception:  # noqa: BLE001
+            logger.warning("感情の材料の情動を読めなかった（すべて 0 で見立てる）", exc_info=True)
+            drives = AiDrivers()
+        esteem = await asyncio.to_thread(load_current_esteem)
+        return TurnContext(w=w, person=person, drives=drives, esteem=esteem, talked=bool(heard))
 
     async def _turn_arousal(self, user_input: str, final_text: str) -> float:
         """A（評価器 arousal）＝内容の新規性 novelty（課題5 v0.26）。

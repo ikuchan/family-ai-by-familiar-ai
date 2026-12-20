@@ -405,6 +405,61 @@ class ObservationStore:
             return default
         return max(0.0, min(1.0, 1.0 - sum(cosines) / len(cosines)))
 
+    def person_profile(self, person_id: str, conn) -> "dict | None":
+        """その人の面の記憶全体の要約（情-t・`設計方針_感情の見立て` の決定 (2)、(3)）。
+
+        返りは `n`（件数）、`centroid`（意味の平均）、`usual` と `spread`（記憶ひとつひとつと平均とのコサインの平均と
+        散らばり）、`pad`（測った記憶の感情の平均・測った記憶が無ければ平静）。測っていない回は平静の既定値そのもので
+        書かれていることがある（`agent` の会話の要約。高ぶりは測った値が入る）ので、快、不快、掌握が平静そのものの行は
+        感情の平均に入れない。2 件未満なら None。自己認識の記録
+        （向き「内省」）と隠した記録は除く（`content_novelty` と同じ母集合の決め方）。
+        """
+        import json
+
+        where = f"s.person_id = %s AND o.direction <> '内省' AND {not_hidden('o')}"
+        frm = "FROM situated_memories s JOIN observations o ON o.id = s.obs_id"
+        calm = MoodPAD()
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT count(*) AS n, avg(s.vector)::text AS c {frm} WHERE {where}", (person_id,)
+            )
+            row = cur.fetchone()
+            n = int(row["n"] or 0)
+            if n < 2 or not row["c"]:
+                return None
+            c = row["c"]
+            cur.execute(
+                "SELECT avg(1 - (o.vector <=> %s::vector)) AS usual, "
+                "stddev_pop(1 - (o.vector <=> %s::vector)) AS spread, "
+                "avg(o.emotion_p) FILTER (WHERE NOT _calm) AS p, "
+                "avg(o.emotion_pn) FILTER (WHERE NOT _calm) AS pn, "
+                "avg(o.emotion_dom) FILTER (WHERE NOT _calm) AS dom "
+                "FROM (SELECT s.vector, o.emotion_p, o.emotion_pn, o.emotion_dom, COALESCE("
+                "o.emotion_p = %s AND o.emotion_pn = %s AND o.emotion_dom = %s, "
+                f"false) AS _calm {frm} WHERE {where}) o",
+                (c, c, calm.p, calm.pn, calm.dom, person_id),
+            )
+            got = cur.fetchone()
+        pad = MoodPAD(
+            p=float(got["p"]) if got["p"] is not None else calm.p,
+            pn=float(got["pn"]) if got["pn"] is not None else calm.pn,
+            dom=float(got["dom"]) if got["dom"] is not None else calm.dom,
+        )
+        return {
+            "n": n,
+            "centroid": np.asarray(json.loads(c), dtype=np.float32),
+            "usual": float(got["usual"] or 0.0),
+            "spread": float(got["spread"] or 0.0),
+            "pad": pad,
+        }
+
+    def closeness(self, mem_vec, centroid, conn) -> float:
+        """内容ベクトルを想起と同じ式で situated 化し、`centroid` とのコサインを返す（情-t）。"""
+        v = self._situated.situate(mem_vec, conn)
+        c = np.asarray(centroid, dtype=np.float32)
+        denom = float(np.linalg.norm(v) * np.linalg.norm(c))
+        return float(np.dot(v, c) / denom) if denom > 1e-8 else 0.0
+
     def situated_cosines(
         self,
         query_vector_sql: str,

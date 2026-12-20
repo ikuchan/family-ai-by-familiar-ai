@@ -65,3 +65,21 @@ async def test_emotion_for_turn_returns_pad_arousal_and_label() -> None:
     assert pad is None
     assert arousal == 0.0
     assert label == "neutral"
+
+
+@pytest.mark.asyncio
+async def test_emotion_for_turn_passes_what_the_family_said(monkeypatch) -> None:
+    """家族の言葉も見立てに渡す（情-t・2026-12-19）。"""
+    from familiar_agent.core import jev_judges
+    from familiar_agent.loop.evaluator import Evaluator
+
+    seen = {}
+
+    async def fake(client, **kw):
+        seen.update(kw)
+        return None, kw["arousal"]
+
+    monkeypatch.setattr(jev_judges, "judge_emotion", fake)
+    ev = Evaluator(utility_backend=object(), backend=object())
+    await ev.emotion_for_turn("おめでとう", arousal=0.6, heard="勝ったよ")
+    assert seen["heard"] == "勝ったよ" and seen["text"] == "おめでとう"

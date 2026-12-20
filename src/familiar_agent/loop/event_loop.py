@@ -57,7 +57,7 @@ from ..core.tool_gate import gate_personal_tools
 from ..core.tool_text import tool_calls_from_text
 from ..core.heard import HEARD_DIRECTION
 from ..io.oif import MI, Recalled
-from ..person_memory_manager import AGENT_SELF_ID
+from ..person_memory_manager import AGENT_SELF_ID, DEFAULT_PERSON_ID
 from .speech_check import ARRIVED_CHARS, PAST_CHARS, facts_ctx, fit_arrived, past_rows
 from ..core.wake_window import WakeWindow
 from ..core.window_talk import Turn, WindowTalk, result_text as _talk_result
@@ -8278,11 +8278,17 @@ class InformationProcessing:
         # 閉じたを知らせる端末は待つ前に取る（待つあいだに次の求めが器を使い始めると、その端末に送って印を立ててしまう）。
         # 印を立てたので、閉じる途中で落ちても必ず送る（落ちたあとの `_hear_again` は、印を見て送らない）。
         device = self._closing_device()
+        # 会話の要約は裏で書くので、書き手と顔ぶれは閉じる前のいまの求めで決める（端末の話者は閉じる所で外す・端-b 段 1-ろ-3）。
+        # 感情の材料（情-t）も同じ所で決める。どちらも最初の待ちの前に読む（待つあいだに次の声の求めが始まると、言葉と
+        # 話し手が次の人のものになる）。話し手は会話の書き手と同じ（端末の話者、または家の話者が分かるときだけ）。
+        # 読むのは try の中（読めずに落ちても、下の finally で端末へ閉じたを送る）。
         try:
+            perspective = agent._conversation_perspective()
+            heard = self._req.utterance or ""
+            writer = perspective.get("writer_id")
+            person_id = writer if heard and writer and writer != DEFAULT_PERSON_ID else None
             pending_final = await self._close_final(outcome, text, timed_out=timed_out)
             self._stop_wait_watch()  # 待たせている時間の見張りは求めと一緒に閉じる（出-au 段 2）
-            # 会話の要約は裏で書くので、書き手と顔ぶれは閉じる前のいまの求めで決める（端末の話者は閉じる所で外す・端-b 段 1-ろ-3）。
-            perspective = agent._conversation_perspective()
             self._req.speaker = None
             self._req.place = None
             self._req.request_id = None
@@ -8326,6 +8332,8 @@ class InformationProcessing:
             agent._spawn_background_task(
                 agent._run_post_response_pipeline(
                     user_input=origin,
+                    heard=heard,  # 家族の言葉だけ（cue は渡さない・情-t）
+                    person_id=person_id,
                     final_text=text,
                     camera_used=False,
                     arousal=arousal,

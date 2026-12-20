@@ -18,7 +18,9 @@ import logging
 
 from .._i18n import _t
 from ..core import jev_judges
+from ..config import TurnEmotionConfig
 from ..core.context_parts import Stance as _Stance
+from ..core.turn_emotion import TurnContext, turn_emotion
 from ..emotion_pad import label_from_pad
 from ..mood_register import MoodPAD
 
@@ -82,7 +84,11 @@ class Evaluator:
         return self._context(stance)
 
     async def emotion_for_turn(
-        self, text: str, arousal: float
+        self,
+        text: str,
+        arousal: float,
+        heard: "str | None" = None,
+        context: "TurnContext | None" = None,
     ) -> "tuple[MoodPAD | None, float, str]":
         """ターンの感情を PAD で評価し、A と派生ラベルを合わせて返す（W2b-2）。
 
@@ -94,6 +100,8 @@ class Evaluator:
         すぎない（正は PAD である）。ラベルまで欠かせると既存の読み手が全部 None を扱う
         ことになり、得るものより失うものが大きい。
         """
+        if context is not None:
+            return await self._feeling_from(text, arousal, heard, context)
         # **感情を作るのはパジュである**（出-e）。判定は Jev（出-au 段 5-6）。
         pad, a = await jev_judges.judge_emotion(
             self._jev,
@@ -101,8 +109,64 @@ class Evaluator:
             arousal=arousal,
             a_gate=A_GATE,
             me=self._me() if self._me is not None else None,
+            heard=heard,  # 家族が話した回のその言葉（情-t・2026-12-19）
         )
         return pad, a, ("neutral" if pad is None else label_from_pad(pad))
+
+    async def _feeling_from(
+        self, text: str, arousal: float, heard: "str | None", ctx: "TurnContext"
+    ) -> "tuple[MoodPAD | None, float, str]":
+        """会話の回の感情（情-t・2026-12-20・`設計方針_感情の見立て`）。
+
+        Jev に文の読みと場面を 1 回で聞き、ベース（W の平均と平静を Safety で混ぜる）、期待との差、情動の表、自尊の
+        倍率で作る（`core.turn_emotion`）。文の読みが測れなければ未測定（050）。
+        """
+        read, scene, a = await jev_judges.judge_turn(
+            self._jev,
+            text=text,
+            arousal=arousal,
+            a_gate=A_GATE,
+            me=self._me() if self._me is not None else None,
+            heard=heard,
+        )
+        if read is None or scene is None:
+            return None, a, "neutral"
+        pad = turn_emotion(
+            talked=ctx.talked,
+            text=read,
+            w=ctx.w,
+            person=ctx.person,
+            scene=scene,
+            drives=ctx.drives,
+            esteem=ctx.esteem,
+            arousal=a,
+            k=TurnEmotionConfig(),
+        )
+        # 家で振れを数えるための内訳（数だけ・家族の言葉は出さない）。
+        w_part = "なし" if ctx.w is None else f"({ctx.w.p:.2f},{ctx.w.pn:.2f},{ctx.w.dom:.2f})"
+        view = ctx.person
+        far_part = "なし" if view is None else f"{view.n}件 遠さ {view.surprise():.2f}"
+        logger.info(
+            "感情の見立て：文(快,不快,掌握)=(%.2f,%.2f,%.2f) W %s 人 %s 場面(問,知,話)=(%d,%d,%d) "
+            "情動(S,R,B,Sa)=(%.2f,%.2f,%.2f,%.2f) 自尊 %.2f → (%.2f,%.2f,%.2f)",
+            read.p,
+            read.pn,
+            read.dom,
+            w_part,
+            far_part,
+            scene.asked,
+            scene.learned,
+            scene.spoken,
+            ctx.drives.seeking,
+            ctx.drives.rest,
+            ctx.drives.bond,
+            ctx.drives.safety,
+            ctx.esteem,
+            pad.p,
+            pad.pn,
+            pad.dom,
+        )
+        return pad, a, label_from_pad(pad)
 
     async def infer_companion_mood(self, text: str) -> str:
         """相手の言葉から相手の気分を見立てる（判定は Jev・出-au 段 5-6）。

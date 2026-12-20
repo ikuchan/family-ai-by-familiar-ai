@@ -305,6 +305,7 @@ def test_the_summary_is_written_by_the_speaker_of_the_closed_request():
     a._oif.write = AsyncMock(return_value=1)
     a._summarize_exchange = AsyncMock(return_value="要約")
     a._emotion_for_turn = AsyncMock(return_value=(None, 0.0, "中立"))
+    a._turn_context = AsyncMock(return_value=None)  # 感情の材料（情-t）は見ない
     a._maybe_discharge_satisfied_drives = AsyncMock()
     pipeline = EmbodiedAgent._run_post_response_pipeline.__get__(a)
     view = {"writer_id": "id:ママ", "participants": []}

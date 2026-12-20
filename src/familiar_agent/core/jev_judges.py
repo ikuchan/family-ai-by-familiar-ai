@@ -743,6 +743,23 @@ async def judge_verdicts(
 #: 感情の評価（§2.2.3・本人の決定 5 段）。P と Pn は量、Dom は掌握。
 _AMOUNT_LEVELS = ["まったく無い", "少し", "ふつう", "かなり", "とても大きい"]
 _DOM_LEVELS = ["どうにもできない", "あまりできない", "ふつう", "かなりできる", "すっかり手の内"]
+# やり取りの感情（`judge_emotion`）の快と不快の段。段の名前だけだと用件だけの返事も快 0.4 前後に読まれ、嬉しい話との差が
+# 小さかったので、段ごとに場面を書く（情-t・2026-12-19・作った会話 23 個で用件だけは快 0.00〜0.01 に分かれた）。
+# 声への反応（`judge_outcome`）は 12 月 15 日に試した `_AMOUNT_LEVELS` のまま。
+_TURN_P_LEVELS = [
+    "何も感じない（用件を伝えるだけ・時刻や天気を答えるだけ・あいさつだけ）",
+    "少し心地よい（軽い雑談・ちょっとしたやり取りが和やか）",
+    "はっきり嬉しい・楽しい・ほっとした（家族の良い知らせを聞いた・お礼を言われて役に立てた・家族がほっとした話を一緒に喜んだ）",
+    "とても嬉しい（家族の大きな喜びや達成を一緒に喜んだ）",
+    "これ以上ないほど嬉しい",
+]
+_TURN_PN_LEVELS = [
+    "何も感じない（用件を伝えるだけ・時刻や天気を答えるだけ・あいさつだけ）",
+    "少し気がかり・残念（ちょっとした失敗や不便の話）",
+    "はっきり悲しい・つらい・嫌だ（家族の悲しい・悔しい・心配な知らせを聞いた・けんかの話・自分が嫌われた）",
+    "とても悲しい・つらい（家族の大きな悲しみや不幸）",
+    "これ以上ないほど悲しい・つらい",
+]
 
 
 def _unit(got: dict, levels: int) -> "float | None":
@@ -754,7 +771,13 @@ def _unit(got: dict, levels: int) -> "float | None":
 
 
 async def judge_emotion(
-    client, *, text: str, arousal: float, a_gate: float, me: "str | None" = None
+    client,
+    *,
+    text: str,
+    arousal: float,
+    a_gate: float,
+    me: "str | None" = None,
+    heard: "str | None" = None,
 ):
     """いまのやり取りでパジュ自身が何を感じたかを P・Pn・Dom で測る（W2b-2・§2.2.3）。返りは `(PAD|None, A)`。
 
@@ -762,30 +785,106 @@ async def judge_emotion(
     そこへ引かれ、嬉しい話でも快が 0.22〜0.39 にとどまった（送らなければ 0.54〜0.84・jev-1.14.0・作り物の 8 例）。
     不快は嫌さ・悲しさ・つらさとして聞く（嫌さだけだと悲しい話で上がらない）。
     Jev が使えない・失敗・3 つそろわなければ未測定（`None`・気分で埋めない・050）。確信度では倒さない。
+
+    `heard`（家族が話した回のその言葉）があれば「家族：…」と「{me}：…」で両方送る。返事だけでは、何への返事かが
+    分からない（情-t・2026-12-19）。自分から話した回は無い（cue は家族の言葉ではない）。快と不快の段は量だけの
+    `_AMOUNT_LEVELS`（夜の畳みの出来事も測るので、会話の場面は書かない）。会話の回は `judge_turn` を使う。
+    """
+    pad, _answer, a = await _turn_answer(
+        client,
+        text=text,
+        heard=heard,
+        arousal=arousal,
+        a_gate=a_gate,
+        me=me,
+        extra={},
+        levels=(_AMOUNT_LEVELS, _AMOUNT_LEVELS),
+    )
+    return pad, a
+
+
+def _scene_questions(me: str) -> dict:
+    """情動の表を引く場面の 2 問（情-t・`設計方針_感情の見立て` の決定 (8)）。
+
+    家族から話しかけられたかは聞かない。家族の言葉があるか（`heard`）でコードが決める（見直し 2026-12-20）。
+    """
+    return {
+        "asked": noul(f"家族が{me}に質問している、または頼みごとをしている"),
+        "learned": noul(f"このやり取りで、{me}が新しいことを知った"),
+    }
+
+
+async def judge_turn(
+    client,
+    *,
+    text: str,
+    arousal: float,
+    a_gate: float,
+    me: "str | None" = None,
+    heard: "str | None" = None,
+):
+    """`judge_emotion` の文の読みと、場面の 2 問（`_scene_questions`）を 1 回で聞く（情-t・2026-12-20）。
+
+    返りは `(文の読みの PAD|None, Scene|None, A)`。待ちを増やさないため、感情の問いと同じ呼び出しで聞く。文の読みが
+    そろわなければ両方 None（未測定・050）。場面は 0.5 以上を「その場面」と読み、答えの無い問いは「違う」とする。
+    家族から話しかけられたか（`Scene.spoken`）は、家族の言葉があるかで決める。
+    """
+    from .turn_emotion import Scene
+
+    me = me or _fallback_me()
+    pad, answer, a = await _turn_answer(
+        client,
+        text=text,
+        heard=heard,
+        arousal=arousal,
+        a_gate=a_gate,
+        me=me,
+        extra=_scene_questions(me),
+        levels=(_TURN_P_LEVELS, _TURN_PN_LEVELS),
+    )
+    if pad is None:
+        return None, None, a
+    flag = {k: (_noul_of(answer, k) or 0.0) >= 0.5 for k in ("asked", "learned")}
+    return pad, Scene(**flag, spoken=bool(heard)), a
+
+
+async def _turn_answer(
+    client, *, text, heard, arousal, a_gate, me, extra: dict, levels: "tuple[list[str], list[str]]"
+):
+    """やり取りの文を Jev に送り、感情の 3 問と `extra` を聞く。返りは `(PAD|None, 答え|None, A)`。
+
+    `levels` は快と不快の段（会話の回は場面つき、夜の畳みは量だけ）。
     """
     me = me or _fallback_me()
     from ..mood_register import MoodPAD
 
     a = min(1.0, max(0.0, arousal))
     if a < a_gate:
-        return None, a
-    answer = await _ask(
-        client, f"[やり取り]\n{text[:400]}", _emotion_questions(me, "このやり取りで")
-    )
+        return None, None, a
+    said = f"家族：{heard[:200]}\n{me}：{text[:400]}" if heard else text[:400]
+    questions = _emotion_questions(me, "このやり取りで", p_levels=levels[0], pn_levels=levels[1])
+    answer = await _ask(client, f"[やり取り]\n{said}", {**questions, **extra})
     got = _emotion_from(answer)
     if got is None:
-        return None, a
+        return None, answer, a
     p, pn, dom = got
-    return MoodPAD(p=p, pn=pn, a=a, dom=dom), a
+    return MoodPAD(p=p, pn=pn, a=a, dom=dom), answer, a
 
 
-def _emotion_questions(me: str, where: str) -> dict:
-    """パジュ自身が感じた快・不快・掌握の 3 問（`where` は「このやり取りで」など・`judge_emotion` と `judge_outcome`）。"""
+def _emotion_questions(
+    me: str,
+    where: str,
+    *,
+    p_levels: "list[str]" = _AMOUNT_LEVELS,
+    pn_levels: "list[str]" = _AMOUNT_LEVELS,
+) -> dict:
+    """パジュ自身が感じた快・不快・掌握の 3 問（`where` は「このやり取りで」など・`judge_emotion` と `judge_outcome`）。
+
+    快と不快の段はどれも 5 段（`_emotion_from` が 5 段で 0〜1 に直す）。
+    """
     return {
-        "p": score(f"{where}、{me}自身が感じた心地よさ（快）の大きさ", _AMOUNT_LEVELS),
-        "pn": score(
-            f"{where}、{me}自身が感じた嫌さ・悲しさ・つらさ（不快）の大きさ", _AMOUNT_LEVELS
-        ),
+        "p": score(f"{where}、{me}自身が感じた心地よさ（快）の大きさ", p_levels),
+        "pn": score(f"{where}、{me}自身が感じた嫌さ・悲しさ・つらさ（不快）の大きさ", pn_levels),
         "dom": score(f"{where}、{me}自身が感じた、状況を掌握している度合い", _DOM_LEVELS),
     }
 

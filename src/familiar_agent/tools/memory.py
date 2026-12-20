@@ -837,7 +837,7 @@ class ObservationMemory:
     async def save_async_with_id(self, *a, **kw) -> tuple[str | None, bool]:
         return await asyncio.to_thread(self.save_with_id, *a, **kw)
 
-    def content_novelty(self, content: str) -> float:
+    def _content_novelty(self, content: str) -> float:
         """内容の新規性 novelty ∈ [0,1]（AGENT_SELF 視点・課題5 v0.26）。
 
         a0（保存時の活性）と A（評価器 arousal）の源。空内容は既定を返す。埋め込みは
@@ -862,7 +862,50 @@ class ObservationMemory:
             )
 
     async def content_novelty_async(self, content: str) -> float:
-        return await asyncio.to_thread(self.content_novelty, content)
+        return await asyncio.to_thread(self._content_novelty, content)
+
+    #: その人の記憶の要約を持っておく秒数（情-t・作るのは 0.1 秒以下だが、話すたびに引かない）。
+    PERSON_PROFILE_TTL_SEC = 3600.0
+
+    def _person_view(self, content: str, person_id: str):
+        """話している相手の記憶全体から見た、いま届いた言葉（`core.turn_emotion.PersonView`・情-t）。
+
+        要約（件数、意味の平均、ふだんの近さ、感情の平均）は 1 時間ごとに作り直す。言葉が空、記憶が 2 件未満、
+        埋め込みや DB が失敗したら None（呼び手は期待との差とその人の項を 0 にする）。
+        """
+        import time
+
+        from ..core.turn_emotion import PersonView
+
+        content = (content or "").strip()
+        if not content or not person_id:
+            return None
+        cache = self.__dict__.setdefault("_person_profiles", {})
+        try:
+            vec = np.asarray(self._embedder.encode_document([content])[0], dtype=np.float32)
+            with self._db_lock:
+                conn = self._ctx.conn()
+                hit = cache.get(person_id)
+                if hit is None or time.monotonic() - hit[0] > self.PERSON_PROFILE_TTL_SEC:
+                    hit = (time.monotonic(), self._observations.person_profile(person_id, conn))
+                    cache[person_id] = hit
+                prof = hit[1]
+                if prof is None:
+                    return None
+                closeness = self._observations.closeness(vec, prof["centroid"], conn)
+        except Exception:  # noqa: BLE001
+            logger.warning("その人の記憶から言葉を見られなかった（期待との差は 0）", exc_info=True)
+            return None
+        return PersonView(
+            n=prof["n"],
+            pad=prof["pad"],
+            closeness=closeness,
+            usual=prof["usual"],
+            spread=prof["spread"],
+        )
+
+    async def person_view_async(self, content: str, person_id: str):
+        return await asyncio.to_thread(self._person_view, content, person_id)
 
     def _presence_correlation(
         self,
