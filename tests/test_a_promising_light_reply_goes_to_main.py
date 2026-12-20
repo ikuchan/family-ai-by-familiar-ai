@@ -2,7 +2,7 @@
 
 2026-11-03 19:12、「もう一度調べてみて」への軽い返事が「すぐに確かめて…少々お待ち」と約束し、調べものは立たずに
 黙った。書き手への指示 `_NO_PROMISE` があっても出た。書いた文を Jev に「先のことを約束しているか」と聞き、はいの確率が
-境目（`AgentConfig.arbiter_promise_min`・0.6）以上なら full へ回す（本人の決定イ）。調べもの中は「調べています」が
+境目（`AgentConfig.arbiter_promise_min`・0.5）以上なら full へ回す（本人の決定イ）。調べもの中は「調べています」が
 正しいので聞かない。
 """
 
@@ -88,8 +88,8 @@ def test_a_promising_light_reply_goes_to_the_main_llm():
 
 
 def test_the_boundary_counts_as_a_promise():
-    """ちょうど境目（0.6）は約束として扱う（`>=`）。"""
-    assert _decide(_jev_says(0.6)).branch == "full"
+    """ちょうど境目（0.5）は約束として扱う（`>=`）。"""
+    assert _decide(_jev_says(0.5)).branch == "full"
 
 
 def test_a_light_reply_without_a_promise_is_kept():
@@ -99,8 +99,8 @@ def test_a_light_reply_without_a_promise_is_kept():
 
 
 def test_just_below_the_boundary_is_kept():
-    """**反証の側**：境目のすぐ下（0.59）は約束ではない。"""
-    assert _decide(_jev_says(0.59)).branch == "light"
+    """**反証の側**：境目のすぐ下（0.49）は約束ではない。"""
+    assert _decide(_jev_says(0.49)).branch == "light"
 
 
 def test_while_searching_the_promise_is_not_asked():
@@ -172,7 +172,7 @@ def test_an_ask_back_is_not_asked():
 def test_the_boundary_comes_from_the_config():
     from familiar_agent.config import AgentConfig
 
-    assert AgentConfig().arbiter_promise_min == 0.6
+    assert AgentConfig().arbiter_promise_min == 0.5
 
 
 def test_the_loop_passes_the_boundary_to_the_arbiter():

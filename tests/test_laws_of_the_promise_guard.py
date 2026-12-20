@@ -27,9 +27,9 @@ LAWFUL = settings(
     suppress_health_check=[HealthCheck.too_slow],
 )
 #: 設計文書の境目（`AgentConfig.arbiter_promise_min`）。
-EDGE = 0.6
+EDGE = 0.5
 #: はいの確率。境目ちょうどと、そのすぐ下も選ぶ（`>=` を `>` にした変異が、浮動小数だけでは生き残った）。
-PROBS = st.one_of(st.sampled_from([EDGE, 0.59, 0.0, 1.0]), st.floats(0.0, 1.0))
+PROBS = st.one_of(st.sampled_from([EDGE, 0.49, 0.0, 1.0]), st.floats(0.0, 1.0))
 #: Jev の答え方：答えた・欄が無い・失敗を返した・例外を出した。
 ANSWERS = st.sampled_from(["answered", "no_field", "failed", "raised"])
 

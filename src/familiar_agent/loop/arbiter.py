@@ -770,7 +770,7 @@ class Arbiter:
         writer,
         timeout: "float | None" = None,
         min_conf: float = 0.6,
-        promise_min: float = 0.6,
+        promise_min: float = 0.5,
         mood_quiet_min: float = 0.5,
         me: "Callable[[], str] | None" = None,
         decider=None,

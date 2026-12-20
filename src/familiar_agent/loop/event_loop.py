@@ -4836,7 +4836,7 @@ class InformationProcessing:
             jev=getattr(agent, "_jev", None),
             writer=agent._utility_backend,
             min_conf=float(getattr(agent.config, "jev_confidence_min", 0.6)),
-            promise_min=float(getattr(agent.config, "arbiter_promise_min", 0.6)),
+            promise_min=float(getattr(agent.config, "arbiter_promise_min", 0.5)),
             mood_quiet_min=float(getattr(agent.config, "arbiter_mood_quiet_min", 0.5)),
             me=self._me,  # Jev の問いで自分を書く名前（W と同じ・記-z）
             decider=decider,
