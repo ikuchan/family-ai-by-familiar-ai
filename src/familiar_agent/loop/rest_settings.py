@@ -196,7 +196,11 @@ async def apply(agent, changes: list[Change]) -> int:
     return len(done)
 
 
-def refresh_usual_range(week: "list[measure.Row]") -> None:
+#: 沈んで黙る線（掌握の p05）を測る日数（2026-12-20 本人「4 週間」・記-al 決定 158）。ふだんの幅は `CACHE_WINDOW_DAYS`（1 週間）。
+QUIET_LINE_DAYS = 28
+
+
+def refresh_usual_range(week: "list[measure.Row]", month: "list[measure.Row]") -> None:
     """気分のふだんの幅を、計測ログの 1 週間ぶんから測り直して置く（記-al 決定 129、130）。
 
     行が少ない晩は置き直さない。幅がほぼ 0 の軸は、その軸だけ前の幅のまま。最後に測れた幅が使われる（決定 133）。
@@ -209,7 +213,7 @@ def refresh_usual_range(week: "list[measure.Row]") -> None:
     db = get_db()
     with db.lock:
         conn = db.conn()
-        usual = measure_usual(week, load_usual_range(conn))
+        usual = measure_usual(week, load_usual_range(conn), line_rows=month)
         if usual is None:
             logger.info(
                 "rest 気分のふだんの幅は測れないので、前の幅のまま（1 週間の気分 %d 行）", rows
@@ -217,7 +221,11 @@ def refresh_usual_range(week: "list[measure.Row]") -> None:
             return
         save_usual_range(conn, usual)
         conn.commit()
-    logger.info("rest 気分のふだんの幅を測り直した（1 週間の気分 %d 行）", rows)
+    logger.info(
+        "rest 気分のふだんの幅を測り直した（1 週間の気分 %d 行・沈んで黙る線 掌握 %.2f）",
+        rows,
+        usual.quiet_dom,
+    )
     measure.record(
         "ふだんの幅",
         **{col: "{:.2f}〜{:.2f}".format(*getattr(usual, axis)) for axis, _name, col in MOOD_AXES},
@@ -232,9 +240,10 @@ async def adjust_settings(agent) -> int:
     changes += adjust_inner_state(measure.summarize_inner_state(rows))
     changes += adjust_far_share(measure.summarize_relation(rows))
     changes += await adjust_timeout(agent, measure.summarize_arbiter(rows))
+    month = measure.read_rows_since(datetime.now() - timedelta(days=QUIET_LINE_DAYS))
     week = measure.read_rows_since(datetime.now() - timedelta(days=CACHE_WINDOW_DAYS))
     try:
-        refresh_usual_range(week)
+        refresh_usual_range(week, month)
     except Exception:  # noqa: BLE001
         logger.warning("rest 気分のふだんの幅を置けなかったので、前の幅のまま", exc_info=True)
     changes += adjust_main_llm_cache(

@@ -67,6 +67,39 @@ def test_the_quiet_line_is_the_lowest_five_hundredths_of_dom():
     assert got.dom[0] == 0.34
 
 
+def test_the_quiet_line_is_measured_over_four_weeks():
+    """線は 4 週間ぶんの行から測る（2026-12-20 本人「直近1週間だけ見るのは短くないですか??」に「4 週間」）。1 週間の 22 行では
+    5％点がほぼ最小値になる。ふだんの幅は 1 週間のまま（決定 130）。**反証の側**：線は 1 週間の行からは測らない。"""
+    week = _mood_rows(44)  # 掌握 0.40〜0.60
+    month = _mood_rows(40)
+    for i, r in enumerate(month):
+        r.fields["Dom"] = f"{0.30 + 0.01 * i:.2f}"
+    got = inner_state.measure_usual(week, _LAST, line_rows=week + month)
+    assert got.dom == (0.42, 0.58)  # 幅は 1 週間から
+    assert got.quiet_dom == 0.34  # 線は 4 週間（84 行）の p05
+
+
+def test_rest_reads_four_weeks_for_the_line(monkeypatch):
+    asked: list = []
+    monkeypatch.setattr(
+        rest_settings, "refresh_usual_range", lambda week, month: asked.append((week, month))
+    )
+    monkeypatch.setattr(rest_settings.measure, "read_rows", lambda: [])
+    monkeypatch.setattr(rest_settings.measure, "rotate", lambda: None)
+    spans: list = []
+    monkeypatch.setattr(
+        rest_settings.measure,
+        "read_rows_since",
+        lambda when, base_dir=None: spans.append(datetime.now() - when) or [],
+    )
+    monkeypatch.setattr(rest_settings, "adjust_timeout", AsyncMock(return_value=[]))
+    agent = MagicMock()
+    agent.config.prompt_cache_write_ratio = 1.25
+    agent.config.prompt_cache_read_ratio = 0.1
+    asyncio.run(rest_settings.adjust_settings(agent))
+    assert asked and any(abs(s.days - 28) <= 1 for s in spans)
+
+
 def test_the_quiet_line_survives_an_old_saved_range():
     """**反証の側**：境目を持たない前の形（12/20 より前に置いた行）も読め、初めの境目を使う。"""
     old = {"p": [0.07, 0.16], "pn": [0.06, 0.12], "a": [0.5, 0.56], "dom": [0.45, 0.58]}
@@ -105,7 +138,7 @@ def test_other_rows_do_not_count():
 def test_the_first_range_is_the_one_measured_at_home():
     # 一度も測れていないうちは、入れる時点で家の 1 週間ぶん（48 行）から測った幅（決定 133）。
     assert UsualRange() == UsualRange(
-        p=(0.08, 0.17), pn=(0.06, 0.11), a=(0.50, 0.57), dom=(0.45, 0.58), quiet_dom=0.44
+        p=(0.08, 0.17), pn=(0.06, 0.11), a=(0.50, 0.57), dom=(0.45, 0.58), quiet_dom=0.45
     )
 
 

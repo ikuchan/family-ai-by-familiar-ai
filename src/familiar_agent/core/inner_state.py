@@ -50,8 +50,9 @@ class UsualRange:
     #: 沈んで家族の言葉に黙るかの基準：掌握の下側 5％点（p05）。調停がこれを Jev に渡し、黙るかは Jev が考える（記-al 決定 158・
     #: 本人「不快で黙らないのはいいけど掌握に対応してほしい」「毎晩調節できますか？90％タイル。片側五％にしきいちを」
     #: 「基準を決めるのが先ほどの仕組みで、それに対して今の値をjevに渡して、考えさせてください」）。
-    #: 初めの値は、入れる時点の計測ログの 1 週間ぶん（24 行）の p05。
-    quiet_dom: float = 0.44
+    #: 4 週間ぶんの行から測る（本人「直近1週間だけ見るのは短くないですか??」に「4 週間」）。初めの値は、入れる時点の計測ログの
+    #: 4 週間ぶん（134 行）の p05。
+    quiet_dom: float = 0.45
 
     def to_json_dict(self) -> dict:
         d: dict = {axis: list(getattr(self, axis)) for axis, _name, _col in MOOD_AXES}
@@ -68,9 +69,10 @@ class UsualRange:
         )
 
 
-def measure_usual(rows, last: UsualRange) -> "UsualRange | None":
+def measure_usual(rows, last: UsualRange, line_rows=None) -> "UsualRange | None":
     """計測ログの行から、気分のふだんの幅を測る（決定 129、130、133）。
 
+    沈んで黙る線（掌握の p05）は `line_rows`（4 週間ぶん・無ければ `rows`）から測り、行が足りなければ前の線のまま。
     行が足りなければ None（呼び手は最後に測れた幅を使い続ける）。幅がほぼ 0 の軸は、その軸だけ `last` の幅のまま
     （高ぶりは 0.50 に積み上がりやすく、1 軸のせいでほかの軸まで測り直せなくなるのを避ける）。
     """
@@ -90,8 +92,16 @@ def measure_usual(rows, last: UsualRange) -> "UsualRange | None":
         lo, hi = round(_quantile(vals, 0.1), 2), round(_quantile(vals, 0.9), 2)
         flat = len(vals) < USUAL_MIN_ROWS or hi - lo < USUAL_MIN_WIDTH - 1e-9
         got[axis] = getattr(last, axis) if flat else (lo, hi)
-        if axis == "dom" and not flat:
-            got["quiet_dom"] = round(_quantile(vals, 0.05), 2)
+    line = []
+    for r in line_rows if line_rows is not None else mood:
+        if r.kind != "気分":
+            continue
+        try:
+            line.append(float(r.fields["Dom"]))
+        except (KeyError, ValueError):
+            continue
+    if len(line) >= USUAL_MIN_ROWS and max(line) - min(line) >= USUAL_MIN_WIDTH - 1e-9:
+        got["quiet_dom"] = round(_quantile(line, 0.05), 2)
     return UsualRange(**got)
 
 
