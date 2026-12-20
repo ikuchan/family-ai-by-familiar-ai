@@ -100,3 +100,17 @@ def test_a_failed_write_does_not_stop_the_arbiter(monkeypatch):
     jev = _jev({"meaning": _c("answerable"), "action_answerable": _c("reply_full")})
     decision = _decide(jev)
     assert decision.branch == "full"
+
+
+def test_the_last_final_is_the_newest_on_the_same_road_and_axis():
+    """前回の探索の先（知-ca・2026-12-20 本人「前回と同じ先を避ける」）。同じ道・同じ軸のいちばん新しい記録の最終の動作。"""
+    base = dict(utterance="", state="", questions={}, answer={})
+    arbiter_records._insert(
+        origin="情動", path="情動", outcome="seeking", final="get_football", **base
+    )
+    arbiter_records._insert(origin="情動", path="情動", outcome="seeking", final="get_news", **base)
+    arbiter_records._insert(origin="情動", path="情動", outcome="safety", final="look", **base)
+    assert arbiter_records.last_final(path="情動", outcome="seeking") == "get_news"
+    assert (
+        arbiter_records.last_final(path="情動", outcome="esteem") == ""
+    )  # **反証の側**：無ければ空

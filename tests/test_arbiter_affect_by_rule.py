@@ -190,3 +190,92 @@ def test_seeking_may_also_look_at_the_news_headlines():
     assert (d.branch, d.action, d.tool_input) == ("action", "get_news", {"topic": "スポーツ"})
     _d, jev = asyncio.run(go(("get_weather",)))
     assert "get_news" not in jev.ask.await_args.args[1]["action"]["criteria"]
+
+
+# ── 前回と同じ先を避ける（知-ca・2026-12-20 本人「前回と同じ先を避ける」） ─────────────
+
+
+def _seek(monkeypatch, *, last, probs, pick="get_football"):
+    """探索の発火で、Jev が `pick` をいちばん高く付けたとき。前回の探索の先は `last`（読めなければ例外を渡す）。"""
+    from familiar_agent.store import arbiter_records
+
+    def last_final(**_kw):
+        if isinstance(last, Exception):
+            raise last
+        return last() if callable(last) else last
+
+    monkeypatch.setattr(arbiter_records, "last_final", last_final)
+    jev = MagicMock()
+    jev.available = True
+    jev.ask = AsyncMock(
+        return_value=JevAnswer(
+            ok=True, answers={"action": {"choice": pick, "confidence": 0.1, "probabilities": probs}}
+        )
+    )
+    return asyncio.run(
+        decide(
+            jev=jev,
+            writer=writer_says({"tool_input": {"topic": "スポーツ"}, "query": "架空市 イベント"}),
+            utterance="[内的な促し:seeking] したい",
+            origin="情動",
+            fired_axis="seeking",
+            can_see=True,
+            extra_actions=("get_weather", "get_football", "get_news"),
+        )
+    )
+
+
+_PROBS = {"get_football": 0.42, "get_news": 0.31, "search_deferred": 0.21, "get_weather": 0.06}
+
+
+def test_seeking_avoids_the_same_place_as_last_time(monkeypatch):
+    """12/20 の午後の探索 11 回は、Jev の確率が試合 0.35〜0.72・ニュース 0.15〜0.42 に分かれても、試合が少し上回るだけで
+    10 回試合になった。前回と同じ道具なら、確率で 2 番目を選ぶ。"""
+    d = _seek(monkeypatch, last="get_football", probs=_PROBS)
+    assert d.action == "get_news"
+
+
+def test_seeking_keeps_the_top_when_last_time_was_elsewhere(monkeypatch):
+    """**反証の側**：前回が別の先なら、いちばん高いものをそのまま選ぶ。"""
+    assert _seek(monkeypatch, last="get_news", probs=_PROBS).action == "get_football"
+    assert _seek(monkeypatch, last="", probs=_PROBS).action == "get_football"
+
+
+def test_seeking_keeps_the_top_when_last_time_cannot_be_read(monkeypatch):
+    """前回の先が読めなければ（DB に届かないなど）、いちばん高いものを選ぶ（調停は止めない）。"""
+    d = _seek(monkeypatch, last=RuntimeError("DB"), probs=_PROBS)
+    assert d.action == "get_football"
+
+
+def test_only_seeking_avoids_the_last_place(monkeypatch):
+    """**反証の側**：避けるのは探索だけ。安心したさ（safety）の見回りは、続けて同じでもよい。"""
+    from familiar_agent.store import arbiter_records
+
+    monkeypatch.setattr(arbiter_records, "last_final", lambda **_kw: "look")
+    d, _ = _run("safety", jev=_jev_picks("look"))
+    assert d.action == "look"
+
+
+def test_seeking_keeps_the_top_without_probabilities(monkeypatch):
+    """Jev の確率が無い・読めないなら、並びの順で選ばず、いちばん高いものをそのまま選ぶ（見直しの指摘）。"""
+    assert _seek(monkeypatch, last="get_football", probs={}).action == "get_football"
+    assert _seek(monkeypatch, last="get_football", probs=["x"]).action == "get_football"
+    assert (
+        _seek(monkeypatch, last="get_football", probs={"get_news": "なし"}).action == "get_football"
+    )
+
+
+def test_seeking_does_not_wait_forever_for_the_last_place(monkeypatch, caplog):
+    """前回の先を読む DB の待ちには上限がある（見直しの指摘）。上限で見切り、いちばん高いものを選ぶ。
+
+    （`asyncio.run` は閉じるときに眠ったままの読み手を待つので、かかった秒ではなく、見切ったログで確かめる。）"""
+    import logging
+    import time
+
+    from familiar_agent.loop import arbiter as arbiter_mod
+
+    monkeypatch.setattr(arbiter_mod, "_timeout_of", lambda _a: 0.2)
+    with caplog.at_level(logging.WARNING, logger="familiar_agent.loop.arbiter"):
+        d = _seek(monkeypatch, last=lambda: time.sleep(1) or "get_news", probs=_PROBS)
+    assert d.action == "get_football"
+    assert any("前回の探索の先を読めなかった" in r.getMessage() for r in caplog.records)

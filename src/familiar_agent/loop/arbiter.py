@@ -762,6 +762,40 @@ def _family_call_names(family_md: str) -> "list[str]":
     return [n for n in (call_name_of(m) for m in members) if n]
 
 
+async def _not_the_last_seeking(
+    picked: str, answer: Any, actions: "tuple[str, ...]", timeout: float
+) -> str:
+    """探索で、Jev がいちばん高く付けた先が前回の探索と同じなら、確率で 2 番目を選ぶ（知-ca・2026-12-20 本人「前回と同じ先を
+    避ける」）。12/20 の午後は、確率が試合 0.35〜0.72・ニュース 0.15〜0.42 に分かれても、試合が少し上回るだけで 11 回中 10 回
+    試合になった。前回の先は調停の記録から読む（調停は回ごとに作り直すので、覚えておく所を持たない）。
+
+    前回の先が読めない・`timeout` 秒で読めない・Jev の確率が無い・読めないときは、いちばん高いものをそのまま選ぶ（見直しの
+    指摘：DB の待ちに上限を付ける、確率が無いのに並びの順で選ばない、変な答えで調停を落とさない）。Jev が答えなかった回は
+    理由が seeking で残らないので、前回として数えない。
+    """
+    from ..store import arbiter_records
+
+    try:
+        last = await wait_within(
+            asyncio.to_thread(arbiter_records.last_final, path="情動", outcome="seeking"), timeout
+        )
+    except Exception:  # noqa: BLE001  時間切れも含む
+        logger.warning("前回の探索の先を読めなかったので、いちばん高いものを選ぶ", exc_info=True)
+        return picked
+    if picked != last:
+        return picked
+    try:
+        probs = (getattr(answer, "answers", None) or {})["action"]["probabilities"]
+        scored = {a: float(probs[a]) for a in actions if a != picked and a in probs}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        scored = {}
+    if not scored:
+        return picked
+    second = max(scored, key=lambda a: scored[a])
+    logger.info("調停（情動・seeking）：前回と同じ %s を避けて %s にする", picked, second)
+    return second
+
+
 class Arbiter:
     """調停。材料を受け取り、**Jev が決め**、要るときだけ**軽量LLM が書き**、機械の守りを通して `Decision` を返す。
 
@@ -1180,6 +1214,8 @@ class Arbiter:
                     )
                     return _FALLBACK
             else:
+                if inp.fired_axis == "seeking":
+                    picked = await _not_the_last_seeking(picked, answer, actions, _timeout_of(self))
                 final = picked
                 self._keep(inp, "情動", state, questions, answer, final, inp.fired_axis)
         decision = await self._completion_decision(inp, final, tool="")

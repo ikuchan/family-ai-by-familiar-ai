@@ -104,3 +104,21 @@ def near(at: datetime, *, seconds: float) -> "list[dict]":
             rows = [dict(r) for r in cur.fetchall()]
         conn.commit()
     return rows
+
+
+def last_final(*, path: str, outcome: str) -> str:
+    """同じ道・同じ理由（情動なら発火した軸）のいちばん新しい記録の最終の動作。無ければ空（知-ca・前回の探索の先）。"""
+    from ..db import get_db
+
+    db = get_db()
+    with db.lock:
+        conn = db.conn()
+        with conn.cursor() as cur:
+            # 索引は主キーだけなので、id を新しい順にたどる（探索の記録は数分おきにあるので、すぐ見つかる）。
+            cur.execute(
+                "SELECT final FROM arbiter_records WHERE path = %s AND outcome = %s ORDER BY id DESC LIMIT 1",
+                (path, outcome),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return str(row[0]) if row and row[0] else ""
