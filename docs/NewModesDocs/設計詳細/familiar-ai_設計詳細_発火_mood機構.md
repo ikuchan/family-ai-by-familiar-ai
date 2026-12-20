@@ -41,7 +41,7 @@ $$g_{D,i}(M) = \mathrm{logistic}\Big(\mathrm{logit}(b_i) + \sum_j C_{ij}\cdot \m
 - (1) 発火時の放電（連射防止・T 内）。
 - (2) M→D 変調（mood が drive 蓄積を変える・間接）。
 - 原則として I は drive を直接増減しない。充足は本来 (2)（値踏み→M が良い方向→当該 drive の蓄積が緩む間接経路）で鎮まる想定である。
-- (3) 例外ルート＝ターン完了時の軽量LLM充足放電〔実装済み・既定 off〕。上記の間接経路 (2) が現状ほぼ効いていないため、例外として I 側に明示鎮静を置く。ターン完了時、軽量LLM（Utility＝Gemini flash-lite）がそのターンの結果を読み、満たされた drive を **(1) と同じ全放電 $q=1-\varepsilon$** で沈静化する。起動ゲートは **drive 値を使わず**（鎮静対象をその値でゲートする循環を避ける）、W/MI（想起の有無）・E（現ターン感情 PAD の中立からの距離・上下両方向）・行動の OR で作る。Config `DRIVE5_SATISFY_LLM`（既定 on・`e238189`）。実装＝`core/drive_satisfaction.py`＋`agent._maybe_discharge_satisfied_drives`。
+- (3) 例外ルート＝ターン完了時の軽量LLM充足放電〔実装済み・既定 on〕。上記の間接経路 (2) が現状ほぼ効いていないため、例外として I 側に明示鎮静を置く。ターン完了時、軽量LLM（`AgentConfig.utility_model`・いまは claude-haiku-5-5）がそのターンの結果を読み、満たされた drive を **(1) と同じ全放電 $q=1-\varepsilon$** で沈静化する。起動ゲートは **drive 値を使わず**（鎮静対象をその値でゲートする循環を避ける）、W/MI（想起の有無）・E（現ターン感情 PAD の中立からの距離・上下両方向）・行動の OR で作る。Config `DRIVE5_SATISFY_LLM`（既定 on・`e238189`）。実装＝`core/drive_satisfaction.py`＋`agent._maybe_discharge_satisfied_drives`。
   - **rest は対象にしない**（情-o・2026-10-07）。判定に見せる軸は seeking・bond・safety・esteem の 4 つ（`SATISFIABLE_AXES`）で、`apply_satisfaction` も rest は渡されても触らない。rest が 0 に戻るのは rest 自身の発火（誰も居なければ REST 内省・居れば自発の求め）のときだけである。実機 2026-10-07 00:53、夜のひとりのターンが「静かに待ってよっと。」で黙って終わり、軽量LLM が rest を満たされたと読んで全放電した。0 から溜め直すと深夜の速さで 6.17 時間かかり、静穏時間（〜7 時）のうちに届かず、REST 内省が回らなかった（06:55・07:10 にも同じ放電）。
 ---
  
