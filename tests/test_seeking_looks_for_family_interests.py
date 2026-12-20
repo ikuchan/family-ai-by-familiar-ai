@@ -13,8 +13,17 @@ def test_the_seeking_voice_asks_to_look_into_what_the_family_cares_about(monkeyp
 
     monkeypatch.delenv("VOICE_SEEKING", raising=False)
     voice = DriveConfig().voice_seeking
-    assert "家族が気にかけて" in voice and "新しい結果や情報" in voice
+    assert "家族が気にかけて" in voice and "世の中で新しく起きている" in voice
     assert "思い出" in voice  # 何を調べるかは記憶から選ぶ
+
+
+def test_the_seeking_voice_names_no_example(monkeypatch):
+    """**例を書かない**（知-ca・2026-12-20 本人）。「試合の結果など」と書くと、Jev が探索の 31 回とも試合を選んだ。"""
+    from familiar_agent.config import DriveConfig
+
+    monkeypatch.delenv("VOICE_SEEKING", raising=False)
+    voice = DriveConfig().voice_seeking
+    assert "試合" not in voice and "天気" not in voice and "など" not in voice
 
 
 def test_the_seeking_voice_does_not_tell_to_talk(monkeypatch):
