@@ -29,7 +29,18 @@ def _sql(v: np.ndarray) -> str:
     return "[" + ",".join(f"{x:.1f}" for x in v) + "]"
 
 
-def _plant(pid: str, v: np.ndarray, *, p=None, pn=None, a=None, dom=None, direction="発話") -> None:
+def _plant(
+    pid: str,
+    v: np.ndarray,
+    *,
+    p=None,
+    pn=None,
+    a=None,
+    dom=None,
+    direction="発話",
+    relation="actor",
+    hidden=False,
+) -> None:
     obs_id = str(uuid.uuid4())
     conn = psycopg2.connect(os.environ["DATABASE_URL"])
     try:
@@ -51,8 +62,17 @@ def _plant(pid: str, v: np.ndarray, *, p=None, pn=None, a=None, dom=None, direct
             cur.execute(
                 "INSERT INTO situated_memories (id, obs_id, person_id, vector, relation_key, content) "
                 "VALUES (%s,%s,%s,%s::vector,%s,%s)",
-                (str(uuid.uuid4()), obs_id, pid, _sql(v), "actor", "x"),
+                (str(uuid.uuid4()), obs_id, pid, _sql(v), relation, "x"),
             )
+            if hidden:  # 会話の要約に畳まれた言葉（役割「つなぎ」で隠れる）
+                cur.execute(
+                    "INSERT INTO relations (kind, created_at) VALUES ('畳み', now()) RETURNING id"
+                )
+                rid = cur.fetchone()[0]
+                cur.execute(
+                    "INSERT INTO relation_members (relation_id, obs_id, role) VALUES (%s,%s,'つなぎ')",
+                    (rid, obs_id),
+                )
         conn.commit()
     finally:
         conn.close()
@@ -97,10 +117,7 @@ def test_the_profile_sums_up_the_persons_memories():
     assert prof["pad"].p == pytest.approx(0.4) and prof["pad"].pn == pytest.approx(0.2)
     c = prof["centroid"]
     assert c[0] == pytest.approx(1 / 2, abs=1e-3) and c[1] == pytest.approx(1 / 2, abs=1e-3)
-    # 平均 (1/2, 1/2) とのコサインは、どの行も 1/√2
-    want = [2**-0.5] * 4
-    assert prof["usual"] == pytest.approx(np.mean(want), abs=1e-3)
-    assert prof["spread"] == pytest.approx(np.std(want), abs=1e-3)
+    assert prof["spread"] == 0.0  # 話した言葉が 10 件に満たない
 
 
 def test_a_person_with_too_few_memories_has_no_profile():
@@ -112,20 +129,59 @@ def test_a_person_with_too_few_memories_has_no_profile():
     assert asyncio.run(mem.person_view_async("こんにちは", pid)) is None
 
 
+def _far_word(mem, pid, v):
+    with (
+        patch.object(mem._embedder, "encode_document", return_value=[v]),
+        patch.object(mem._observations._situated, "situate", side_effect=lambda v, _c: v),
+    ):
+        return asyncio.run(mem.person_view_async("言葉", pid))
+
+
 def test_the_word_is_measured_against_the_persons_mean():
     pid = _person()
-    _plant(pid, _vec(0))
-    _plant(pid, _vec(0))
+    for i in range(10):  # ふだんの近さを測れるだけ話した人（言葉どうしの近さが少し散らばる）
+        _plant(pid, _vec(0) + (0.5 * _vec(1) if i % 2 else 0 * _vec(1)))
     mem = _memory()
-    with (
-        patch.object(mem._embedder, "encode_document", return_value=[_vec(0)]),
-        patch.object(mem._observations._situated, "situate", side_effect=lambda v, _c: v),
-    ):
-        near = asyncio.run(mem.person_view_async("いつもの話", pid))
-    with (
-        patch.object(mem._embedder, "encode_document", return_value=[_vec(3)]),
-        patch.object(mem._observations._situated, "situate", side_effect=lambda v, _c: v),
-    ):
-        far = asyncio.run(mem.person_view_async("違う話", pid))
-    assert near.closeness == pytest.approx(1.0) and far.closeness == pytest.approx(0.0)
-    assert near.n == 2 and far.surprise() >= near.surprise()
+    near = _far_word(mem, pid, _vec(0))
+    far = _far_word(mem, pid, _vec(3))
+    assert far.closeness == pytest.approx(0.0) and near.closeness > 0.9
+    assert near.n == 10 and far.surprise() > near.surprise()
+    assert far.surprise() == pytest.approx(1.0)
+
+
+def test_the_usual_closeness_comes_from_what_the_person_said():
+    """ふだんの近さと散らばりは、その人がこれまで話した言葉（発話の actor の面）と平均との近さで測る（情-t・2026-12-20）。
+
+    記憶の面ぜんぶ（要約が多い）で測ると、ふだんの近さが 0.44〜0.49 になり、届いた短い言葉の近さ（中央 0.12〜0.24）と
+    比べて、家族 3 人とも、その人自身の言葉の 5〜7 割の遠さが上限の 1.00 になった。平均は記憶ぜんぶのまま（決定 (2)）。
+    言葉は会話の要約に畳まれて隠れるので、隠れた言葉も物差しに数える。
+    """
+    pid = _person()
+    summaries = [_vec(0)] * 5  # 要約：平均を作るが、物差しには入らない
+    said = [_vec(0) + (_vec(1) if i < 6 else 2 * _vec(2)) for i in range(12)]
+    hidden = [i % 2 == 0 for i in range(12)]  # 半分は畳まれて隠れている（平均には入らない）
+    for v in summaries:
+        _plant(pid, v, direction="会話", relation="about")
+    for v, h in zip(said, hidden):
+        _plant(pid, v, hidden=h)
+    mem = _memory()
+    with mem._db_lock:
+        prof = mem._observations.person_profile(pid, mem._ctx.conn())
+    c = np.mean(summaries + [v for v, h in zip(said, hidden) if not h], axis=0)
+    cos = [float(v @ c / (np.linalg.norm(v) * np.linalg.norm(c))) for v in said]
+    assert prof["n"] == 11
+    assert prof["usual"] == pytest.approx(np.mean(cos), abs=1e-3)
+    assert prof["spread"] == pytest.approx(np.std(cos), abs=1e-3)
+    assert prof["spread"] > 0.01  # 二通りの言葉の近さが違う
+
+
+def test_a_person_who_has_said_little_brings_no_distance():
+    """話した言葉が 10 件に満たない人は、ふだんの近さを測らない。遠さは 0（期待との差を足さない）。"""
+    pid = _person()
+    for _ in range(20):
+        _plant(pid, _vec(0), direction="会話", relation="about")  # 要約は多いが、話した言葉が無い
+    for _ in range(9):
+        _plant(pid, _vec(0) + _vec(1))
+    mem = _memory()
+    far = _far_word(mem, pid, _vec(3))
+    assert far is not None and far.spread == 0.0 and far.surprise() == 0.0

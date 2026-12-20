@@ -405,18 +405,29 @@ class ObservationStore:
             return default
         return max(0.0, min(1.0, 1.0 - sum(cosines) / len(cosines)))
 
+    #: ふだんの近さを測るのに要る、その人が話した言葉の件数（仮・2026-12-20）。
+    USUAL_MIN_SAID = 10
+
     def person_profile(self, person_id: str, conn) -> "dict | None":
         """その人の面の記憶全体の要約（情-t・`設計方針_感情の見立て` の決定 (2)、(3)）。
 
-        返りは `n`（件数）、`centroid`（意味の平均）、`usual` と `spread`（記憶ひとつひとつと平均とのコサインの平均と
-        散らばり）、`pad`（測った記憶の感情の平均・測った記憶が無ければ平静）。測っていない回は平静の既定値そのもので
-        書かれていることがある（`agent` の会話の要約。高ぶりは測った値が入る）ので、快、不快、掌握が平静そのものの行は
-        感情の平均に入れない。2 件未満なら None。自己認識の記録
-        （向き「内省」）と隠した記録は除く（`content_novelty` と同じ母集合の決め方）。
+        返りは `n`（件数）、`centroid`（意味の平均）、`usual` と `spread`（その人が話した言葉の面ひとつひとつと平均との
+        コサインの平均と散らばり）、`pad`（測った記憶の感情の平均・測った記憶が無ければ平静）。2 件未満なら None。件数、
+        平均、感情の平均は、自己認識の記録（向き「内省」）と隠した記録を除く（`content_novelty` と同じ母集合の決め方）。
+        測っていない回は平静の既定値そのもので書かれていることがある（`agent` の会話の要約。高ぶりは測った値が入る）ので、
+        快、不快、掌握が平静そのものの行は感情の平均に入れない。
+
+        ふだんの近さは、届いた言葉と同じ種類のもの（その人が話した言葉・発話の actor の面）で測る（2026-12-20）。記憶の面
+        ぜんぶ（要約が多い）で測ると、ふだんが 0.44〜0.49 になり、届いた短い言葉（中央 0.12〜0.24）の遠さが、家族 3 人とも
+        その人自身の言葉の 5〜7 割で上限の 1 に貼りついた。言葉は会話の要約に畳まれて隠れるので、隠れた言葉も数える
+        （12/20 の家：家族が話した言葉の面 1,079 件のうち 1,066 件が「旧」で隠れ、改訂（版の置き換え）で隠れたものは 0 件。
+        改訂で隠れるのは返事の版で、家族の言葉ではない）。
+        話した言葉が `USUAL_MIN_SAID` 件に満たなければ、ふだんを測らない（`spread` 0・遠さは 0）。
         """
         import json
 
         where = f"s.person_id = %s AND o.direction <> '内省' AND {not_hidden('o')}"
+        said = "s.person_id = %s AND s.relation_key = 'actor' AND o.direction = '発話'"
         frm = "FROM situated_memories s JOIN observations o ON o.id = s.obs_id"
         calm = MoodPAD()
         with conn.cursor() as cur:
@@ -429,15 +440,21 @@ class ObservationStore:
                 return None
             c = row["c"]
             cur.execute(
-                "SELECT avg(1 - (o.vector <=> %s::vector)) AS usual, "
-                "stddev_pop(1 - (o.vector <=> %s::vector)) AS spread, "
-                "avg(o.emotion_p) FILTER (WHERE NOT _calm) AS p, "
+                "SELECT count(*) AS n, avg(1 - (s.vector <=> %s::vector)) AS usual, "
+                f"stddev_pop(1 - (s.vector <=> %s::vector)) AS spread {frm} WHERE {said}",
+                (c, c, person_id),
+            )
+            usual = cur.fetchone()
+            if int(usual["n"] or 0) < self.USUAL_MIN_SAID:
+                usual = {"usual": 0.0, "spread": 0.0}
+            cur.execute(
+                "SELECT avg(o.emotion_p) FILTER (WHERE NOT _calm) AS p, "
                 "avg(o.emotion_pn) FILTER (WHERE NOT _calm) AS pn, "
                 "avg(o.emotion_dom) FILTER (WHERE NOT _calm) AS dom "
-                "FROM (SELECT s.vector, o.emotion_p, o.emotion_pn, o.emotion_dom, COALESCE("
+                "FROM (SELECT o.emotion_p, o.emotion_pn, o.emotion_dom, COALESCE("
                 "o.emotion_p = %s AND o.emotion_pn = %s AND o.emotion_dom = %s, "
                 f"false) AS _calm {frm} WHERE {where}) o",
-                (c, c, calm.p, calm.pn, calm.dom, person_id),
+                (calm.p, calm.pn, calm.dom, person_id),
             )
             got = cur.fetchone()
         pad = MoodPAD(
@@ -448,8 +465,8 @@ class ObservationStore:
         return {
             "n": n,
             "centroid": np.asarray(json.loads(c), dtype=np.float32),
-            "usual": float(got["usual"] or 0.0),
-            "spread": float(got["spread"] or 0.0),
+            "usual": float(usual["usual"] or 0.0),
+            "spread": float(usual["spread"] or 0.0),
             "pad": pad,
         }
 
