@@ -114,7 +114,7 @@ def test_seeking_may_also_look_at_the_weather():
     }
     assert (d.branch, d.action) == ("action", "get_weather")
     assert jev.ask.await_args.args[1]["action"]["criteria"]["get_weather"].startswith(
-        "今日と明日の天気予報（気象庁とウェザーニュース）を見る"
+        "天気予報（気象庁とウェザーニュース）は家族の外出や洗濯の役に立つので、いつも気にかけている。"
     )
 
 
@@ -303,10 +303,13 @@ def _weather_text(monkeypatch, last):
 def test_the_weather_choice_says_how_long_ago_it_was_looked_at(monkeypatch):
     """12/20 の探索 20 回で、天気は毎回並んでいたのに Jev の確率は 0.00〜0.08 で、一度も選ばれなかった。使い道と前に見てからの
     時間を書くと、13 時間前なら 40 回中 15 回、3 日前なら 5 回選び、1 時間前なら 0 回だった（jev-1.16.0）。"""
-    text = _weather_text(monkeypatch, 13.4)
-    assert "家族の外出や洗濯の役に立つ" in text
-    assert "前に見たのは 13 時間前（予報は半日ほどで新しくなる）" in text
-    assert "前に見たのは 3 日前" in _weather_text(monkeypatch, 75)
+    assert _weather_text(monkeypatch, 13.4) == (
+        "天気予報（気象庁とウェザーニュース）は家族の外出や洗濯の役に立つので、いつも気にかけている。"
+        "前に見たのは 13 時間前（予報は半日ほどで新しくなる）"
+    )
+    assert "前に見たのは 75 時間前" in _weather_text(
+        monkeypatch, 75.2
+    )  # 本人の文のまま、日に直さない
     assert "前に見たのは 1 時間以内" in _weather_text(monkeypatch, 0.5)
     assert "前に見た記録は無い" in _weather_text(monkeypatch, None)
 
