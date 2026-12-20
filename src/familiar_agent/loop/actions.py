@@ -310,6 +310,17 @@ def _mood_ctx() -> str:
         return ""
 
 
+def _mood_quiet() -> bool:
+    """掌握が、沈んで黙る境目（晩ごとの p05）より下か（`UsualRange.sunken`・記-al 決定 139）。読めなければ偽（返す）。"""
+    try:
+        from ..mood_register import load_current_mood, load_current_usual_range
+
+        return load_current_usual_range().sunken(load_current_mood())
+    except Exception:  # noqa: BLE001
+        logger.warning("気分を読めなかったので、沈んで黙るかは見ない", exc_info=True)
+        return False
+
+
 def _load_bands() -> dict:
     """休むが残した、人ごとの問いかけの区切り（`loop/rest_gaps.BANDS_KEY`）。無ければ空。"""
     import json

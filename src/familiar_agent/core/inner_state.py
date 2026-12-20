@@ -47,13 +47,28 @@ class UsualRange:
     pn: tuple[float, float] = (0.06, 0.11)
     a: tuple[float, float] = (0.50, 0.57)
     dom: tuple[float, float] = (0.45, 0.58)
+    #: 沈んで家族の言葉に黙る境目：掌握の下側 5％点（p05）。掌握がこれより下なら黙る（記-al 決定 139 を 2026-12-20 に変えた・
+    #: 本人「不快で黙らないのはいいけど掌握に対応してほしい」「毎晩調節できますか？90％タイル。片側五％にしきいちを」）。
+    #: 初めの値は、入れる時点の計測ログの 1 週間ぶん（24 行）の p05。
+    quiet_dom: float = 0.44
 
     def to_json_dict(self) -> dict:
-        return {axis: list(getattr(self, axis)) for axis, _name, _col in MOOD_AXES}
+        d: dict = {axis: list(getattr(self, axis)) for axis, _name, _col in MOOD_AXES}
+        d["quiet_dom"] = self.quiet_dom
+        return d
 
     @classmethod
     def from_json_dict(cls, d: dict) -> "UsualRange":
-        return cls(**{axis: (float(d[axis][0]), float(d[axis][1])) for axis, _n, _c in MOOD_AXES})
+        # 境目を持たない前の形（12/20 より前に置いた行）は、初めの境目を使う。
+        quiet = float(d["quiet_dom"]) if "quiet_dom" in d else cls.quiet_dom
+        return cls(
+            **{axis: (float(d[axis][0]), float(d[axis][1])) for axis, _n, _c in MOOD_AXES},
+            quiet_dom=quiet,
+        )
+
+    def sunken(self, mood) -> bool:
+        """掌握が、沈んで黙る境目より下か（不快は見ない・2026-12-20 本人）。"""
+        return mood.dom < self.quiet_dom
 
 
 def measure_usual(rows, last: UsualRange) -> "UsualRange | None":
@@ -67,7 +82,7 @@ def measure_usual(rows, last: UsualRange) -> "UsualRange | None":
     mood = [r for r in rows if r.kind == "気分"]
     if len(mood) < USUAL_MIN_ROWS:
         return None
-    got: dict[str, tuple[float, float]] = {}
+    got: dict = {"quiet_dom": last.quiet_dom}
     for axis, _name, col in MOOD_AXES:
         vals = []
         for r in mood:
@@ -78,6 +93,8 @@ def measure_usual(rows, last: UsualRange) -> "UsualRange | None":
         lo, hi = round(_quantile(vals, 0.1), 2), round(_quantile(vals, 0.9), 2)
         flat = len(vals) < USUAL_MIN_ROWS or hi - lo < USUAL_MIN_WIDTH - 1e-9
         got[axis] = getattr(last, axis) if flat else (lo, hi)
+        if axis == "dom" and not flat:
+            got["quiet_dom"] = round(_quantile(vals, 0.05), 2)
     return UsualRange(**got)
 
 

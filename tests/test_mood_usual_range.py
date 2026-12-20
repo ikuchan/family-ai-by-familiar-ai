@@ -51,7 +51,27 @@ _LAST = UsualRange(p=(0.07, 0.19), pn=(0.05, 0.12), a=(0.48, 0.58), dom=(0.44, 0
 
 def test_the_usual_range_is_the_middle_eight_tenths_of_each_axis():
     got = inner_state.measure_usual(_mood_rows(44), _LAST)
-    assert got == UsualRange(p=(0.06, 0.14), pn=(0.06, 0.14), a=(0.46, 0.54), dom=(0.42, 0.58))
+    assert got == UsualRange(
+        p=(0.06, 0.14), pn=(0.06, 0.14), a=(0.46, 0.54), dom=(0.42, 0.58), quiet_dom=0.40
+    )
+
+
+def test_the_quiet_line_is_the_lowest_five_hundredths_of_dom():
+    """沈んで黙る境目は、掌握の下側 5％点（p05）で、晩ごとに測り直す（2026-12-20 本人「毎晩調節できますか？90％タイル。
+    片側五％にしきいちを」）。**反証の側**：ふだんの幅の下（p10）とは別の値になる。"""
+    rows = _mood_rows(40)
+    for i, r in enumerate(rows):
+        r.fields["Dom"] = f"{0.30 + 0.01 * i:.2f}"
+    got = inner_state.measure_usual(rows, _LAST)
+    assert got.quiet_dom == 0.32
+    assert got.dom[0] == 0.34
+
+
+def test_the_quiet_line_survives_an_old_saved_range():
+    """**反証の側**：境目を持たない前の形（12/20 より前に置いた行）も読め、初めの境目を使う。"""
+    old = {"p": [0.07, 0.16], "pn": [0.06, 0.12], "a": [0.5, 0.56], "dom": [0.45, 0.58]}
+    assert UsualRange.from_json_dict(old).quiet_dom == UsualRange().quiet_dom
+    assert UsualRange.from_json_dict(_LAST.to_json_dict()) == _LAST
 
 
 def test_too_few_rows_cannot_be_measured():
@@ -67,7 +87,10 @@ def test_a_flat_axis_keeps_its_last_range_and_the_others_are_measured():
     for r in rows:
         r.fields["A"] = "0.50"
     got = inner_state.measure_usual(rows, _LAST)
-    assert got == UsualRange(p=(0.06, 0.14), pn=(0.06, 0.14), a=_LAST.a, dom=(0.42, 0.58))
+    assert got == UsualRange(
+        p=(0.06, 0.14), pn=(0.06, 0.14), a=_LAST.a, dom=(0.42, 0.58), quiet_dom=0.40
+    )
+    # 掌握が動かなかった週は、境目も最後に測れた値のまま。
     assert inner_state.measure_usual(_mood_rows(40, flat=True), _LAST) == _LAST
 
 
@@ -82,7 +105,7 @@ def test_other_rows_do_not_count():
 def test_the_first_range_is_the_one_measured_at_home():
     # 一度も測れていないうちは、入れる時点で家の 1 週間ぶん（48 行）から測った幅（決定 133）。
     assert UsualRange() == UsualRange(
-        p=(0.08, 0.17), pn=(0.06, 0.11), a=(0.50, 0.57), dom=(0.45, 0.58)
+        p=(0.08, 0.17), pn=(0.06, 0.11), a=(0.50, 0.57), dom=(0.45, 0.58), quiet_dom=0.44
     )
 
 
@@ -108,13 +131,17 @@ def test_the_range_is_kept_in_agent_state_and_rest_measures_it_again(monkeypatch
     assert mood_register.load_usual_range(conn) == UsualRange()
     # REST が 1 週間ぶんから測り直して置く。
     _run_rest(monkeypatch, _mood_rows(44))
-    measured = UsualRange(p=(0.06, 0.14), pn=(0.06, 0.14), a=(0.46, 0.54), dom=(0.42, 0.58))
+    measured = UsualRange(
+        p=(0.06, 0.14), pn=(0.06, 0.14), a=(0.46, 0.54), dom=(0.42, 0.58), quiet_dom=0.40
+    )
     assert mood_register.load_usual_range(conn) == measured
     # 測れない晩（行が少ない）は置き直さず、最後に測れた幅が残る。
     _run_rest(monkeypatch, _mood_rows(5))
     assert mood_register.load_usual_range(conn) == measured
     # 置いた幅は、そのまま読み戻せる。
-    other = UsualRange(p=(0.07, 0.19), pn=(0.05, 0.12), a=(0.48, 0.58), dom=(0.44, 0.60))
+    other = UsualRange(
+        p=(0.07, 0.19), pn=(0.05, 0.12), a=(0.48, 0.58), dom=(0.44, 0.60), quiet_dom=0.41
+    )
     mood_register.save_usual_range(conn, other)
     assert mood_register.load_usual_range(conn) == other
     conn.close()

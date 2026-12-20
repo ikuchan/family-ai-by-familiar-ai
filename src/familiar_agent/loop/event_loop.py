@@ -108,6 +108,7 @@ from .actions import (
     _news_def,
     _cl_def,
     _mood_ctx,
+    _mood_quiet,
     _esteem_low,
     _ask_ctx,
     _query_label,
@@ -4837,7 +4838,6 @@ class InformationProcessing:
             writer=agent._utility_backend,
             min_conf=float(getattr(agent.config, "jev_confidence_min", 0.6)),
             promise_min=float(getattr(agent.config, "arbiter_promise_min", 0.5)),
-            mood_quiet_min=float(getattr(agent.config, "arbiter_mood_quiet_min", 0.5)),
             me=self._me,  # Jev の問いで自分を書く名前（W と同じ・記-z）
             decider=decider,
         )
@@ -4904,6 +4904,7 @@ class InformationProcessing:
             origin=self._req.trigger_kind,
             # 家族の言葉の回だけ、気分の数字と家のふだんの幅（沈んで黙るか・記-al 決定 139）。
             mood_ctx=_mood_ctx() if self._req.trigger_kind == "発話" else "",
+            mood_quiet=self._req.trigger_kind == "発話" and _mood_quiet(),
             extra_actions=self._extra_actions(exclude=returned),
             spent_actions=frozenset(self._req.spent_actions),
             search_arrived=_search_arrived(self._req),

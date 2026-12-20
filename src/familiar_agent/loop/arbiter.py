@@ -561,6 +561,8 @@ class ArbiterInput:
     #: 気分の数字と家のふだんの幅（`core/inner_state.mood_words`・記-al 決定 139）。家族の言葉の回だけ入れる。空なら
     #: 沈んで黙るかを聞かない。
     mood_ctx: str = ""
+    #: 掌握が沈んで黙る境目（晩ごとの p05）より下か（`UsualRange.sunken`・記-al 決定 139）。家族の言葉の回だけ入れる。
+    mood_quiet: bool = False
     capped: bool = False
     thinking_round: int = 1
     can_see: bool = False
@@ -771,7 +773,6 @@ class Arbiter:
         timeout: "float | None" = None,
         min_conf: float = 0.6,
         promise_min: float = 0.5,
-        mood_quiet_min: float = 0.5,
         me: "Callable[[], str] | None" = None,
         decider=None,
     ) -> None:
@@ -782,8 +783,6 @@ class Arbiter:
         self._me: "Callable[[], str | None]" = me or (lambda: None)
         #: 軽い返事が約束していると見なすはいの確率の境目（`AgentConfig.arbiter_promise_min`・出-dl）。
         self._promise_min = promise_min
-        #: 沈んで黙ると見なすはいの確率の境目（`AgentConfig.arbiter_mood_quiet_min`・記-al 決定 139）。
-        self._mood_quiet_min = mood_quiet_min
         self._writer = writer
         self._timeout = timeout
         #: 確認の答え・聞き取りの確認の答えを使う確信度の下限。ほかの判定と同じ設定の `jev_confidence_min`（環-at）。
@@ -1459,7 +1458,8 @@ class Arbiter:
             guess=guess,
             happened=_MISHEARD if misheard else "",
             judge_silence=judge,
-            # 沈んで黙るか（記-al 決定 139）。軽く返す・聞き返す家族の言葉で、気分が読めたときだけ。打った言葉も聞く（仮）。
+            # 沈んで黙るか（記-al 決定 139）。軽く返す・聞き返す家族の言葉で、気分が読めて、掌握が晩ごとの p05 より下のとき
+            # （`ArbiterInput.mood_quiet`・2026-12-20 から Jev に聞かずコードで決める）。打った言葉も同じ（仮）。
             judge_mood=(
                 final in _SILENCE_JUDGED
                 and not fields
@@ -1469,6 +1469,7 @@ class Arbiter:
                 and not misheard
                 and not heard  # 見立てつきの聞き返しは、確認が「話したくない」に付き次の言葉で動作が走りうる
                 and bool(inp.mood_ctx)
+                and inp.mood_quiet
             ),
             no_promise=not acting,
         )
@@ -1568,11 +1569,7 @@ class Arbiter:
                 self, inp, {"decided": decided, "ask": ask, "guess": bool(guess)}, ["text"]
             )
 
-            # 返すか黙るか（出-db 段 E）と、沈んで黙るか（記-al 決定 139）は、書く呼び出しと同時に走らせる。返すか黙るかは理由を
-            # 書いてから判定する（2026-12-19）ので書く呼び出しより遅く、軽い返事は 1〜2 秒遅れる。
-            async def _no() -> bool:
-                return False
-
+            # 返すか黙るか（出-db 段 E）は、書く呼び出しと同時に走らせる。沈んで黙るか（記-al 決定 139）は入力の印で決まっている。
             async def _replies() -> str:
                 return "返す"
 
@@ -1584,11 +1581,11 @@ class Arbiter:
                 finally:
                     ends[name] = time.monotonic()
 
-            verdict, sunken, texts = await asyncio.gather(
+            verdict, texts = await asyncio.gather(
                 _timed("judge", _stays_silent(self, inp) if judge_silence else _replies()),
-                _mood_stays_quiet(self, inp) if judge_mood else _no(),
                 _timed("write", write),
             )
+            sunken = judge_mood
             if judge_silence and "judge" in ends and "write" in ends:
                 self._judge_extra = max(0.0, ends["judge"] - ends["write"])
             if verdict == "気分で黙る" and not inp.mood_ctx:
@@ -1984,43 +1981,6 @@ async def _decided_by_model(
 
 #: 沈んで黙るときに機械が言う一言（記-al 決定 137・本人「話したくない。と機械的に付け加えて」）。
 MOOD_QUIET_WORDS = "話したくない"
-#: 沈んで家族の言葉に黙っていたくなるかの問い（記-al 決定 138 の Q1・2026-12-16 に場面 5×言葉 4×2 回で試した）。
-#: はいの平均は ふつう 0.23・不快少し 0.25・不快大きく 0.36・掌握少し 0.39・掌握大きく 0.48 で、境目 0.5 を越えたのは
-#: 掌握が大きく下がった場面だけだった（本人「黙るのは掌握が大きく下がったときだけ」・決定 139）。文を変えたら試し直す。
-_MOOD_QUIET_QUESTION = (
-    "`mood` はロボットのいまの気分で、数字と、この家でのふだんの幅が書いてある。不快がふだんの幅より上、または"
-    "掌握がふだんの幅より下に、大きく外れているほど、ロボットは沈んでいる。いまのロボットは、`utterance`（家族の言葉）に"
-    "返事をせず、黙っていたくなるか"
-)
-
-
-async def _mood_stays_quiet(arbiter: "Arbiter", inp: ArbiterInput) -> bool:
-    """沈んでいて家族の言葉に黙るか（記-al 決定 139）。Jev が使えない・失敗・答えが無いときは偽（いまどおり返す）。"""
-    from ..backends.jev import noul
-    from ..core.jev_judges import _ask
-
-    state = json.dumps(
-        {"mood": inp.mood_ctx, "present": inp.present_ctx, "utterance": inp.utterance},
-        ensure_ascii=False,
-    )
-    try:
-        # 返事のたびに書く呼び出しと並んで待つので、調停の時間切れで見切る（Jev 自身の待ちは長い・見直しの指摘）。
-        answer = await wait_within(
-            _ask(arbiter._jev, state, {"mood_quiet": noul(_MOOD_QUIET_QUESTION)}),
-            _timeout_of(arbiter),
-        )
-    except asyncio.TimeoutError:  # 3.10 では組み込みの TimeoutError と別物
-        logger.warning("沈んで黙るかを時間内に聞けなかった（返す）")
-        return False
-    if not getattr(answer, "ok", False):
-        return False
-    got = (getattr(answer, "answers", None) or {}).get("mood_quiet") or {}
-    try:
-        p = float(got["noul"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    logger.info("調停：沈んで黙るか はい %.2f（境目 %.2f）", p, arbiter._mood_quiet_min)
-    return p >= arbiter._mood_quiet_min
 
 
 #: 完了の道と情動の道で聞く、先のことを約束しているかの問い（出-dl・出-en）。2026-12-10 に「調べて分かった先の予定を伝えるだけ」は、
