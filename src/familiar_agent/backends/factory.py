@@ -101,7 +101,7 @@ def create_backend(
         cmd = shlex.split(raw_cmd)
         logger.info("Using CLI backend: %s", " ".join(cmd))
         return CLIBackend(cmd)
-    model = config.model or "claude-opus-5-5"
+    model = config.model or "claude-opus-5-6"
     logger.info("Using Anthropic backend: %s", model)
     return AnthropicBackend(
         api_key=config.api_key,

@@ -383,7 +383,7 @@ $$\text{思い出した時：}\; last\_recalled\_at \leftarrow now\quad(\text{�
 
 | パラメータ（`AgentConfig`） | 値 | 承認状態 | 使われ方 | 出所 |
 |---|---|---|---|---|
-| 主LLM（`platform`、`model`） | **`anthropic`、`claude-opus-5-5`** | 〔確定、実装済み〕 | 会話の 1 回と、主LLM の利用の呼び出し | 【決定 2026-11-14】 |
+| 主LLM（`platform`、`model`） | **`anthropic`、`claude-opus-5-6`**（fast mode なし） | 〔確定、実装済み〕 | 会話の 1 回と、主LLM の利用の呼び出し | 【決定 2026-11-14、モデルは 2026-12-22 に Opus 5.6 へ・根拠台帳 §83】 |
 | 会話の fast mode（`main_llm_fast`） | **True** | 〔確定、実装済み〕 | 会話の 1 回（`stream_turn`）だけ。試しの中央 0.85 秒（ふつうの速さは 1.65 秒） | 同上 |
 | fast mode の 429 | **同じ Opus をふつうの速さで送り直す** | 〔確定、実装済み〕 | やり直しは SDK の自動のやり直し（2 回）に任せ、それでも 429 なら `speed` だけを外す。思考のブロック、effort、道具の定義のキャッシュが保たれる（system と会話のキャッシュは書き直しになる） | 【決定 2026-11-15】 |
 | 考え方（`thinking_mode`、`thinking_effort`） | **`adaptive`、`low`** | 〔確定、実装済み〕 | effort は high でも必ず送る。Opus で思考を切る指定は effort low に置き換える | 同上 |

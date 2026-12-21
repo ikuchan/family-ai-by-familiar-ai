@@ -1031,12 +1031,14 @@ class AgentConfig:
     # Legacy ANTHROPIC_API_KEY is still accepted for backward compatibility.
     api_key: str = field(default_factory=lambda: _env_value("API_KEY", "ANTHROPIC_API_KEY"))
 
-    model: str = "claude-opus-5-5"
-    # 会話の 1 回（`stream_turn`）だけ fast mode（`speed: "fast"`・$8 ／ $40・本人の決定）。REST などの `complete` は
-    # ふつうの速さ。fast mode の回数の上限（429）に当たったら、モデルを替えずに `speed` だけを外し、ふつうの速さで送り直す
-    # （キャッシュ、思考のブロック、調停が選んだ effort が保たれる・本人「ウ」）。
-    main_llm_fast: bool = True
-    # Opus 5.5 は考えるのを切れない。`complete` では effort medium（本人の決定）にし、考える分が上限を食うので呼び手の
+    # 2026-12-22 本人承認：Opus 5.5 fast から Opus 5.6 へ。作った問い 10 問・2 周で、ふつうの速さの Opus 5.6 は中央
+    # 1.27 秒、Opus 5.5 fast は 1.31 秒（最大は 2.8 秒と 1.8 秒）。単価は fast の半分（$4 ／ $20）。
+    model: str = "claude-opus-5-6"
+    # 会話の 1 回（`stream_turn`）を fast mode（`speed: "fast"`）で頼むか。Claude API の Opus 5.6 には fast mode が無く、
+    # 送ると誤りになるので切る（2026-12-22 本人承認）。口は残してある：入れると会話の 1 回だけ fast で頼み、上限（429）に
+    # 当たったらモデルを替えずに `speed` だけを外して送り直す（本人「ウ」）。入れるのは fast を受けるモデルのときだけ。
+    main_llm_fast: bool = False
+    # Opus 5 系は考えるのを切れない。`complete` では effort medium（本人の決定）にし、考える分が上限を食うので呼び手の
     # `max_tokens` に足す（作った REST の問い 5 種で、考えた分は最大およそ 450 トークン・2026-11-14 実測。その 4 倍ほど）。
     opus_complete_effort: str = "medium"
     opus_complete_extra_tokens: int = 2000

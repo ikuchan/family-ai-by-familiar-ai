@@ -4,6 +4,10 @@
 モデルと考え方は `config.py` の既定値で決め、`.env` からは読まない（`.env` は資格情報と最初の起動に要るものだけ・開発ルール）。
 速さの測り（作った問い 10 問・本物の道具 18 個）：会話の 1 回の中央は Opus 5.5 fast 0.85 秒、Sonnet 5.5 1.51〜1.60 秒、
 ふつうの Opus 5.5 1.65 秒。軽量の書き手は Haiku 5.5 0.97 秒で、10 回とも素の JSON。
+
+2026-12-22 本人承認「主LLM を Opus 5.5 fast から Opus 5.6（fast なし）へ替える」：Claude API の Opus 5.6 には fast mode が
+無い。測り（作った問い 10 問・2 周）で、ふつうの速さの Opus 5.6 は中央 1.27 秒、Opus 5.5 fast は 1.31 秒だった。fast の口は
+残し、`main_llm_fast` を切る。
 """
 
 from __future__ import annotations
@@ -31,14 +35,15 @@ def old_env(monkeypatch):
 def test_the_models_and_thinking_come_from_config_not_env(old_env):
     """`.env` に古い値が残っていても効かない（本人が行を消し忘れても既定値が効く）。"""
     cfg = AgentConfig()
-    assert (cfg.platform, cfg.model) == ("anthropic", "claude-opus-5-5")
+    assert (cfg.platform, cfg.model) == ("anthropic", "claude-opus-5-6")
     assert (cfg.utility_platform, cfg.utility_model) == ("anthropic", "claude-haiku-5-5")
     assert (cfg.thinking_mode, cfg.thinking_effort) == ("adaptive", "low")
 
 
 def test_the_fast_mode_and_its_fallback_are_config_values():
     cfg = AgentConfig()
-    assert cfg.main_llm_fast is True
+    # Claude API の Opus 5.6 は fast mode を受けない（送ると誤り）ので切る（2026-12-22 本人承認）
+    assert cfg.main_llm_fast is False
     has_fallback = hasattr(
         cfg, "main_llm_fallback_model"
     )  # 落ちたときに設定を丸ごと表示しない（鍵が出る）
@@ -161,7 +166,8 @@ def test_a_conversation_turn_asks_for_fast_mode():
     assert calls[0]["extra_body"] == {"speed": "fast"}
     assert calls[0]["model"] == "claude-opus-5-5"
     main = create_backend(AgentConfig())
-    assert main.fast is True
+    # 主LLM（Opus 5.6）は fast で頼まない。口は残してある（2026-12-22 本人承認）
+    assert (main.model, main.fast) == ("claude-opus-5-6", False)
 
 
 def test_a_fast_mode_429_resends_the_same_opus_request_at_standard_speed(caplog):

@@ -24,7 +24,11 @@ WEB_SEARCH = "web_search_20260209"
 #: 続き（`pause_turn`）を受ける回数の上限。検索の回数は `max_uses` が抑える。
 _MAX_TURNS = 5
 #: 概算の費用（100 万トークンあたりの入力・出力のドル、検索 1 回のドル）。ログに出すだけ（2026-10-06 の表）。
-_PRICE = {"claude-fable-5-1": (10.0, 50.0), "claude-opus-5-5": (4.0, 20.0)}
+_PRICE = {
+    "claude-fable-5-1": (10.0, 50.0),
+    "claude-opus-5-5": (4.0, 20.0),
+    "claude-opus-5-6": (4.0, 20.0),
+}
 _SEARCH_PRICE = 0.01
 
 

@@ -24,7 +24,7 @@ _WINDOW_STRIDE = 16
 
 
 def _is_opus5(model: str) -> bool:
-    """Opus 5 系か（名前に `opus-5` を含むもの。Opus 5 と Opus 5.5 の両方に当たる）。扱いの違いは呼ぶ側の注釈にある。"""
+    """Opus 5 系か（名前に `opus-5` を含むもの。Opus 5、5.5、5.6 に当たる）。扱いの違いは呼ぶ側の注釈にある。"""
     return "opus-5" in model
 
 
@@ -93,7 +93,7 @@ class AnthropicBackend:
     complete_effort = "medium"
     complete_extra_tokens = 2000
 
-    #: 会話の 1 回（`stream_turn`）を fast mode で頼むか（Opus 5.5・2026-11-14 本人承認）。やり直しは SDK の自動の
+    #: 会話の 1 回（`stream_turn`）を fast mode で頼むか（2026-11-14 本人承認。主LLM を Opus 5.6 にした 2026-12-22 からは切ってある）。やり直しは SDK の自動の
     #: やり直しに任せ（2026-11-15 本人）、それでも 429 なら、モデルを替えずに `speed` だけを外して送り直す（本人「ウ」）。
     #: 値は `config.py` の `main_llm_fast`。主LLM だけが持つ（軽量LLM は頼まない）。
     fast = False
@@ -146,7 +146,7 @@ class AnthropicBackend:
         if mode == "adaptive":
             # No beta header required — adaptive thinking is GA on Opus 4.6 / Sonnet 4.6.
             # Interleaved thinking is automatically enabled in adaptive mode.
-            # effort は high でも必ず送る。既定はモデルで違い、Opus 5.5 は medium（2026-11-14 本人承認）。
+            # effort は high でも必ず送る。既定はモデルで違い、Opus 5.5 と 5.6 は medium（2026-11-14 本人承認）。
             return {"thinking": {"type": "adaptive"}, "output_config": {"effort": chosen_effort}}
 
         if mode == "extended":
@@ -329,7 +329,7 @@ class AnthropicBackend:
         # `speed` だけを外した同じ中身で送り直す（本人「ウ」）。ふつうの速さの 429 は、60 秒、120 秒と待って 2 回まで。
         # 直さないと決めたこと（見直しでくり返し出た・2026-11-15 本人）：
         # - fast mode の 429 を次の会話へ持ち越さない。家で 429 の回数と遅れを数えてから決める（課題8 出-dq の (3)）。
-        # - fast mode はモデルを見ずに頼む。主LLM は `config.py` で Opus 5.5 に決めてあり、Opus 5.5 は受ける。モデルを替えるときに見直す。
+        # - fast mode はモデルを見ずに頼む。入れるのは `config.py` で fast を受けるモデルにしたときだけ（Claude API の Opus 5.6 は受けない）。
         fast = self.fast
         _rate_limit_retries = 2
         _attempt = 0
