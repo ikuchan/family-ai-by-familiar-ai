@@ -90,10 +90,13 @@ def parse(raw: str, n: int) -> "list[Verdict | None] | None":
         if not isinstance(row, dict):
             continue
         i = row.get("i")
-        if not isinstance(i, int) or not 0 <= i < n or not isinstance(row.get("replaced"), bool):
+        # 真偽は int の仲間なので、JSON の true を組 1 と読まないよう外す（2026-12-21 見直しの指摘）
+        if type(i) is not int or not 0 <= i < n or not isinstance(row.get("replaced"), bool):
             continue
         since = row.get("since")
-        ok = isinstance(since, str) and bool(_DATE.match(since))
+        ok = isinstance(since, str) and bool(
+            _DATE.fullmatch(since)
+        )  # match の $ は末尾の改行を通す
         out[i] = Verdict(replaced=row["replaced"], since=since if ok else None)
     return out
 
