@@ -31,7 +31,10 @@ for _line in pathlib.Path(".env").read_text().splitlines():
 import json  # noqa: E402
 
 from familiar_agent.config import TTSConfig  # noqa: E402
-from familiar_agent.core.credit import READINGS, sentence  # noqa: E402
+from familiar_agent.core.credit import LIMIT_SUFFIX, LIMITED, READINGS, sentence  # noqa: E402
+
+#: 作る録音の名前。残高切れ（担い手ごと）と、利用額の上限（`LIMITED` の担い手・2026-12-21）。
+NAMES = list(READINGS) + [n + LIMIT_SUFFIX for n in LIMITED]
 from familiar_agent.tools import tts  # noqa: E402
 
 OUT = pathlib.Path(__file__).resolve().parent.parent / "src" / "familiar_agent" / "sounds"
@@ -53,10 +56,12 @@ def write_gemini(voice: str) -> int:
     cfg = TTSConfig()
     out = OUT / "voices" / voice
     out.mkdir(parents=True, exist_ok=True)
-    for name in READINGS:
+    for name in NAMES:
+        path = out / f"credit_{name}.wav"
+        if path.exists():
+            continue  # 作ってある録音は作り直さない（声が変わらないように）
         text = sentence(name)
         wav = tts.gemini_wav(cfg, text, voice)
-        path = out / f"credit_{name}.wav"
         path.write_bytes(wav)
         print(f"{voice}/{path.name}：{text}（{len(wav)} バイト）")
         time.sleep(7)  # 無料枠は 1 分に 10 回
@@ -79,10 +84,12 @@ def main() -> int:
             print("合成サーバーが 120 秒で起きなかった。")
             return 1
     try:
-        for name in READINGS:
+        for name in NAMES:
+            path = OUT / f"credit_{name}.wav"
+            if path.exists():
+                continue  # 作ってある録音は作り直さない（声が変わらないように）
             text = sentence(name)
             wav = _synth(cfg, text)
-            path = OUT / f"credit_{name}.wav"
             path.write_bytes(wav)
             print(f"{path.name}：{text}（{len(wav)} バイト）")
     finally:

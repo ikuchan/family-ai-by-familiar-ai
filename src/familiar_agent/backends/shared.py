@@ -63,9 +63,11 @@ def _is_transient_error(exc: BaseException) -> bool:
     **残高切れは一時的ではない**（環-z・2026-10-05）。Gemini の 402 は `resource_exhausted` を含むので、以前は
     やり直していた（1 回の依頼で 3 回叩いた）。見分けは `core/credit.is_credit_exhausted`。
     """
-    from ..core.credit import is_credit_exhausted
+    from ..core.credit import is_credit_exhausted, is_limit_reached
 
-    if is_credit_exhausted(exc):
+    if is_credit_exhausted(exc) or is_limit_reached(
+        exc
+    ):  # 上限も、戻る日まで戻らない（2026-12-21）
         return False
     if any(c in (503, 429) for c in _codes(exc)):
         return True
