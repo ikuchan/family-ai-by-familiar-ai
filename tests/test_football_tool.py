@@ -131,6 +131,16 @@ def test_a_team_target_reads_the_team_schedule():
     assert "- 11/8（日）" in text and "- 11/3（火）" not in text
 
 
+def test_an_empty_team_schedule_says_it_only_looked_at_this_season():
+    """チームの日程は今のシーズンの分だけなので、見つからなければそう添える（2026-12-22 本人の決定）。
+
+    **反証の側**：大会の結果（日で引く）には添えない。
+    """
+    tool, _ = _tool({"teams/1/schedule": {"events": []}, "scoreboard": {"events": []}})
+    assert "今のシーズンだけ" in _call(tool, target="代表", kind="結果")[0]
+    assert "今のシーズンだけ" not in _call(tool, target="一のリーグ", kind="結果")[0]
+
+
 def test_a_fetch_failure_is_a_failure_not_an_old_answer():
     """**反証の側**：取り先が答えなければ失敗として返し、古い答えを作らない。"""
     tool, _ = _tool({"scoreboard": TimeoutError()})

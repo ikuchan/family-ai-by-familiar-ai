@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from ..core import timer_rules
-from ..core.label_rules import clean_label
+from ..core.label_rules import clean_label, told_the_sound_stopped
 from ..core.redact import tag
 from ..io.oif import MI
 from ..person_memory_manager import AGENT_SELF_ID
@@ -322,8 +322,8 @@ class TimerTool:
             return STOPPED_SOUND_ONLY, False
         if not stopped_ring or "音を止めた" in text:
             return text, ok
-        # 止めるタイマーが無くても、音を止めたなら頼みは果たした。失敗の文は括弧に下げて、矛盾して聞こえないようにする。
-        return (f"音を止めた。{text}" if ok else f"音を止めた（{text}）"), True
+        # 止めるタイマーが無くても、音を止めたなら頼みは果たした。
+        return told_the_sound_stopped(text, ok), True
 
     async def _cancel_rows(self, inp: dict, *, stopped_ring: bool) -> tuple[str, bool]:
         now = self._now()

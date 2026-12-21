@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 from ..core import alarm_rules
-from ..core.label_rules import clean_label
+from ..core.label_rules import clean_label, told_the_sound_stopped
 from ..core.redact import tag
 from ..io.oif import MI
 from ..person_memory_manager import AGENT_SELF_ID
@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 MAX_ACTIVE = 5  # 同時に掛けられる本数〔仮〕（朝と昼など）
 RECENT_SEC = 180.0  # 鳴った後も枠に残す秒数〔仮〕
+#: 音は止めたが、アラームを止められたか分からないときの返り（出-es）。
+STOPPED_SOUND_ONLY = "音を止めた。ただ、アラームを止められたかは分からない（まだ鳴るかもしれない）"
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -153,15 +155,39 @@ class AlarmTool:
         return f"掛けた：id={aid} 「{label}」 {at:%H:%M}", True
 
     async def _cancel(self, inp: dict) -> tuple[str, bool]:
-        if self._on_cancel is not None:
-            self._on_cancel()
+        # 鳴っている音を先に止める。止めたなら返りに言う（タイマーと同じ・出-es・2026-12-22 本人の決定）。
+        stopped_ring = bool(self._on_cancel()) if self._on_cancel is not None else False
+        try:
+            text, ok = await self._cancel_rows(inp, stopped_ring=stopped_ring)
+            if not stopped_ring or "音を止めた" in text:
+                return text, ok
+            # 頼みを果たしたとするのは、止められたか、いま鳴ったアラームを指したか、ほかに掛かっているものが無いときだけ。
+            # 番号違いを成功と返すと、止めたつもりのアラームが翌朝鳴る（見直しの指摘）。
+            return told_the_sound_stopped(text, ok), ok or self._nothing_left(inp.get("id"))
+        except Exception:  # noqa: BLE001
+            if not stopped_ring:
+                raise
+            logger.exception("アラーム：音を止めたあと、記録を止められなかった")
+            return STOPPED_SOUND_ONLY, False
+
+    def _nothing_left(self, target: object) -> bool:
+        """`target` がいま鳴ったアラームか、ほかに掛かっているアラームが無いか。"""
+        now, store = self._now(), self._store()
+        fired = {str(r["id"]) for r in store.recently_fired(now=now, within_sec=RECENT_SEC)}
+        return str(target) in fired or not store.active(now=now)
+
+    async def _cancel_rows(self, inp: dict, *, stopped_ring: bool) -> tuple[str, bool]:
         now = self._now()
         store = self._store()
         target = inp.get("id")
         if str(target).strip().lower() == "all":
             rows = store.active(now=now)
             if not rows:
-                return "掛かっているアラームは無い", True
+                return (
+                    "音を止めた（ほかに掛かっているアラームは無い）"
+                    if stopped_ring
+                    else "掛かっているアラームは無い"
+                ), True
             n = store.cancel_all(now=now)
             await self._write("やめた：" + "・".join(f"「{r['label']}」のアラーム" for r in rows))
             logger.info("アラームを全部止めた（%d 本）", n)

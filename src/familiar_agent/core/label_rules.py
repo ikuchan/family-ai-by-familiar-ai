@@ -34,3 +34,12 @@ def clean_label(text: object, fallback: str) -> str:
             logger.info("名前を検めて「%s」にした：%s", fallback, chars(s))
         return fallback
     return s
+
+
+def told_the_sound_stopped(text: str, ok: bool) -> str:
+    """鳴っている音を止めたあとの、止める道具の返り（タイマーとアラームで共有・出-af、出-es）。
+
+    鳴り終わったものは「動いているもの」に数えないので、そのまま返すと、止めたのに「無い」とだけ聞こえる。
+    失敗の文は括弧に下げて、矛盾して聞こえないようにする。頼みを果たしたか（真偽）は、道具ごとに決める。
+    """
+    return f"音を止めた。{text}" if ok else f"音を止めた（{text}）"

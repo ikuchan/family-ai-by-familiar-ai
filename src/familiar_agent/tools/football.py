@@ -38,6 +38,10 @@ _SITE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 _STANDINGS = "https://site.api.espn.com/apis/v2/sports/soccer"
 #: 予備の取り先（API-Football・鍵あり）。無料の枠は日付で引くだけ、日本時間の昨日〜明日（2026-12-10 に確かめた）。
 _BACKUP = "https://v3.football.api-sports.io"
+#: チームの日程は今のシーズンの分だけなので、見つからないときに「無かった」と言い切らせない（2026-12-22 本人の決定）。
+NOT_THIS_SEASON = (
+    "- 該当する試合は無い（見たのは今のシーズンだけ。前のシーズンの試合は検索で確かめる）"
+)
 KINDS = ("結果", "日程", "順位")
 _WEEKDAY = "月火水木金土日"
 
@@ -306,9 +310,8 @@ class FootballTool:
                 data = await self._fetch_json(f"{base}/schedule")
                 events = list(data.get("events") or [])
                 seen += events
-                return fs.match_lines(events, kind=kind, now=now, days=0, team=team)[
-                    -5:
-                ], "（直近 5 試合まで）"
+                lines = fs.match_lines(events, kind=kind, now=now, days=0, team=team)[-5:]
+                return lines or [NOT_THIS_SEASON], "（直近 5 試合まで）"
             # 次の 1 試合（`nextEvent`）は添えもの。読めなくても日程は返す（見直しの指摘）。
             got: "list[Any]" = list(
                 await asyncio.gather(
