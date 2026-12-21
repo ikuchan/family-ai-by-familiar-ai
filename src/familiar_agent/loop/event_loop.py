@@ -162,10 +162,9 @@ class Decision:
       申告が0行に当たる（出-h-ろ ③）。申告は記憶の口（OIF）を通す（環-ab）
     - `system`・`effort`：発話前の検査の差し戻しで**主LLM をもう一度呼ぶ**のに要る
     - `capped`：上限の反復では調べる動作を渡していないので、返ってきても投げない
-    - `retried`：これは言い直しの返りか。真なら**もう検査しない**（1回だけ）
-    - `original_text`：言い直しが `say` を返さなかったときの戻り先。差し戻しが同期
-      だったころは同じ関数の変数だったので運ぶ必要がなかったが、投げっぱなしにすると
-      失われる（段は-2）
+    - `retries`：これは何回目の言い直しの返りか（0 は言い直しでない）。言い直しも検査し、`speech_check_max_retries`
+      回まで言い直させる（2026-12-21・本人の決定）
+    - `send_back`：直前に止めた理由。言い直しも止まったときの説明に使う
     """
 
     result: "TurnResult"
@@ -177,8 +176,8 @@ class Decision:
     effort: "str | None"
     capped: bool
     max_tokens: int = 0  # 返事の予算（出-k-ろ）。言い直しも同じ値で呼ぶ
-    retried: bool = False
-    original_text: str = ""
+    retries: int = 0
+    send_back: str = ""
     #: say の無い文を、say で言い直すよう差し戻した返りか（出-ck）。真ならもう差し戻さない（1 回だけ）。
     say_asked: bool = False
 
@@ -202,6 +201,21 @@ TIMEOUT_ANSWER_PROMPT = """\
 {drafts}
 {said}
 分かったことだけを使って、短く答える。分からないことは分からないと言う。返すのは口に出す言葉だけ。"""
+#: 言い直しも発話前の検査に止まったとき、何がうまくいかなかったかを軽量LLM に書かせる文（2026-12-21・本人の決定）。
+#: 止められた答えの中身は渡さない（間違った数字を言わせない）。
+CHECK_FAILED_PROMPT = """\
+家族に聞かれたことに答えようとしたが、答えを確かめられなかった。
+
+[聞かれたこと]
+{asked}
+
+[確かめられなかった理由]
+{why}
+
+何がうまくいかなかったかを、話し言葉で 1〜2 文、60 字以内で家族に伝える。答えの中身（数字や名前）は言わない。
+返すのは口に出す言葉だけ。"""
+#: 軽量LLM が説明を書けなかったときに言う決まった一言（2026-12-21・仮：本人の確認待ち）。
+CHECK_FAILED_WORDS = "ごめんね、ちゃんと確かめられなかった。"
 #: 調べながら話した途中のひとこと（環-bd 段 1）があれば、時間切れの答えの頼みに足す欄。
 TIMEOUT_SAID_BLOCK = "\n[もう言ったこと]\n{said}\n\nもう言ったことは繰り返さない。\n"
 #: 複数来ていたらこの順に採る。**人の言葉が最優先**である（環-f-い-2）。機器が情動より
@@ -1651,8 +1665,8 @@ class InformationProcessing:
         verdict_view: str,
         recent_frame: str,
         max_tokens: int,
-        retried: bool = False,
-        original_text: str = "",
+        retries: int = 0,
+        send_back: str = "",
         say_asked: bool = False,
     ) -> None:
         """主LLM を投げる（**待たない**・環-h・段は）。
@@ -1679,8 +1693,8 @@ class InformationProcessing:
                 verdict_view=verdict_view,
                 recent_frame=recent_frame,
                 max_tokens=max_tokens,
-                retried=retried,
-                original_text=original_text,
+                retries=retries,
+                send_back=send_back,
                 say_asked=say_asked,
             )
         )
@@ -1701,8 +1715,8 @@ class InformationProcessing:
         verdict_view: str,
         recent_frame: str,
         max_tokens: int,
-        retried: bool,
-        original_text: str = "",
+        retries: int,
+        send_back: str = "",
         intent_id: "str | None" = None,
         say_asked: bool = False,
     ) -> None:
@@ -1716,20 +1730,20 @@ class InformationProcessing:
         try:
             # 発話だけに絞る理由は2つあり、**別のことである**（1つの名前へまとめない）。
             # `capped`＝連鎖上限なので、調べさせずに必ず閉じる。
-            # `retried`＝発話前の検査に差し戻された言い直し。答え直すのが基本だが、**調べもの（search_deferred）だけは
+            # `retries`＝発話前の検査に差し戻された言い直し（1 以上）。答え直すのが基本だが、**調べもの（search_deferred）だけは
             # 通す**（出-dk・2026-11-03・本人の決定ア）。検査は「調べれば分かることは search_deferred で確かめてから
             # 話す」で差し戻すのに、調べる呼び出しを捨てると「いま調べています」だけが声になった（19:14）。
             # 上限の回は連鎖を必ず閉じるため、「say で言い直して」の回は文で返したものを言い直すだけのため、say だけにする。
             # この求めで調べものを使い切った・失敗したなら通さない（窓の中は道具の一覧で外せないので、ここで外す）。
             retry_search = (
-                retried
+                retries > 0
                 and not capped
                 and not say_asked
                 and "search_deferred" not in self._req.spent_actions
                 and "search_deferred" not in self._req.failed_actions
             )
             narrow = ("say", "search_deferred") if retry_search else ("say",)
-            say_only = capped or retried or say_asked
+            say_only = capped or retries > 0 or say_asked
             # プロンプトキャッシュを使うか（出-bs 段 2）。層 3 が直近 7 日の続き方で入り切りする。使わないなら固定部分と
             # 道具の印を付けない（組を 1 本の文にすれば、どの backend も印を付けない）。
             cache_on = main_llm_cache_on()
@@ -1817,8 +1831,8 @@ class InformationProcessing:
                     effort=effort,
                     capped=capped,
                     max_tokens=max_tokens,
-                    retried=retried,
-                    original_text=original_text,
+                    retries=retries,
+                    send_back=send_back,
                     say_asked=say_asked,
                 ),
             )
@@ -3286,8 +3300,6 @@ class InformationProcessing:
                     text = ""  # 調べものと一緒の say も地の文も声にならない合いの手（出-aq 段 7）
                 else:
                     text = str(say.input.get("text", "")) if say else c.decision.result.text
-                if c.decision.retried and c.decision.original_text:
-                    said.append(c.decision.original_text)
                 if text:
                     said.append(text)
             elif (
@@ -3347,6 +3359,51 @@ class InformationProcessing:
             len(text),
         )
         return text
+
+    async def _explain_failed_check(
+        self, decision: "Decision", *, gen: "int | None", timed_out: bool = False
+    ) -> str:
+        """言い直しも発話前の検査に止まったとき、何がうまくいかなかったかを話して閉じる（2026-12-21・本人の決定）。
+
+        軽量LLM に、聞かれたことと止めた理由だけを渡して書かせる。止められた答えは運ばない（`Decision` に欄が無く、時間切れの下書きにも入らない）。
+        書けなければ決まった一言（`CHECK_FAILED_WORDS`）。この説明は検査しない（往復を閉じる）。端末の求めなら、`_speak` が
+        その端末へ返す。
+        """
+        agent, req = self._agent, self._req
+        prompt = CHECK_FAILED_PROMPT.format(
+            asked=req.request_text or req.cue or "（分からない）",
+            why=decision.send_back or "（理由は残っていない）",
+        )
+        wait = float(agent.config.timeout_answer_wait_sec)
+        text = ""
+        try:
+            from ..core.context_parts import Stance
+
+            reply = await wait_within(
+                agent._utility_backend.complete(
+                    prompt, 200, system=agent._stance_context(Stance.PAJU)
+                ),
+                wait,
+            )
+            text = str(reply or "").strip()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "event-loop うまくいかなかったことを軽量LLM が書けなかった", exc_info=True
+            )
+        if gen is not None and gen != self._request_generation:
+            logger.info(
+                "event-loop うまくいかなかったことを書いているあいだに打ち切られたので、言わない"
+            )
+            return ""
+        logger.info(
+            "event-loop うまくいかなかったことを話す（%d 字）", len(text or CHECK_FAILED_WORDS)
+        )
+        spoken, outcome = await self._speak(text or CHECK_FAILED_WORDS)
+        # 言い直しが時間切れだったなら、最終版と終了のログに時間切れと書く（項目 8）。
+        await self._finish(spoken, decision.memories, outcome, gen=gen, timed_out=timed_out)
+        return spoken
 
     async def _answer_timed_out(
         self, *, partial: str = "", decision: "Decision | None" = None
@@ -5102,7 +5159,8 @@ class InformationProcessing:
         と `gen`（この反復が属する世代）である。
 
         差し戻しも投げっぱなしなので（段は-2）、**出す反復は1つの求めで2回起きうる**。
-        1回目は検査して違反なら投げ返し、2回目（`decision.retried`）は検査せずそのまま出す。
+        どの回も検査し、違反なら `speech_check_max_retries` 回まで投げ返す。言い直しも止まったら、軽量LLM が何がうまく
+        いかなかったかを話す（`_explain_failed_check`・2026-12-21）。
         """
         agent = self._agent
         say_tc = next((tc for tc in decision.result.tool_calls if tc.name == "say"), None)
@@ -5139,11 +5197,12 @@ class InformationProcessing:
             logger.info("event-loop 打ち切られた求めの反復なので畳む（生成後）")
             return ""
 
-        # 主LLM が時間切れなら、時間切れの答えを言って閉じる（環-aw 第 1 段 項目 8）。言い直しが時間切れなら、元の答えを
-        # 言う（下の「言い直しが say を返さなかった」と同じ道）。
-        if decision.result.stop_reason == MAIN_LLM_TIMED_OUT and not (
-            decision.retried and decision.original_text
-        ):
+        # 主LLM が時間切れなら、時間切れの答えを言って閉じる（環-aw 第 1 段 項目 8）。言い直しが時間切れなら、止められた
+        # 元の答えは言わず、何がうまくいかなかったかを話す（下の「言い直しが say を返さなかった」と同じ道・2026-12-21）。
+        if decision.result.stop_reason == MAIN_LLM_TIMED_OUT and decision.retries:
+            logger.info("event-loop 言い直しが時間切れだったので、うまくいかなかったことを話す")
+            return await self._explain_failed_check(decision, gen=gen, timed_out=True)
+        if decision.result.stop_reason == MAIN_LLM_TIMED_OUT:
             logger.info("event-loop 主LLM が時間切れだったので、時間切れの答えを言って閉じる")
             return await self._answer_timed_out(
                 partial=decision.result.text or "", decision=decision
@@ -5156,7 +5215,7 @@ class InformationProcessing:
         )
         if (
             lookup_tc is None
-            and not decision.retried
+            and not decision.retries
             and not decision.say_asked
             and _is_silence_mark(mark_text or "")
         ):
@@ -5193,19 +5252,28 @@ class InformationProcessing:
             # 写真からの見立て（出-an）。**口に出すなら機械にも渡す**——調停と同じ道を通す。
             await self._apply_seen_people(say_tc.input.get("seen_people"))
             text = str(say_tc.input.get("text", "")).strip()
-            # **1回だけ**言い直させる。言い直した応答は検査しない（際限なく往復させない）。
+            # 言い直した応答も検査し、`speech_check_max_retries` 回まで言い直させる（2026-12-21・本人の決定）。上限まで止まったら
+            # 軽量LLM が何がうまくいかなかったかを話す（際限なく往復させない）。
             # 記憶の申告は Jev だけが出す（記-r・2026-10-14・本人の決定）。主LLM が `say` に申告を書いてきても使わない。
             # 検査と同じ呼び出しで聞く（`verdicts`）。検査しなかった返事は `None` で、話したあとに背景で聞く。
-            violation, verdicts = (
-                (None, None)
-                if decision.retried
-                else await self._speech_check_violation(
-                    text,
-                    decision.recent_frame,
-                    decision.memories,
-                    w_id_map=decision.w_id_map,
-                )
+            violation, verdicts = await self._speech_check_violation(
+                text,
+                decision.recent_frame,
+                decision.memories,
+                w_id_map=decision.w_id_map,
+                ask_mixed=True,  # 取り違えは主LLM の答えだけで見る（2026-12-21・見直しの指摘）
             )
+            if violation and decision.retries >= int(
+                getattr(self._agent.config, "speech_check_max_retries", 2)
+            ):
+                # 言い直しも上限まで止まった。止められた答えは話さず、何がうまくいかなかったかを話す（2026-12-21）。
+                logger.info(
+                    "event-loop 言い直し %d 回も発話前の検査に止まったので、うまくいかなかったことを話す",
+                    decision.retries,
+                )
+                return await self._explain_failed_check(
+                    replace(decision, send_back=violation), gen=gen
+                )
             if violation:
                 # 差し戻しは新しい1通で投げる。say の tool_use を含む往復をそのまま組むと、
                 # 結果を返さないまま次を送ることになり backend が受け付けない。
@@ -5240,8 +5308,8 @@ class InformationProcessing:
                     verdict_view=decision.verdict_view,
                     recent_frame=decision.recent_frame,
                     max_tokens=decision.max_tokens,
-                    retried=True,
-                    original_text=text,
+                    retries=decision.retries + 1,
+                    send_back=violation,
                 )
                 self._write_version_later()  # 投げ直したあとの版は裏で書く（出-bz-ろ）
                 return ""
@@ -5275,19 +5343,13 @@ class InformationProcessing:
                 await self._offer_deep(deep, gen=gen)
             return spoken
 
-        if decision.retried and decision.original_text:
-            # 言い直しが say を返さなかった。**元の応答で出す**（黙るよりはよい）。
-            logger.info("event-loop 言い直しが say を返さなかったので元の応答で出す")
-            spoken, outcome = await self._speak(decision.original_text)
-            # 言い直しが時間切れだったなら、最終版と終了のログに時間切れと書く（項目 8）。
-            await self._finish(
-                spoken,
-                decision.memories,
-                outcome,
-                gen=gen,
-                timed_out=decision.result.stop_reason == MAIN_LLM_TIMED_OUT,
+        if decision.retries:
+            # 言い直しが say を返さなかった。止められた元の答えは話さず、何がうまくいかなかったかを話す（2026-12-21・
+            # 本人の決定。それまでは元の答えを出していた）。
+            logger.info(
+                "event-loop 言い直しが say を返さなかったので、うまくいかなかったことを話す"
             )
-            return spoken
+            return await self._explain_failed_check(decision, gen=gen)
 
         # どちらも無ければ素テキストへフォールバック（表示はここで1回）。
         # **声にはならない**（音になるのは say() だけ）。`_finish` が `独白` として残す。
@@ -5306,11 +5368,11 @@ class InformationProcessing:
         """say の無い文が返事なら、主LLM へ 1 回だけ「say で言って」と差し戻す（出-ck・2026-10-15・本人の決定チ）。
 
         文そのものは機械が声にしない——独り言として書いた文を外に出すことになる（本人）。聞くのは声にしてよい求め
-        （会話・情動の bond・esteem）で、言い直し（`retried`）でも差し戻しの返り（`say_asked`）でもないときだけ。
+        （会話・情動の bond・esteem）で、言い直し（`retries`）でも差し戻しの返り（`say_asked`）でもないときだけ。
         差し戻したら真（呼び手は閉じずに言い直しを待つ）。言い直しは発話前の検査を通す。
         """
         req = self._req
-        if decision.retried or decision.say_asked:
+        if decision.retries or decision.say_asked:
             return False
         if req.trigger_kind != "発話" and not self._talking():
             return False
@@ -5361,6 +5423,7 @@ class InformationProcessing:
         memories: "list[Recalled]",
         *,
         w_id_map: "dict[str, str] | None" = None,
+        ask_mixed: bool = False,
     ) -> "tuple[str | None, list | None]":
         """発話の前に規則違反を見て、同じ呼び出しで記憶の申告も聞く（出-f・記-r）。`(違反の説明 | None, 申告)` を返す。
 
@@ -5416,6 +5479,10 @@ class InformationProcessing:
             on_asked=lambda *got: asked.append(got),
             ask_offer=not confirming,
             me=self._me(),
+            mixed_min=float(getattr(agent.config, "speech_check_mixed_min", 0.5)),
+            # 取り違え（2026-12-21）は主LLM の答えだけで、確認待ちでないときに聞く。合間のひとこと・途中の報告・確認の
+            # 問い返しでは線を確かめていない（見直しの指摘）。
+            ask_mixed=ask_mixed and not confirming,
         )
         if asked:
             self._record_speech_check(*asked[0], violation=violation)

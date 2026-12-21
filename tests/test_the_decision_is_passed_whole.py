@@ -32,9 +32,11 @@ def test_the_decision_carries_everything_the_action_needs():
         "system",
         "effort",
         "capped",
-        "retried",
-        "original_text",
+        "retries",
+        "send_back",
     } <= fields
+    # 止められた答えは器に載せない（声にも時間切れの下書きにも入らない・2026-12-21）。
+    assert "original_text" not in fields
 
 
 def test_the_iteration_hands_the_decision_over_without_unpacking():

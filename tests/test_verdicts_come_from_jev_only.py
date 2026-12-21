@@ -160,7 +160,7 @@ def _oif(a):
     a._oif.write = AsyncMock(return_value="ver-1")
 
 
-def _run_with_map(ip, result, *, memories=None, retried=False, w_map=None):
+def _run_with_map(ip, result, *, memories=None, retries=0, w_map=None):
     from familiar_agent.loop.event_loop import Decision
 
     return asyncio.run(
@@ -174,8 +174,7 @@ def _run_with_map(ip, result, *, memories=None, retried=False, w_map=None):
                 system=("安定", "可変"),
                 effort="high",
                 capped=False,
-                retried=retried,
-                original_text="",
+                retries=retries,
             ),
             utterance="こんばんは",
             gen=0,
@@ -186,11 +185,14 @@ def _run_with_map(ip, result, *, memories=None, retried=False, w_map=None):
 # ── 検査で聞かなかった返事は、背景で聞く ───────────────────────────────────────────
 
 
-def test_a_retried_reply_is_declared_in_the_background():
+def test_a_retry_reply_is_declared_in_the_background():
     ip, _a = _ip()
     ip._declare_light_memory_use = MagicMock()
-    _run_with_map(ip, _say("直した"), retried=True)
-    ip._speech_check_violation.assert_not_called()
+    ip._speech_check_violation = AsyncMock(
+        return_value=(None, None)
+    )  # 言い直しも検査する（2026-12-21）
+    _run_with_map(ip, _say("直した"), retries=1)
+    ip._speech_check_violation.assert_awaited()
     kw = ip._declare_light_memory_use.call_args.kwargs
     assert kw["w_id_map"] == {"abcdef123456": "m-full"}
     assert kw["verdict_view"] == "__self__"

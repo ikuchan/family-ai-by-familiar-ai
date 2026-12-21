@@ -53,7 +53,7 @@ def test_the_loop_recovers_and_logs(caplog) -> None:
                 w_id_map={},
                 verdict_view="__self__",
                 recent_frame="",
-                retried=False,
+                retries=0,
                 max_tokens=500,
             )
         item = ip._triggers.get_nowait()

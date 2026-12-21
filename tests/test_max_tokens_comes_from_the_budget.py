@@ -31,7 +31,7 @@ def _run(max_tokens: int, stop_reason: str, caplog):
                 w_id_map={},
                 verdict_view="__self__",
                 recent_frame="",
-                retried=False,
+                retries=0,
                 max_tokens=max_tokens,
             )
         await ip.close()

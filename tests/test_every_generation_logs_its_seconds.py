@@ -53,7 +53,7 @@ def test_the_main_llm_logs_seconds_and_what_came_back(caplog) -> None:
                 verdict_view="__self__",
                 recent_frame="",
                 max_tokens=1024,
-                retried=False,
+                retries=0,
             )
         await ip.close()
 

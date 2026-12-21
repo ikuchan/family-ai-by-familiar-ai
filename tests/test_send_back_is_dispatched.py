@@ -9,7 +9,7 @@
 
 投げっぱなしにすると、**出す反復が2回起きる**。
 
-| 出す反復 | `retried` | やること |
+| 出す反復 | `retries` | やること |
 |---|---|---|
 | 1回目 | False | say を拾う → 申告 → 発話前の検査 → **違反なら投げて閉じない** |
 | 2回目 | True | **検査しない**（1回だけ）→ 話して閉じる |
@@ -63,7 +63,7 @@ def _say(text="そこに本があるね", **extra):
     )
 
 
-def _run(ip, result, *, retried=False, original_text="", gen=0):
+def _run(ip, result, *, retries=0, gen=0):
     return asyncio.run(
         ip._act_on_decision(
             Decision(
@@ -75,8 +75,7 @@ def _run(ip, result, *, retried=False, original_text="", gen=0):
                 system=("安定", "可変"),
                 effort="high",
                 capped=False,
-                retried=retried,
-                original_text=original_text,
+                retries=retries,
             ),
             utterance="そこに何がある？",
             gen=gen,
@@ -108,13 +107,13 @@ def test_the_send_back_does_not_wait_for_the_main_llm():
 # ── 2. 何を運ぶか ──────────────────────────────────────────────────────────
 
 
-def test_the_send_back_carries_the_flag_and_the_original_answer():
+def test_the_send_back_carries_the_count_and_the_reason_but_not_the_stopped_answer():
     ip, _a = _ip()
     ip._speech_check_violation = AsyncMock(return_value=(_VIOLATION, []))
     _run(ip, _say("そこに本があるね"))
     kw = ip._dispatch_main_llm.call_args.kwargs
-    assert kw["retried"] is True
-    assert kw["original_text"] == "そこに本があるね"
+    assert kw["retries"] == 1
+    assert kw["send_back"] == _VIOLATION and "original_text" not in kw
 
 
 def test_the_send_back_message_names_the_violation():
@@ -157,26 +156,28 @@ def test_the_send_back_writes_a_version():
 # ── 3. 言い直しは検査しない（1回だけ）──────────────────────────────────────
 
 
-def test_the_reworded_answer_is_not_checked_again():
+def test_the_reworded_answer_is_checked_again():
+    """言い直しも検査する（2026-12-21・本人の決定。それまでは検査しなかった）。通れば話す。"""
     ip, _a = _ip()
-    _run(ip, _say("直した"), retried=True, original_text="そこに本があるね")
-    ip._speech_check_violation.assert_not_awaited()
+    _run(ip, _say("直した"), retries=1)
+    ip._speech_check_violation.assert_awaited()
     ip._speak.assert_awaited_once_with("直した")
 
 
-# ── 4. 言い直しが say を返さなかったら元の応答で出す ────────────────────────
+# ── 4. 言い直しが say を返さなかったら、止められた元の答えは話さず、うまくいかなかったことを話す ──
 
 
-def test_a_reworded_answer_without_say_falls_back_to_the_original():
+def test_a_reworded_answer_without_say_does_not_speak_the_stopped_answer():
+    """2026-12-21・本人の決定。それまでは元の応答で出していた。"""
     ip, _a = _ip()
+    ip._explain_failed_check = AsyncMock(return_value="説明")
     _run(
         ip,
         TurnResult(stop_reason="end_turn", text="うまく言えない", tool_calls=[]),
-        retried=True,
-        original_text="そこに本があるね",
+        retries=1,
     )
-    ip._speak.assert_awaited_once_with("そこに本があるね")
-    ip._finish.assert_awaited_once()
+    ip._explain_failed_check.assert_awaited_once()
+    ip._speak.assert_not_awaited()
 
 
 # ── 5. 言い直しに渡す道具は say だけ ───────────────────────────────────────
@@ -188,7 +189,7 @@ def test_the_reword_is_given_only_say():
     上限（`capped`）と同じ結論になるが、**理由が違う**ので1つの名前へまとめない。
     """
     src = inspect.getsource(InformationProcessing._run_main_llm)
-    assert "capped or retried" in src
+    assert "capped or retries > 0" in src
 
 
 # ── 6. 言い直しも「考えた回数」に数える ───────────────────────────────────
@@ -211,6 +212,6 @@ def test_the_send_back_goes_through_the_same_door():
 def test_a_reword_of_an_aborted_request_is_dropped():
     ip, _a = _ip()
     ip._request_generation = 3  # 待っているあいだに話しかけられた
-    assert _run(ip, _say("直した"), retried=True, original_text="元の文", gen=1) == ""
+    assert _run(ip, _say("直した"), retries=1, gen=1) == ""
     ip._speak.assert_not_awaited()
     ip._finish.assert_not_awaited()

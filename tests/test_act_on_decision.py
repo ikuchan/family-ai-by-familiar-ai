@@ -46,7 +46,7 @@ def _turn(*calls: ToolCall, text: str = "") -> TurnResult:
     return TurnResult(stop_reason="tool_use", text=text, tool_calls=list(calls))
 
 
-def _run(ip, result, *, gen=0, memories=None, capped=False, retried=False, original_text=""):
+def _run(ip, result, *, gen=0, memories=None, capped=False, retries=0):
     """**器のまま渡す**（に-5-い）。呼び口でばらさない。"""
     return asyncio.run(
         ip._act_on_decision(
@@ -59,8 +59,7 @@ def _run(ip, result, *, gen=0, memories=None, capped=False, retried=False, origi
                 system=("安定", "可変"),
                 effort="high",
                 capped=capped,
-                retried=retried,
-                original_text=original_text,
+                retries=retries,
             ),
             utterance="こんばんは",
             gen=gen,
@@ -146,12 +145,12 @@ def test_a_violation_sends_it_back_once():
     ip._speak.assert_not_awaited()
 
 
-def test_the_reworded_answer_is_spoken_without_another_check():
-    """言い直しの返りは検査せずそのまま出す（1回だけ）。"""
+def test_the_reworded_answer_is_checked_and_spoken():
+    """言い直しの返りも検査し、通ればそのまま出す（2026-12-21・本人の決定。それまでは検査しなかった）。"""
     ip, _a = _ip()
     ip._speak = AsyncMock(return_value=("直した", "発話"))
-    assert _run(ip, _turn(ToolCall("t", "say", {"text": "直した"})), retried=True) == "直した"
-    ip._speech_check_violation.assert_not_awaited()
+    assert _run(ip, _turn(ToolCall("t", "say", {"text": "直した"})), retries=1) == "直した"
+    ip._speech_check_violation.assert_awaited()
 
 
 # ── 切り出せていること ──────────────────────────────────────────────────────

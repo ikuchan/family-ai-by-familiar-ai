@@ -379,7 +379,7 @@ def _main_llm(ip):
         verdict_view="",
         recent_frame="",
         max_tokens=100,
-        retried=False,
+        retries=0,
     )
 
 

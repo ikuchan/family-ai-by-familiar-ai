@@ -81,7 +81,7 @@ def _bare(text: str = _BARE) -> TurnResult:
     return TurnResult(stop_reason="end_turn", text=text, tool_calls=[])
 
 
-def _act(ip, result, *, kind="発話", axis="", retried=False, say_asked=False):
+def _act(ip, result, *, kind="発話", axis="", retries=0, say_asked=False):
     ip._req.trigger_kind = kind
     ip._req.fired_axis = axis
     return asyncio.run(
@@ -95,7 +95,7 @@ def _act(ip, result, *, kind="発話", axis="", retried=False, say_asked=False):
                 system=("安定", "可変"),
                 effort="low",
                 capped=False,
-                retried=retried,
+                retries=retries,
                 say_asked=say_asked,
             ),
             utterance="プレミアリーグの1位は？",
@@ -116,7 +116,7 @@ def test_a_bare_reply_is_sent_back_once_to_say_it():
     assert _act(ip, _bare()) == ""
     ip._dispatch_main_llm.assert_called_once()
     kw = ip._dispatch_main_llm.call_args.kwargs
-    assert kw["say_asked"] is True and kw.get("retried", False) is False
+    assert kw["say_asked"] is True and kw.get("retries", 0) == 0
     sent = kw["messages"][0]["content"]
     assert "say()" in sent and _BARE in sent
     ip._speak.assert_not_awaited()  # 文そのものは声にしない
@@ -136,7 +136,6 @@ def test_a_monologue_closes_in_silence_as_before():
     [
         {"kind": "情動", "axis": "safety"},  # どのみち声にしない軸
         {"say_asked": True},  # 差し戻しの返りも文だけ
-        {"retried": True},  # 発話前の検査の言い直しの返り
     ],
 )
 def test_no_question_where_it_cannot_or_must_not_be_sent_back(kw):
@@ -147,6 +146,16 @@ def test_no_question_where_it_cannot_or_must_not_be_sent_back(kw):
     ip._dispatch_main_llm.assert_not_called()
     ip._speak.assert_not_awaited()
     assert ip._finish.await_args.args[2] == "沈黙"
+
+
+def test_a_retry_with_bare_text_is_not_sent_back_but_explained():
+    """発話前の検査の言い直しの返りが文だけなら、say で言い直させず、うまくいかなかったことを話す（2026-12-21）。"""
+    ip, a = _with_jev("reply")
+    ip._explain_failed_check = AsyncMock(return_value="説明")
+    _act(ip, _bare(), retries=1)
+    a._jev.ask.assert_not_awaited()
+    ip._dispatch_main_llm.assert_not_called()
+    ip._explain_failed_check.assert_awaited_once()
 
 
 def test_a_talking_affect_is_asked_too():
@@ -170,7 +179,7 @@ def test_the_sent_back_call_offers_only_say():
     from familiar_agent.loop import event_loop
 
     src = __import__("inspect").getsource(event_loop.InformationProcessing._run_main_llm)
-    assert "capped or retried or say_asked" in src
+    assert "capped or retries > 0 or say_asked" in src
 
 
 def test_the_sent_back_is_logged_without_the_text(caplog):

@@ -317,7 +317,7 @@ def test_a_main_llm_failure_is_not_marked():
     assert result.stop_reason != el.MAIN_LLM_TIMED_OUT
 
 
-def _decision(result, *, retried=False, original_text=""):
+def _decision(result, *, retries=0):
     return Decision(
         result=result,
         memories=[],
@@ -327,8 +327,7 @@ def _decision(result, *, retried=False, original_text=""):
         system=("安定", "可変"),
         effort="high",
         capped=False,
-        retried=retried,
-        original_text=original_text,
+        retries=retries,
     )
 
 
@@ -350,19 +349,18 @@ def test_an_empty_decision_still_closes_silently():
     ip._answer_timed_out.assert_not_awaited()
 
 
-def test_a_timed_out_retry_says_the_first_answer():
-    """言い直しが時間切れなら、元の答えを言う（いままでの「言い直しが say を返さなかった」と同じ）。"""
+def test_a_timed_out_retry_does_not_say_the_stopped_answer():
+    """言い直しが時間切れなら、止められた元の答えは言わず、何がうまくいかなかったかを話す（2026-12-21・本人の決定）。"""
     a, ip = _ip()
     ip._answer_timed_out = AsyncMock(return_value="答え")  # type: ignore[method-assign]
     ip._finish = AsyncMock()  # type: ignore[method-assign]
     d = _decision(
         TurnResult(stop_reason=el.MAIN_LLM_TIMED_OUT, text=""),
-        retried=True,
-        original_text="元の答え",
+        retries=1,
     )
     asyncio.run(ip._act_on_decision(d, utterance="明日の天気は？", gen=0))
     ip._answer_timed_out.assert_not_awaited()
-    assert ip._dif.speak.await_args.args[0] == "元の答え"
+    assert ip._dif.speak.await_args.args[0] != "元の答え"
 
 
 # ── 録音の口 ───────────────────────────────────────────────────────────────────
@@ -471,8 +469,9 @@ def test_what_was_seen_is_a_draft_not_the_pointer():
     assert "机と椅子" in prompt and "作業状態の" not in prompt
 
 
-def test_an_unread_retry_gives_its_first_answer_and_lookup_words_are_not_drafts():
-    """まだ取り込んでいない返りが言い直しなら元の答えも使う。調べものと一緒の say（声にならない合いの手）は使わない。"""
+def test_an_unread_retry_gives_no_stopped_answer_and_lookup_words_are_not_drafts():
+    """まだ取り込んでいない返りが言い直しでも、止められた答えは下書きに使わない（器に無い・2026-12-21）。調べものと一緒の
+    say（声にならない合いの手）も使わない。"""
     from familiar_agent.backends import ToolCall
 
     a, ip = _ip()
@@ -482,8 +481,7 @@ def test_an_unread_retry_gives_its_first_answer_and_lookup_words_are_not_drafts(
     ]
     retry = _decision(
         TurnResult(stop_reason="tool_use", text="", tool_calls=[]),
-        retried=True,
-        original_text="元の答え",
+        retries=1,
     )
     filler = _decision(
         TurnResult(
@@ -501,7 +499,6 @@ def test_an_unread_retry_gives_its_first_answer_and_lookup_words_are_not_drafts(
     ]
     _answer(ip)
     prompt = _prompt(a)
-    assert "元の答え" in prompt
     assert "ちょっと調べるね" not in prompt
 
 
@@ -686,8 +683,7 @@ def test_a_timed_out_retry_is_written_as_timed_out():
     a, ip = _ip()
     d = _decision(
         TurnResult(stop_reason=el.MAIN_LLM_TIMED_OUT, text=""),
-        retried=True,
-        original_text="元の答え",
+        retries=1,
     )
 
     async def go():
@@ -696,7 +692,7 @@ def test_a_timed_out_retry_is_written_as_timed_out():
         await ip.close()
 
     asyncio.run(go())
-    assert "時間切れになり、「元の答え」と答えた" in _finals(a)[0]
+    assert "時間切れになり" in _finals(a)[0] and "元の答え" not in _finals(a)[0]
 
 
 def test_the_credit_notice_still_does_not_wait_for_the_cue(tmp_path):

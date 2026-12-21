@@ -405,7 +405,15 @@ def offered(answer: Any, min_conf: float) -> bool:
 
 
 async def judge_speech(
-    client, *, response: str, recent: str, facts: str, rules: "dict[str, str]", min_conf: float
+    client,
+    *,
+    response: str,
+    recent: str,
+    facts: str,
+    rules: "dict[str, str]",
+    min_conf: float,
+    mixed_min: float = 0.5,
+    ask_mixed: bool = False,
 ) -> "str | None":
     """返事が決まりを破っていないか（発話前の検査・§2.2.3）。破っていれば差し戻しの文、無ければ None。
 
@@ -419,6 +427,8 @@ async def judge_speech(
         rules=rules,
         rows={},
         min_conf=min_conf,
+        mixed_min=mixed_min,
+        ask_mixed=ask_mixed,
     )
     return violation
 
@@ -435,6 +445,8 @@ async def judge_speech_and_verdicts(
     on_asked: "Callable[[str, dict, Any], None] | None" = None,
     ask_offer: bool = False,
     me: str | None = None,
+    mixed_min: float = 0.5,
+    ask_mixed: bool = False,
 ) -> "tuple[str | None, list]":
     """発話前の検査と、記憶の申告を **1 回の呼び出しで** 聞く（記-r・2026-10-14・本人の決定）。
 
@@ -473,6 +485,9 @@ async def judge_speech_and_verdicts(
         questions["broken"] = choice(
             "この返事が破っている決まりはどれか（事実に書かれていないことは推測しない）", criteria
         )
+        # 取り違え（2026-12-21・本人の決定）。決まりの問いは数字が事実にあれば通すので、別の行の数字を言っても止まらなかった。
+        if ask_mixed:
+            questions["mixed"] = noul(MIXED_QUESTION)
     questions.update(_verdict_questions(rows))
     if ask_offer:
         questions["offer"] = OFFER_QUESTION
@@ -486,10 +501,28 @@ async def judge_speech_and_verdicts(
         logger.info("Jev 判定 記憶の申告（検査と一緒）：%d／%d 件", len(verdicts), len(rows))
     pick = picked(answer, "broken", min_conf)
     if not pick or pick == "ok" or pick not in rules:
+        mixed = _noul_of(answer, "mixed") if ask_mixed and getattr(answer, "ok", False) else None
+        if mixed is not None and mixed >= mixed_min:
+            logger.info("Jev 判定 発話前の検査：取り違え はい %.2f（境目 %.2f）", mixed, mixed_min)
+            return MIXED_SEND_BACK, verdicts
         logger.info("Jev 判定 発話前の検査：破っていない")
         return None, verdicts
     logger.info("Jev 判定 発話前の検査：%s", pick)
     return f"決まり {pick}：{rules[pick]}", verdicts
+
+
+#: 取り違えの問い（2026-12-21・本人の決定）。12 月の検査の記録で試し、12/21 の言い直しを 0.68〜0.71、12/17 以降に通した
+#: 7 件を 0.57 以下に置いた。主LLM の答えを話す前だけ・確認待ちでないときだけ聞く（`ask_mixed`）。
+MIXED_QUESTION = (
+    "この返事は、事実の中にある別のもの（表の別の行、別の人やチーム、別の日）の数字や名前を、"
+    "相手が聞いたものの答えとして言っているか（事実の中で、聞かれたものについて書かれていない数字や名前を、"
+    "聞かれたものの答えとして言っていれば、はい）"
+)
+#: 取り違えで止めたときの差し戻しの文。言い直しの指示に載る。
+MIXED_SEND_BACK = (
+    "取り違え：事実の中にある別のもの（表の別の行、別の人やチーム、別の日）の数字や名前を、"
+    "聞かれたものの答えとして言っている。聞かれたものについて書かれた事実だけを使い、無ければ分からないと言う"
+)
 
 
 #: W の中で id を持つ行（`id:<12桁>`）。

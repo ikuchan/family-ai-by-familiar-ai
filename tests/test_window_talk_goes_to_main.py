@@ -153,7 +153,7 @@ def test_the_loop_puts_the_window_lines_into_the_main_system():
     assert tuple(system[1:-1]) == blocks
 
 
-def _run(ip, monkeypatch, *, calls, capped=False, retried=False, **kw):
+def _run(ip, monkeypatch, *, calls, capped=False, retries=0, **kw):
     from familiar_agent.loop import event_loop
 
     monkeypatch.setattr(event_loop, "main_llm_cache_on", lambda: True)
@@ -174,7 +174,7 @@ def _run(ip, monkeypatch, *, calls, capped=False, retried=False, **kw):
             verdict_view="",
             recent_frame="",
             max_tokens=100,
-            retried=retried,
+            retries=retries,
             **kw,
         )
     )
@@ -187,7 +187,7 @@ def _names(tools):
     return [t["name"] for t in tools]
 
 
-@pytest.mark.parametrize("kw", [{"capped": True}, {"retried": True}, {"say_asked": True}])
+@pytest.mark.parametrize("kw", [{"capped": True}, {"retries": 1}, {"say_asked": True}])
 def test_a_say_only_round_in_the_window_keeps_the_tool_list(monkeypatch, kw):
     ip = _ip_in_window()
     from familiar_agent.loop.actions import _FULL_ACTIONS
@@ -201,7 +201,7 @@ def test_a_say_only_round_in_the_window_keeps_the_tool_list(monkeypatch, kw):
     # 毎回変わる部分で伝える（言い直しの回は RETRY_NOTE・それ以外は SAY_ONLY_NOTE・出-dk）
     from familiar_agent.loop.event_loop import RETRY_NOTE, SAY_ONLY_NOTE
 
-    want, other = (RETRY_NOTE, SAY_ONLY_NOTE) if kw.get("retried") else (SAY_ONLY_NOTE, RETRY_NOTE)
+    want, other = (RETRY_NOTE, SAY_ONLY_NOTE) if kw.get("retries") else (SAY_ONLY_NOTE, RETRY_NOTE)
     assert want in sent["system"][-1] and other not in sent["system"][-1]
     assert [tc.name for tc in decided.result.tool_calls] == ["say"]  # say 以外は捨てる
 
@@ -213,7 +213,7 @@ def test_a_say_only_round_outside_the_window_still_narrows_the_tools(monkeypatch
 
     ip = InformationProcessing(_agent(stream_returns=[]))
     say = ToolCall(id="s", name="say", input={"text": "ごりら"})
-    sent, _decided = _run(ip, monkeypatch, calls=[say], retried=True)
+    sent, _decided = _run(ip, monkeypatch, calls=[say], retries=1)
     assert _names(sent["tools"]) == ["say", "search_deferred"]
     assert "say だけ" not in system_text(sent["system"])
 
@@ -315,7 +315,7 @@ def test_when_only_other_tools_were_called_it_asks_again_with_say_only(monkeypat
     asyncio.run(
         ip._run_main_llm(
             index=1, messages=[], system=("安定", HEAD, L1, "可変"), effort=None, capped=False,
-            memories=[], w_id_map={}, verdict_view="", recent_frame="", max_tokens=100, retried=True,
+            memories=[], w_id_map={}, verdict_view="", recent_frame="", max_tokens=100, retries=1,
         )
     )  # fmt: skip
     calls = ip._agent.backend.stream_turn.await_args_list
@@ -337,7 +337,7 @@ def test_with_the_cache_off_a_say_only_round_still_narrows_the_tools(monkeypatch
     asyncio.run(
         ip._run_main_llm(
             index=1, messages=[], system=("安定", HEAD, L1, "可変"), effort=None, capped=False,
-            memories=[], w_id_map={}, verdict_view="", recent_frame="", max_tokens=100, retried=True,
+            memories=[], w_id_map={}, verdict_view="", recent_frame="", max_tokens=100, retries=1,
         )
     )  # fmt: skip
     sent = ip._agent.backend.stream_turn.await_args.kwargs
@@ -392,7 +392,7 @@ def test_a_backend_that_joins_the_system_still_narrows_the_tools(monkeypatch):
 
     monkeypatch.setattr(event_loop, "_caches_window", lambda backend: False)
     say = ToolCall(id="s", name="say", input={"text": "ごりら"})
-    sent, _decided = _run(_ip_in_window(), monkeypatch, calls=[say], retried=True)
+    sent, _decided = _run(_ip_in_window(), monkeypatch, calls=[say], retries=1)
     assert _names(sent["tools"]) == ["say", "search_deferred"]  # 言い直しの回は調べものも（出-dk）
 
 

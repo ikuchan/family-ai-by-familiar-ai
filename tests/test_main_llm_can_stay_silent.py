@@ -95,7 +95,7 @@ def test_a_retry_does_not_stay_silent_on_the_mark():
     _act(ip, _bare("（黙る）"), say_asked=True)
     assert ip._finish.await_args.args[2] == "沈黙"  # 差し戻しの返りの文は、いまどおり沈黙で閉じる
     ip2, a2 = _with_jev("reply")
-    _act(ip2, _bare("（黙る）"), retried=True)
+    _act(ip2, _bare("（黙る）"), retries=1)
     a2._jev.ask.assert_not_awaited()
 
 

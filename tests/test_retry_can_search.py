@@ -41,13 +41,13 @@ def _outside():
 
 
 def test_a_retry_in_the_window_keeps_the_search(monkeypatch):
-    _sent, decided = _run(_ip_in_window(), monkeypatch, calls=[SEARCH, SAY], retried=True)
+    _sent, decided = _run(_ip_in_window(), monkeypatch, calls=[SEARCH, SAY], retries=1)
     assert [tc.name for tc in decided.result.tool_calls] == ["search_deferred", "say"]
 
 
 def test_a_retry_still_drops_other_tools(monkeypatch):
     """**反証の側**：言い直しでも、思い出しなどほかの道具は捨てる。"""
-    _sent, decided = _run(_ip_in_window(), monkeypatch, calls=[RECALL, SAY], retried=True)
+    _sent, decided = _run(_ip_in_window(), monkeypatch, calls=[RECALL, SAY], retries=1)
     assert [tc.name for tc in decided.result.tool_calls] == ["say"]
 
 
@@ -57,8 +57,8 @@ def test_a_retry_still_drops_other_tools(monkeypatch):
         {"capped": True},
         {"say_asked": True},
         # 上限の回の言い直しも、調べものは捨てる（連鎖を必ず閉じる）
-        {"capped": True, "retried": True},
-        {"say_asked": True, "retried": True},
+        {"capped": True, "retries": 1},
+        {"say_asked": True, "retries": 1},
     ],
 )
 def test_capped_and_say_asked_rounds_still_drop_the_search(monkeypatch, kw):
@@ -71,7 +71,7 @@ def test_capped_and_say_asked_rounds_still_drop_the_search(monkeypatch, kw):
 
 
 def test_a_retry_outside_the_window_gets_the_search_tool(monkeypatch):
-    sent, _decided = _run(_outside(), monkeypatch, calls=[SAY], retried=True)
+    sent, _decided = _run(_outside(), monkeypatch, calls=[SAY], retries=1)
     assert _names(sent["tools"]) == ["say", "search_deferred"]
 
 
@@ -87,7 +87,7 @@ def test_a_capped_round_outside_the_window_gets_only_say(monkeypatch):
 def test_a_retry_in_the_window_is_told_it_may_search(monkeypatch):
     from familiar_agent.loop.event_loop import RETRY_NOTE
 
-    sent, _decided = _run(_ip_in_window(), monkeypatch, calls=[SAY], retried=True)
+    sent, _decided = _run(_ip_in_window(), monkeypatch, calls=[SAY], retries=1)
     assert RETRY_NOTE in sent["system"][-1]
     assert "say だけを使う" not in sent["system"][-1]
     assert "search_deferred" in RETRY_NOTE
@@ -105,9 +105,9 @@ def test_a_capped_round_in_the_window_keeps_the_say_only_note(monkeypatch):
 # ── 4. 出す反復：言い直しの調べものを投げ、say は声にしない ───────────
 
 
-def test_a_retried_search_is_thrown_and_the_say_is_not_spoken():
+def test_a_retry_search_is_thrown_and_the_say_is_not_spoken():
     ip, _a = _act_ip()
-    out = _act_run(ip, _turn(SEARCH, SAY), retried=True)
+    out = _act_run(ip, _turn(SEARCH, SAY), retries=1)
     assert out == ""
     ip._start_lookup.assert_called_once()
     assert ip._start_lookup.call_args.kwargs.get("action") == "search_deferred"
@@ -135,7 +135,7 @@ def test_a_retry_after_a_say_asked_round_has_only_the_retry_note(monkeypatch):
     asyncio.run(
         ip._run_main_llm(
             index=1, messages=[], system=system, effort=None, capped=False,
-            memories=[], w_id_map={}, verdict_view="", recent_frame="", max_tokens=100, retried=True,
+            memories=[], w_id_map={}, verdict_view="", recent_frame="", max_tokens=100, retries=1,
         )
     )  # fmt: skip
     last = ip._agent.backend.stream_turn.await_args.kwargs["system"][-1]
@@ -149,7 +149,7 @@ def test_a_retry_does_not_search_when_searching_is_spent_or_failed(monkeypatch, 
 
     ip = _ip_in_window()
     getattr(ip._req, box).add("search_deferred")
-    sent, decided = _run(ip, monkeypatch, calls=[SEARCH, SAY], retried=True)
+    sent, decided = _run(ip, monkeypatch, calls=[SEARCH, SAY], retries=1)
     assert [tc.name for tc in decided.result.tool_calls] == ["say"]
     assert SAY_ONLY_NOTE in sent["system"][-1] and RETRY_NOTE not in sent["system"][-1]
 
@@ -157,5 +157,5 @@ def test_a_retry_does_not_search_when_searching_is_spent_or_failed(monkeypatch, 
 def test_a_retry_outside_the_window_is_told_it_may_search(monkeypatch):
     from familiar_agent.loop.event_loop import RETRY_NOTE
 
-    sent, _decided = _run(_outside(), monkeypatch, calls=[SAY], retried=True)
+    sent, _decided = _run(_outside(), monkeypatch, calls=[SAY], retries=1)
     assert RETRY_NOTE in system_text(sent["system"])
