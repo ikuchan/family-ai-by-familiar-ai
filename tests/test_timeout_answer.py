@@ -729,3 +729,41 @@ def test_nothing_said_on_the_way_keeps_the_old_shape():
     a, ip = _ip()
     _answer(ip)
     assert "[もう言ったこと]" not in _prompt(a)
+
+
+def test_an_unread_retry_answer_is_not_a_draft():
+    """まだ取り込んでいない言い直しの返りの答えは、下書きに使わない（出-es 第 12 段・見直しの指摘 43）。
+
+    言い直しは、発話前の検査に止められた答えから出た返りで、まだ検査していない。同じ取り違えを含みうるので、時間切れの
+    答えの材料にしない。言い直しでない返りの答えは、これまでどおり使う（決定ム）。
+    """
+    from familiar_agent.backends import ToolCall
+
+    a, ip = _ip()
+    ip._req.lookups = [
+        Lookup(index=1, action="主LLM", query="主LLM1", generation=0),
+        Lookup(index=2, action="主LLM", query="主LLM2", generation=0),
+    ]
+    retry = _decision(
+        TurnResult(
+            stop_reason="tool_use",
+            text="",
+            tool_calls=[ToolCall("s", "say", {"text": "言い直しの答え"})],
+        ),
+        retries=1,
+    )
+    first = _decision(
+        TurnResult(
+            stop_reason="tool_use",
+            text="",
+            tool_calls=[ToolCall("s", "say", {"text": "ふつうの答え"})],
+        )
+    )
+    ip._drained_completions += [
+        Trigger(kind="決定", query="主LLM1", decision=retry),
+        Trigger(kind="決定", query="主LLM2", decision=first),
+    ]
+    _answer(ip)
+    prompt = _prompt(a)
+    assert "言い直しの答え" not in prompt
+    assert "ふつうの答え" in prompt

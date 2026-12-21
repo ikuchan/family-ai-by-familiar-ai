@@ -194,9 +194,20 @@ def _stat(entry: dict, key: str) -> int:
     return 0
 
 
+#: 聞かれた名前のチームが表に無いときに足す行（出-es 第 12 段）。上位の行だけが返ると、主LLM が聞かれたチームの順位を
+#: 上位の行から言ってしまった（2026-12-21 の取り違え）。主LLM が読む道具の返りにだけ入り、家族には直接聞こえない。
+TEAM_NOT_IN_TABLE = (
+    "- 「{team}」に当たるチームはこの表に無い（このチームの順位は、この表からは言えない）"
+)
+
+
 def standing_lines(data: "dict[str, Any]", *, top: int, team: str = "") -> "list[str]":
-    """順位表の上から `top` チームと、名前を渡されたらそのチームの行。組が複数あれば組ごとに並べる。"""
+    """順位表の上から `top` チームと、名前を渡されたらそのチームの行。組が複数あれば組ごとに並べる。
+
+    名前を渡されて、どの組にも当たる行が無ければ、そう 1 行足す（`TEAM_NOT_IN_TABLE`）。
+    """
     want = (team or "").strip().lower()
+    found = False
     out: list[str] = []
     children = list(data.get("children") or [])
     for child in children:
@@ -208,6 +219,7 @@ def standing_lines(data: "dict[str, Any]", *, top: int, team: str = "") -> "list
         entries = sorted(entries, key=lambda e: _stat(e, "rank") or 999)
         for i, e in enumerate(entries):
             mine = bool(want) and want in _names(e)
+            found = found or mine
             if i >= top and not mine:
                 continue
             out.append(
@@ -215,6 +227,8 @@ def standing_lines(data: "dict[str, Any]", *, top: int, team: str = "") -> "list
                 f"（{_stat(e, 'gamesPlayed')} 試合 {_stat(e, 'wins')} 勝 {_stat(e, 'ties')} 分 "
                 f"{_stat(e, 'losses')} 敗）"
             )
+    if want and not found:
+        out.append(TEAM_NOT_IN_TABLE.format(team=team.strip()))
     return out
 
 

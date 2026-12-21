@@ -205,7 +205,7 @@ PipeWire と確かめた）。
   `main.py`）。spotifyd の環境も同じ関数で作る（`local_audio_env`）。
 - **声の出口は PipeWire 側の Yamaha**：名前に `YVC-300` を含む機器のうち、PulseAudio（PipeWire）のもの
   （`alsa_output.usb-Yamaha_Corporation_Yamaha_YVC-300-00.mono-fallback`）を先に選ぶ。無ければいまどおり `hw:1,0`
-  （`tools/tts._resolve_output_device`）。音楽と声は PipeWire が混ぜる。マイクはいまどおり `hw:1,0` を直に開く。
+  （`tools/tts._resolve_output_device`）。音楽と声は PipeWire が混ぜる。マイクは PipeWire の入力の口を `pw-record` で読む（無ければ `sounddevice` の直接の道・`音声入力からGUIへの経路`）。
 - **減音のログ**：話すあいだ音楽の音量（spotifyd 自身の音量・MPRIS）を 1/4 にするのは段 2 からある。下げたとき・戻した
   ときに 1 行ずつ残すようにした（「音楽：話すあいだ音量を下げた（0.50 → 0.12）」「音楽：音量を戻した（0.50）」）。
 - **声は `pw-play` で鳴らす**（段 4）：段 2 で声を PortAudio の PulseAudio の口から出したところ、20:34:33 の「少々お待ち

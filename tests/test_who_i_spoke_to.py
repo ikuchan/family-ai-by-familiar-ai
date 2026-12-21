@@ -113,3 +113,30 @@ def test_a_record_without_any_face_is_absent():
 
 def test_nothing_in_nothing_out():
     assert _store().voices_of([]) == {}
+
+
+def test_the_speaker_is_named_by_the_first_alias_too():
+    """話した人の名前も、相手と同じく呼び方の先頭で返す（出-es 第 12 段・見直しの指摘 19）。
+
+    一覧のまま返すと、W の行が `パパ、いちろう、いっちゃんさん：…` になった。
+    """
+    pid = _person("いちろう", "パパ、いちろう、いっちゃんさん")
+    obs_id = str(uuid.uuid4())
+    conn = _conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO observations (id, content, timestamp, direction, emotion) "
+                "VALUES (%s,%s,now(),%s,%s)",
+                (obs_id, "ただいま", "会話", "neutral"),
+            )
+            cur.execute(
+                "INSERT INTO situated_memories "
+                "(id, obs_id, person_id, vector, relation_key, content) "
+                "VALUES (%s,%s,%s,%s::vector,%s,%s)",
+                (str(uuid.uuid4()), obs_id, pid, _vec_sql(), "actor", "ただいま"),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    assert _store().voices_of([obs_id]) == {obs_id: ("パパ", [])}

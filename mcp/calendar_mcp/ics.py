@@ -1,6 +1,7 @@
 """ICS（iCalendar）を読み、JST の日付範囲の予定へ展開する（依存ゼロ）。
 
-読むのは `VEVENT` の `DTSTART`／`DTEND`／`SUMMARY`／`RRULE`／`EXDATE` だけ。繰り返しは
+読むのは `VEVENT` の `DTSTART`／`DTEND`／`SUMMARY`／`RRULE`／`EXDATE`／`UID`／`RECURRENCE-ID`／`STATUS` だけ。
+1 回だけ動かした回（`RECURRENCE-ID`）は元の日から外し、動かした日にだけ出す。取りやめた予定（`STATUS:CANCELLED`）は出さない。繰り返しは
 `FREQ=DAILY|WEEKLY|MONTHLY|YEARLY` と `UNTIL`／`COUNT`／`BYDAY`／`INTERVAL` まで展開する。
 それ以外の繰り返しは**黙って落とさず**、その日の予定として題名だけ出し「展開できない形」と添える。
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 import contextlib
 import calendar
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -41,6 +42,10 @@ class RawEvent:
     end: datetime | date | None
     rrule: dict[str, str] | None
     exdates: tuple[date, ...]
+    uid: str = ""
+    #: 1 回だけ動かした回なら、元の回の日（JST）。
+    recurrence_id: date | None = None
+    cancelled: bool = False
 
 
 @dataclass(frozen=True)
@@ -101,7 +106,16 @@ def parse_ics(text: str) -> Calendar:
         if pname == "X-WR-CALNAME":
             name = value.strip()
         elif pname == "BEGIN" and value.strip() == "VEVENT":
-            cur = {"summary": "", "start": None, "end": None, "rrule": None, "exdates": []}
+            cur = {
+                "summary": "",
+                "start": None,
+                "end": None,
+                "rrule": None,
+                "exdates": [],
+                "uid": "",
+                "recurrence_id": None,
+                "cancelled": False,
+            }
         elif pname == "END" and value.strip() == "VEVENT" and cur is not None:
             if cur["start"] is not None:
                 events.append(
@@ -111,6 +125,9 @@ def parse_ics(text: str) -> Calendar:
                         end=cur["end"],
                         rrule=cur["rrule"],
                         exdates=tuple(cur["exdates"]),
+                        uid=cur["uid"],
+                        recurrence_id=cur["recurrence_id"],
+                        cancelled=cur["cancelled"],
                     )
                 )
             cur = None
@@ -132,13 +149,41 @@ def parse_ics(text: str) -> Calendar:
                     k.upper(): v
                     for k, _, v in (p.partition("=") for p in value.split(";") if p.strip())
                 }
+            elif pname == "UID":
+                cur["uid"] = value.strip()
+            elif pname == "RECURRENCE-ID":
+                with contextlib.suppress(ValueError):
+                    r = _parse_dt(value, params)
+                    cur["recurrence_id"] = r.date() if isinstance(r, datetime) else r
+            elif pname == "STATUS":
+                cur["cancelled"] = value.strip().upper() == "CANCELLED"
             elif pname == "EXDATE":
                 for v in value.split(","):
                     d = _parse_dt(v, params)
                     cur["exdates"].append(
                         d if isinstance(d, date) and not isinstance(d, datetime) else d.date()
                     )
-    return Calendar(name=name, events=tuple(events), newest_modified=newest)
+    return Calendar(name=name, events=_apply_overrides(events), newest_modified=newest)
+
+
+def _apply_overrides(events: "list[RawEvent]") -> "tuple[RawEvent, ...]":
+    """1 回だけ動かした回・取りやめた回を、同じ UID の繰り返しの元の日から外す。取りやめた予定は出さない。
+
+    動かした回（`RECURRENCE-ID`）は、それ自体が 1 回だけの予定として動かした日に出る。元の繰り返しが同じ日にも出すと、
+    同じ予定が 2 回出た（出-es 第 12 段・見直しの指摘 80）。
+    """
+    moved: dict[str, set[date]] = {}
+    for ev in events:
+        if ev.uid and ev.recurrence_id is not None:
+            moved.setdefault(ev.uid, set()).add(ev.recurrence_id)
+    out: list[RawEvent] = []
+    for ev in events:
+        if ev.cancelled:
+            continue
+        if ev.rrule and ev.recurrence_id is None and ev.uid in moved:
+            ev = replace(ev, exdates=tuple(ev.exdates) + tuple(sorted(moved[ev.uid])))
+        out.append(ev)
+    return tuple(out)
 
 
 def _local_start(start: datetime | date) -> tuple[datetime, bool]:
@@ -263,12 +308,13 @@ def _candidates(
     return [d for m in sorted(months) for d in _month_days(y, m, rule, base) if d >= base]
 
 
-def _until(rule: dict[str, str]) -> date | None:
+def _until(rule: dict[str, str]) -> datetime | date | None:
+    """終わり。時刻つきなら時刻まで（JST）、日付だけなら日付。時刻つきを日付に丸めると、終わりの時刻より後の回が
+    その日に 1 つ多く出た（出-es 第 12 段・見直しの指摘 76）。"""
     v = rule.get("UNTIL")
     if not v:
         return None
-    d = _parse_dt(v, {})
-    return d.date() if isinstance(d, datetime) else d
+    return _parse_dt(v, {})
 
 
 def _occurrences(ev: RawEvent, first: date, last: date) -> list[tuple[date, str]]:
@@ -306,15 +352,35 @@ def _expand(
     interval = max(1, int(rule.get("INTERVAL", "1")))
     count = int(rule["COUNT"]) if "COUNT" in rule else None
     until = _until(rule)
+    start_local, all_day = _local_start(ev.start)
+
+    def past_until(d: date) -> bool:
+        if until is None:
+            return False
+        if isinstance(until, datetime):
+            at = (
+                datetime.combine(d, time(0, 0), tzinfo=TZ)
+                if all_day
+                else datetime.combine(d, start_local.timetz())
+            )
+            return at > until
+        return d > until
+
     out: list[tuple[date, str]] = []
     n = 0
     step = 0
+    # 回数（COUNT）が無ければ、範囲の少し手前の区切りから数える。毎日の繰り返しを基準日から 1 日ずつ数えると、
+    # 古くから続く予定（1995 年からの毎日など）が上限の 10,000 回に先に届き、いまの回が消えた（見直しの指摘 77・79）。
+    span = {"DAILY": 1, "WEEKLY": 7}.get(freq)
+    if count is None and span and first > base:
+        step = max(0, (first - base).days // (span * interval) - 1)
+    lead = step
     while True:
         if _period_start(freq, rule, base, step * interval) > last:
             return out  # 当たる日の無い形（2 月 30 日など）でも、範囲を過ぎたらやめる（年が 9999 を越えない）
         cands = _candidates(freq, rule, base, step, interval)
         for d in cands:
-            if until and d > until:
+            if past_until(d):
                 return out
             n += 1
             if count is not None and n > count:
@@ -326,7 +392,7 @@ def _expand(
             if d >= first:
                 out.append((d, ""))
         step += 1
-        if step > 10000:
+        if step - lead > 10000:
             return out
 
 

@@ -3284,7 +3284,9 @@ class InformationProcessing:
         （届いて取り込んだもの、まだ取り込んでいないもの）。
 
         - まだ取り込んでいない完了は、この求めの意図に当たるものだけを使う（打ち切った前の求めの遅れた完了を混ぜない）。
-        - 返りの `say` が調べものと一緒なら、声にしない合いの手なので使わない。言い直しの返りなら、元の答えも使う。
+        - 返りの `say` が調べものと一緒なら、声にしない合いの手なので使わない。
+        - 言い直しの返り（`retries` が 1 以上）は使わない。発話前の検査に止められた答えから出た返りで、まだ検査していない
+          （同じ取り違えを含みうる・出-es 第 12 段）。止められた元の答えも、器に無いので使わない（2026-12-21）。
         - カメラの結果の行は作業状態の場所を指すだけなので、見えたものの文（`seen_texts`）を使う。
         - 使い切って投げなかった器の文は、調べた結果ではないので使わない。
 
@@ -3300,6 +3302,8 @@ class InformationProcessing:
             if lk is None:
                 continue
             if c.kind == "決定" and c.decision is not None:
+                if c.decision.retries:
+                    continue  # 言い直しの返りは、まだ検査していない（上の説明）
                 calls = c.decision.result.tool_calls
                 say = next((tc for tc in calls if tc.name == "say"), None)
                 if any(_action_family(tc.name) in _LOOKUP_ACTIONS for tc in calls):

@@ -1491,7 +1491,7 @@ class ObservationMemory:
                 # 名前ではなく印で返す（記-x）。名前は印字する側が `me_name` で書き、相手の判定は印で見る。
                 who = AGENT_SELF_ID
             elif pid in names:
-                who = names[pid]
+                who = _first_alias(names[pid])  # 相手と同じ割り方（出-es 第 12 段）
             else:
                 continue
             heard = [

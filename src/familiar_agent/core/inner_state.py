@@ -14,6 +14,8 @@
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 
 #: 気分の軸の日本語名（プロンプトに出る語・設計の言葉・決定 120）と、計測ログの列名。
@@ -86,9 +88,13 @@ def measure_usual(rows, last: UsualRange, line_rows=None) -> "UsualRange | None"
         vals = []
         for r in mood:
             try:
-                vals.append(float(r.fields[col]))
+                v = float(r.fields[col])
             except (KeyError, ValueError):
                 continue
+            if math.isfinite(
+                v
+            ):  # nan・inf は数えない（幅が nan になり、比べるといつも偽・出-es 第 12 段）
+                vals.append(v)
         lo, hi = round(_quantile(vals, 0.1), 2), round(_quantile(vals, 0.9), 2)
         flat = len(vals) < USUAL_MIN_ROWS or hi - lo < USUAL_MIN_WIDTH - 1e-9
         got[axis] = getattr(last, axis) if flat else (lo, hi)
@@ -97,9 +103,11 @@ def measure_usual(rows, last: UsualRange, line_rows=None) -> "UsualRange | None"
         if r.kind != "気分":
             continue
         try:
-            line.append(float(r.fields["Dom"]))
+            v = float(r.fields["Dom"])
         except (KeyError, ValueError):
             continue
+        if math.isfinite(v):
+            line.append(v)
     if len(line) >= USUAL_MIN_ROWS and max(line) - min(line) >= USUAL_MIN_WIDTH - 1e-9:
         got["quiet_dom"] = round(_quantile(line, 0.05), 2)
     return UsualRange(**got)

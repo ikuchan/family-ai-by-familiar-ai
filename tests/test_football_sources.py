@@ -141,3 +141,35 @@ def test_standings_show_the_top_and_the_asked_team():
         "- 3 位 T3 勝ち点 37（15 試合 9 勝 3 分 3 敗）",
         "- 15 位 T15 勝ち点 25（15 試合 9 勝 3 分 3 敗）",
     ]
+
+
+def test_standings_say_when_the_asked_team_is_not_in_the_table():
+    """聞かれた名前のチームが表に無ければ、そう 1 行書く（出-es 第 12 段・指摘 78）。
+
+    上位の行だけが返ると、主LLM が聞かれたチームの順位を上位の行から言ってしまう（2026-12-21 の取り違え）。
+    """
+
+    def entry(rank, name):
+        stats = {
+            "rank": rank,
+            "points": 40 - rank,
+            "gamesPlayed": 15,
+            "wins": 9,
+            "ties": 3,
+            "losses": 3,
+        }
+        return {
+            "team": {"displayName": name},
+            "stats": [{"name": k, "value": float(v)} for k, v in stats.items()],
+        }
+
+    data = {"children": [{"standings": {"entries": [entry(i, f"T{i}") for i in range(1, 21)]}}]}
+    out = fs.standing_lines(data, top=3, team="Nowhere")
+    assert out[:3] == [
+        f"- {i} 位 T{i} 勝ち点 {40 - i}（15 試合 9 勝 3 分 3 敗）" for i in (1, 2, 3)
+    ]
+    assert out[3] == fs.TEAM_NOT_IN_TABLE.format(team="Nowhere")
+    assert len(out) == 4
+    # 当たれば足さない・名前を渡されなければ足さない
+    assert len(fs.standing_lines(data, top=3, team="t5")) == 4  # 上位 3 と T5 の行だけ
+    assert len(fs.standing_lines(data, top=3)) == 3

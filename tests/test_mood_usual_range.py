@@ -187,3 +187,16 @@ def test_a_failed_read_falls_back_to_the_first_range(monkeypatch):
 
     monkeypatch.setattr("familiar_agent.db.get_db", broken)
     assert mood_register.load_current_usual_range() == UsualRange()
+
+
+def test_values_that_are_not_numbers_are_skipped():
+    """数でない値（nan・inf）は数えない（出-es 第 12 段・見直しの指摘 57）。
+
+    `float("nan")` は読めてしまうので、混ざると幅と黙る線が nan になり、比べるといつも偽で、沈んでも黙らなかった。
+    """
+    rows = _mood_rows(44)
+    clean = inner_state.measure_usual(rows, _LAST)
+    for r in rows[:3]:
+        r.fields.update({"P": "nan", "Pn": "inf", "A": "-inf", "Dom": "nan"})
+    got = inner_state.measure_usual(rows + _mood_rows(3), _LAST)
+    assert got == clean
