@@ -9,6 +9,7 @@ from __future__ import annotations
 
 
 import contextlib
+import calendar
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -17,6 +18,11 @@ from zoneinfo import ZoneInfo
 TZ = ZoneInfo("Asia/Tokyo")
 _WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
 _SUPPORTED_FREQ = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
+#: 展開できる RRULE の部分（`設計方針_家の予定との接続` §2 の 3）。ほかの部分（BYSETPOS・BYWEEKNO など）があれば展開しない。
+_SUPPORTED_PARTS = frozenset(
+    {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST", "BYMONTHDAY", "BYMONTH"}
+)
+_BYDAY = re.compile(r"^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$")
 
 
 @dataclass(frozen=True)
@@ -123,7 +129,8 @@ def parse_ics(text: str) -> Calendar:
                     newest = t if newest is None or t > newest else newest
             elif pname == "RRULE":
                 cur["rrule"] = {
-                    k.upper(): v for k, _, v in (p.partition("=") for p in value.split(";"))
+                    k.upper(): v
+                    for k, _, v in (p.partition("=") for p in value.split(";") if p.strip())
                 }
             elif pname == "EXDATE":
                 for v in value.split(","):
@@ -140,28 +147,120 @@ def _local_start(start: datetime | date) -> tuple[datetime, bool]:
     return datetime.combine(start, time(0, 0), tzinfo=TZ), True
 
 
-def _add_months(d: date, n: int) -> date:
-    month = d.month - 1 + n
-    year = d.year + month // 12
-    month = month % 12 + 1
-    day = min(
-        d.day,
-        [
-            31,
-            29 if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) else 28,
-            31,
-            30,
-            31,
-            30,
-            31,
-            31,
-            30,
-            31,
-            30,
-            31,
-        ][month - 1],
-    )
-    return date(year, month, day)
+_INT = re.compile(r"^[+-]?\d{1,3}$")
+
+
+def _ints(v: str) -> "list[int]":
+    """「,」で分けた整数。崩れた値（「--5」など）は読まない（数が合わなくなり、展開できない形になる）。"""
+    return [int(x.strip()) for x in v.split(",") if _INT.match(x.strip())]
+
+
+def _bydays(rule: dict[str, str]) -> "list[tuple[int | None, int]] | None":
+    """BYDAY を（第何・曜日）の組に。読めない値があれば None（展開しない）。"""
+    out: list[tuple[int | None, int]] = []
+    for x in rule.get("BYDAY", "").split(","):
+        if not x.strip():
+            continue
+        m = _BYDAY.match(x.strip())
+        if m is None:
+            return None
+        out.append((int(m.group(1)) if m.group(1) else None, _WEEKDAYS[m.group(2)]))
+    return out
+
+
+def _month_days(y: int, m: int, rule: dict[str, str], base: date) -> "list[date]":
+    """その月の繰り返しの日（月ごと・年ごと）。BYMONTHDAY（負は末日から）と BYDAY（「2TU」は第 2 火曜、「-1FR」は最後の
+    金曜）があれば両方に当たる日、どちらも無ければ基準日と同じ日。その日が無い月（31 日、2 月 29 日）は空で、数にも入れない
+    （RFC 5545 §3.3.10。Google カレンダーも出さない）。2026-12-21 まで、月末に寄せ、BYDAY を見ずに同じ日付に出していた。"""
+    end = calendar.monthrange(y, m)[1]
+    days = set(range(1, end + 1))
+    if "BYMONTHDAY" in rule:
+        days &= {v if v > 0 else end + 1 + v for v in _ints(rule["BYMONTHDAY"]) if v}
+    by = _bydays(rule) or []
+    if by:
+        hit = set()
+        for k, w in by:
+            same = [d for d in range(1, end + 1) if date(y, m, d).weekday() == w]
+            if k is None:
+                hit |= set(same)
+            elif 0 < k <= len(same):
+                hit.add(same[k - 1])
+            elif 0 < -k <= len(same):
+                hit.add(same[k])
+        days &= hit
+    if "BYMONTHDAY" not in rule and not by:
+        days &= {base.day}
+    return [date(y, m, d) for d in sorted(days)]
+
+
+def _expandable(freq: str, rule: dict[str, str]) -> bool:
+    """展開できる形か。BYSETPOS などの部分、読めない BYDAY、決まりに無い組み合わせ（毎日・毎週の第何曜、毎週の BYMONTHDAY、
+    月を決めない毎年の BYDAY）は展開しない。"""
+    by = _bydays(rule)
+    if freq not in _SUPPORTED_FREQ or set(rule) - _SUPPORTED_PARTS or by is None:
+        return False
+    if rule.get("WKST", "MO") not in _WEEKDAYS:
+        return False
+    # 値が読めないか範囲の外なら展開しない（当たる日が無いまま、基準日も出さずに消えるのを防ぐ・2026-12-21 見直しの指摘）
+    if any(k is not None and not 1 <= abs(k) <= 5 for k, _ in by):
+        return False
+    for part, top in (("BYMONTHDAY", 31), ("BYMONTH", 12)):
+        if part in rule:
+            pieces = [x.strip() for x in rule[part].split(",")]
+            nums = _ints(rule[part])
+            if not pieces or len(nums) != len(pieces) or any(not 1 <= abs(v) <= top for v in nums):
+                return False
+            if part == "BYMONTH" and any(v < 0 for v in nums):
+                return False
+    if freq in ("DAILY", "WEEKLY") and any(k is not None for k, _ in by):
+        return False
+    if freq == "WEEKLY" and "BYMONTHDAY" in rule:
+        return False
+    return not (freq == "YEARLY" and by and "BYMONTH" not in rule)
+
+
+def _period_start(freq: str, rule: dict[str, str], base: date, n: int) -> date:
+    """n 番目の区切り（日・週・月・年）の初めの日。"""
+    if freq == "DAILY":
+        return base + timedelta(days=n)
+    if freq == "WEEKLY":
+        ws = _WEEKDAYS[rule.get("WKST", "MO")]
+        return base - timedelta(days=(base.weekday() - ws) % 7) + timedelta(weeks=n)
+    if freq == "MONTHLY":
+        k = base.month - 1 + n
+        return date(base.year + k // 12, k % 12 + 1, 1)
+    return date(base.year + n, 1, 1)
+
+
+def _candidates(
+    freq: str, rule: dict[str, str], base: date, step: int, interval: int
+) -> "list[date]":
+    """step 番目の区切り（日・週・月・年）の、繰り返しの日の候補（基準日より前は除く）。"""
+    months = _ints(rule.get("BYMONTH", ""))
+    by = _bydays(rule) or []
+    if freq == "DAILY":
+        d = base + timedelta(days=step * interval)
+        ok = (not months or d.month in months) and (not by or d.weekday() in {w for _, w in by})
+        if "BYMONTHDAY" in rule:
+            end = calendar.monthrange(d.year, d.month)[1]
+            ok = ok and d.day in {v if v > 0 else end + 1 + v for v in _ints(rule["BYMONTHDAY"])}
+        return [d] if ok else []
+    if freq == "WEEKLY":
+        ws = _WEEKDAYS[rule.get("WKST", "MO")]
+        start = base - timedelta(days=(base.weekday() - ws) % 7) + timedelta(weeks=step * interval)
+        wanted = {w for _, w in by} or {base.weekday()}
+        days = sorted(start + timedelta(days=(w - ws) % 7) for w in wanted)
+        return [d for d in days if d >= base and (not months or d.month in months)]
+    if freq == "MONTHLY":
+        k = base.month - 1 + step * interval
+        y, m = base.year + k // 12, k % 12 + 1
+        if months and m not in months:
+            return []
+        return [d for d in _month_days(y, m, rule, base) if d >= base]
+    y = base.year + step * interval
+    if not months:
+        months = list(range(1, 13)) if "BYMONTHDAY" in rule else [base.month]
+    return [d for m in sorted(months) for d in _month_days(y, m, rule, base) if d >= base]
 
 
 def _until(rule: dict[str, str]) -> date | None:
@@ -179,31 +278,41 @@ def _occurrences(ev: RawEvent, first: date, last: date) -> list[tuple[date, str]
     if not ev.rrule:
         return [(base, "")] if first <= base <= last else []
     freq = ev.rrule.get("FREQ", "")
-    if freq not in _SUPPORTED_FREQ:
-        # 展開できない形。黙って落とさず、基準日が範囲内ならそのまま出す。
-        return [(base, "繰り返し（展開できない形）")] if first <= base <= last else []
-    interval = max(1, int(ev.rrule.get("INTERVAL", "1")))
-    count = int(ev.rrule["COUNT"]) if "COUNT" in ev.rrule else None
-    until = _until(ev.rrule)
-    bydays = [
-        _WEEKDAYS[x[-2:]] for x in ev.rrule.get("BYDAY", "").split(",") if x[-2:] in _WEEKDAYS
-    ]
+    # 展開できない形、当たる日の無い形（2 月 30 日など）、読めない値（間隔・回数・終わりの日）は、黙って落とさず、
+    # 基準日が範囲内ならそのまま出す。1 つの予定の例外で、予定表の読み取り全体を落とさない（2026-12-21 見直しの指摘）。
+    try:
+        if _expandable(freq, ev.rrule) and _lands(freq, ev.rrule, base):
+            return _expand(ev, ev.rrule, freq, base, first, last)
+    except (ValueError, OverflowError):
+        pass
+    return [(base, "繰り返し（展開できない形）")] if first <= base <= last else []
+
+
+def _lands(freq: str, rule: dict[str, str], base: date) -> bool:
+    """基準日から 8 年あまり（うるう日の 2 巡り）のうちに、当たる日が 1 つでもあるか。"""
+    interval = max(1, int(rule.get("INTERVAL", "1")))
+    horizon = base + timedelta(days=3000)
+    step = 0
+    while _period_start(freq, rule, base, step * interval) <= horizon:
+        if _candidates(freq, rule, base, step, interval):
+            return True
+        step += 1
+    return False
+
+
+def _expand(
+    ev: RawEvent, rule: dict[str, str], freq: str, base: date, first: date, last: date
+) -> "list[tuple[date, str]]":
+    interval = max(1, int(rule.get("INTERVAL", "1")))
+    count = int(rule["COUNT"]) if "COUNT" in rule else None
+    until = _until(rule)
     out: list[tuple[date, str]] = []
     n = 0
     step = 0
     while True:
-        if freq == "DAILY":
-            d = base + timedelta(days=step * interval)
-            cands = [d]
-        elif freq == "WEEKLY":
-            week_start = base - timedelta(days=base.weekday()) + timedelta(weeks=step * interval)
-            days = bydays or [base.weekday()]
-            cands = [week_start + timedelta(days=w) for w in sorted(days)]
-            cands = [c for c in cands if c >= base]
-        elif freq == "MONTHLY":
-            cands = [_add_months(base, step * interval)]
-        else:  # YEARLY
-            cands = [_add_months(base, 12 * step * interval)]
+        if _period_start(freq, rule, base, step * interval) > last:
+            return out  # 当たる日の無い形（2 月 30 日など）でも、範囲を過ぎたらやめる（年が 9999 を越えない）
+        cands = _candidates(freq, rule, base, step, interval)
         for d in cands:
             if until and d > until:
                 return out
