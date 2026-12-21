@@ -212,8 +212,14 @@ CHECK_FAILED_PROMPT = """\
 [確かめられなかった理由]
 {why}
 
-何がうまくいかなかったかを、話し言葉で 1〜2 文、60 字以内で家族に伝える。答えの中身（数字や名前）は言わない。
+まだ家族には何も答えていない。何がうまくいかなかったかを、話し言葉の 1 文、40 字以内で家族に伝える。
+- 答えの中身（数字や名前）は言わない。
+- 「さっきの答え」のように、答えを言ったことにしない。
+- 「あとで伝える」「調べてから話す」のような約束はしない。
 返すのは口に出す言葉だけ。"""
+#: 説明に渡す理由。止めた理由の文（決まりの id や道具の名前を含む）は渡さず、家族向けの言い方に置き換える。
+CHECK_FAILED_REASON_MIXED = "調べた結果の中で、どれが聞かれたものの答えなのかを見分けられなかった"
+CHECK_FAILED_REASON_OTHER = "調べた結果や覚えていることからは、確かな答えが見つからなかった"
 #: 軽量LLM が説明を書けなかったときに言う決まった一言（2026-12-21・仮：本人の確認待ち）。
 CHECK_FAILED_WORDS = "ごめんね、ちゃんと確かめられなかった。"
 #: 調べながら話した途中のひとこと（環-bd 段 1）があれば、時間切れの答えの頼みに足す欄。
@@ -3372,7 +3378,11 @@ class InformationProcessing:
         agent, req = self._agent, self._req
         prompt = CHECK_FAILED_PROMPT.format(
             asked=req.request_text or req.cue or "（分からない）",
-            why=decision.send_back or "（理由は残っていない）",
+            why=(
+                CHECK_FAILED_REASON_MIXED
+                if decision.send_back == jev_judges.MIXED_SEND_BACK
+                else CHECK_FAILED_REASON_OTHER
+            ),
         )
         wait = float(agent.config.timeout_answer_wait_sec)
         text = ""
@@ -5283,8 +5293,8 @@ class InformationProcessing:
                 # そのあいだ打ち切りが効かなかった。
                 logger.info("event-loop 発話前の検査が違反を捕まえた：%s", violation)
                 # 言い直しに根拠を添える（出-n）。違反の一文だけだと、検査しない 2 度目に
-                # 別の捏造が出た（2026-09-13 16:32「東京は晴れ 30℃」）。
-                # 差し戻した返事は声にならないので、申告は当てない（言い直しの返事を背景で聞く）。
+                # 別の捏造が出た（2026-09-13 16:32「東京は晴れ 30℃」。言い直しも検査するのは 2026-12-21 から）。
+                # 差し戻した返事は声にならないので、申告は当てない（言い直しの返事の検査と一緒に聞く）。
                 facts = self._checker_facts(decision.memories, w_id_map=decision.w_id_map)
                 self._dispatch_main_llm(
                     messages=[

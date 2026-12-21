@@ -14,7 +14,8 @@ from unittest.mock import AsyncMock, MagicMock
 from familiar_agent.backends import ToolCall
 from familiar_agent.backends.types import TurnResult
 from familiar_agent.config import AgentConfig
-from familiar_agent.loop.event_loop import MAIN_LLM_TIMED_OUT, Decision
+from familiar_agent.core.jev_judges import MIXED_SEND_BACK
+from familiar_agent.loop.event_loop import CHECK_FAILED_REASON_MIXED, MAIN_LLM_TIMED_OUT, Decision
 from tests.test_act_on_decision import _ip, _turn
 
 
@@ -122,12 +123,41 @@ def test_the_explanation_is_written_from_the_question_and_the_reason_only():
         effort=None,
         capped=False,
         retries=2,
-        send_back="取り違え：別のもの",
+        send_back=MIXED_SEND_BACK,
     )
     got = asyncio.run(InformationProcessing._explain_failed_check(ip, d, gen=0))
     assert got == "確かめられなかった"
     prompt = a._utility_backend.complete.await_args.args[0]
-    assert "順位は？" in prompt and "取り違え" in prompt
+    assert "順位は？" in prompt and CHECK_FAILED_REASON_MIXED in prompt
+    assert (
+        "取り違え：" not in prompt
+    )  # 止めた理由の文はそのまま渡さない（決まりの名前や道具の名前が声になりうる）
+
+
+def test_a_rule_reason_is_told_in_family_words():
+    from familiar_agent.loop.event_loop import CHECK_FAILED_REASON_OTHER, InformationProcessing
+
+    ip, a = _ip()
+    ip._finish = AsyncMock()
+    a._utility_backend.complete = AsyncMock(return_value="確かめられなかった")
+    a._stance_context = MagicMock(return_value="")
+    a.config.timeout_answer_wait_sec = 5.0
+    d = Decision(
+        result=_turn(),
+        memories=[],
+        w_id_map={},
+        verdict_view="",
+        recent_frame="",
+        system=(),
+        effort=None,
+        capped=False,
+        retries=2,
+        send_back="決まり no-invented-knowledge：調べれば分かることは search_deferred で確かめてから話す",
+    )
+    asyncio.run(InformationProcessing._explain_failed_check(ip, d, gen=0))
+    prompt = a._utility_backend.complete.await_args.args[0]
+    assert CHECK_FAILED_REASON_OTHER in prompt
+    assert "no-invented-knowledge" not in prompt and "search_deferred" not in prompt
 
 
 def test_when_the_light_llm_cannot_write_a_fixed_line_is_said():
