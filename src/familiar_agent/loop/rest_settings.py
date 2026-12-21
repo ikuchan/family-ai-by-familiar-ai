@@ -122,7 +122,9 @@ def adjust_main_llm_cache(summary: dict, *, write: float, read: float) -> list[C
     from ..config import MAIN_LLM_CACHE_DEFAULT, MAIN_LLM_CACHE_FIELD
 
     cur = _current(MAIN_LLM_CACHE_FIELD, MAIN_LLM_CACHE_DEFAULT)
-    target = 1.0 if float(summary.get("割合", 0.0)) >= cache_threshold(write, read) else 0.0
+    # 境目ちょうども使う側。当たり÷件数と境目の式は割り算の道が違い、同じ値でも末尾の桁がずれるので、誤差の分だけ許す
+    # （5÷23 と 0.25÷1.15・2026-12-21 見直しの指摘）。
+    target = 1.0 if float(summary.get("割合", 0.0)) >= cache_threshold(write, read) - 1e-9 else 0.0
     nxt = _step_toward(MAIN_LLM_CACHE_FIELD, cur, target)
     return [(MAIN_LLM_CACHE_FIELD, cur, nxt)] if nxt is not None else []
 
