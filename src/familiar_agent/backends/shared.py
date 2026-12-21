@@ -69,7 +69,9 @@ def _is_transient_error(exc: BaseException) -> bool:
         exc
     ):  # 上限も、戻る日まで戻らない（2026-12-21）
         return False
-    if any(c in (503, 429) for c in _codes(exc)):
+    # 502 は中継の一時的な失敗で、送り直せば通りうる（出-es 第 13 段）。500 は送った文が長すぎるときにも返り（送り直しても
+    # 同じ）、504 は向こうが長く待って切ったあとに返るので、やり直すと待ちが数倍に延びる（見直しの指摘）。どちらもやり直さない。
+    if any(c in (429, 502, 503) for c in _codes(exc)):
         return True
     s = str(exc).lower()
     return any(m in s for m in _TRANSIENT_MARKERS)
@@ -144,14 +146,17 @@ async def _retry_transient(fn, *, attempts: int, base_sec: float, label: str):
             if not _is_transient_error(e) or i == attempts - 1:
                 raise
             delay = base_sec * (2**i)
+            # 誤りの文は送った言葉を引用しうるので、warning には型と番号だけ（ログの決まり）。文は debug。
             logger.warning(
-                "%s transient error (retry %d/%d in %.1fs): %s",
+                "%s transient error (retry %d/%d in %.1fs): %s %s",
                 label,
                 i + 1,
                 attempts - 1,
                 delay,
-                e,
+                type(e).__name__,
+                [c for c in _codes(e) if isinstance(c, int)],
             )
+            logger.debug("%s transient error の文: %s", label, e)
             if delay > 0:
                 await asyncio.sleep(delay)
 

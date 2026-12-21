@@ -606,6 +606,7 @@ class InformationProcessing:
         #: 裏で書いている版と、版を書く列の最後（出-bz-ろ）。版は 1 本の鎖なので、頼まれた順に 1 つずつ書く。
         self._version_writes: "set[asyncio.Future]" = set()
         self._version_tail: "asyncio.Future[str | None] | None" = None
+        self._version_tail_owner: "tuple[str | None, int] | None" = None
         # 申告（軽量LLM）は**打ち切っても消さない**ので、`_background_tasks` とは別に持つ。
         # 主LLM の返りは言い直されれば古くなるが、申告は「実際にその記憶を使った」という
         # 事実で、あとから古くならない（出-h-ろ）。
@@ -723,6 +724,10 @@ class InformationProcessing:
 
         task = asyncio.ensure_future(_write())
         self._version_tail = task
+        self._version_tail_owner = (
+            request_id,
+            gen,
+        )  # どの求めのために並べたか（想起で除くときに見る）
         return task
 
     async def _write_version_body(self, content: str) -> str | None:
@@ -2432,15 +2437,29 @@ class InformationProcessing:
         # 自分が出した検索が、いま書いた版そのもの（語を丸ごと含む）を拾わないよう、版が書き終わるのを待って、
         # いまの版で除く（出-bz-ろ）。版は列に並んで書くので、待たないと検索が走る時点で版の id が決まっていない。
         tail = self.__dict__.get("_version_tail")
+        owner = self.__dict__.get("_version_tail_owner")
+        # この想起を始めた求め。待つあいだに求めが変わっても、始めた求めと比べる（見直しの指摘）
+        mine = (self._req.request_id, self.__dict__.get("_request_generation", 0))
+        written: "str | None" = None
         if tail is not None:
             with contextlib.suppress(Exception):
-                await asyncio.shield(tail)
-        exclude = self._req.live_version_id or self._recall_exclude_id
+                written = await asyncio.shield(tail)
+        # 前の求めのために並べた版は除かない（この想起の求めにとっては、ふつうの記憶である・見直しの指摘）
+        if owner != mine:
+            written = None
+        # いまの生きている版と、調べ始めの版の両方を除く。片方だけだと、生きている版が別にあるとき、語を丸ごと含む
+        # 調べ始めの版を拾った（出-es 第 13 段）。調べ始めの版は、待った版の列の結果（`written`）からも取る。印
+        # （`_recall_exclude_id`）を置く仕事は同じ版を待っていて、この想起より後に再開しうる（見直しの指摘）。
+        exclude = list(
+            dict.fromkeys(
+                x for x in (self._req.live_version_id, self._recall_exclude_id, written) if x
+            )
+        )
         try:
             out, _ = await self._agent._memory_tool.call(
                 "recall",
                 tool_input,
-                exclude_ids=[exclude] if exclude else None,
+                exclude_ids=exclude or None,
                 people=people,
             )
         except asyncio.CancelledError:
@@ -7936,7 +7955,17 @@ class InformationProcessing:
         try:
             store = self._voice_store()
             today = clock.today_local()
+        except Exception:  # noqa: BLE001
+            logger.warning("声で話者を照らせなかった（会話は続ける）", exc_info=True)
+            return
+        # 昨日までの今日の声を消すのは後片付けで、いまの声が誰かには関わらない。落ちても照らす（出-es 第 13 段）。
+        try:
             store.drop_old_today(today)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "昨日までの今日の声を消せなかった（話者の付け方は続ける）", exc_info=True
+            )
+        try:
             scores = self._voice_scores(voice)
             strict = cfg.voice_switch_threshold if self._occupied() else cfg.voice_alone_threshold
             verdict = voice_speaker.decide(

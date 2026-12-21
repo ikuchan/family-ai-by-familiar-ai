@@ -243,3 +243,18 @@ def test_an_unreachable_db_while_switching_does_not_lose_the_words():
     a._persons.set_active = MagicMock(side_effect=RuntimeError("DB が落ちた"))
     asyncio.run(ip._match_voice(SABURO))  # 抜けなければよい
     a._persons.set_active.assert_called_once()  # 付け替えまで進んで落ちた（落ちずに素通りしたのではない）
+
+
+def test_a_failed_cleanup_of_old_voices_still_switches_the_speaker():
+    """昨日までの今日の声を消すのが落ちても、話者の付け替えは取りやめない（出-es 第 13 段・見直しの指摘 41）。
+
+    消すのは保存と同じ後片付けで、いまの声が誰かには関わらない。判定と同じ受けの中にあり、落ちると付け替えずに戻っていた。
+    """
+
+    class _Broken(_Store):
+        def drop_old_today(self, *a, **kw):
+            raise RuntimeError("DB が落ちた")
+
+    ip, a, _ = _ip(store=_Broken(registered={"papa": PAPA, "saburo": SABURO}))
+    asyncio.run(ip._match_voice(SABURO))
+    a._persons.set_active.assert_called_once_with("さぶろう")

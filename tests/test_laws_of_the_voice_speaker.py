@@ -210,6 +210,10 @@ class FakeStore:
         self.added.append((pid, kind, origin, cap, day))
 
     def centroids(self, kind, origin, *, day=None):
+        # 器が読めないときは、声の点数も読めない。古い声を消す所だけが落ちても照らしは続ける（出-es 第 13 段）ので、
+        # 「読めない」は点数を読む所まで落とす
+        if self.fail:
+            raise RuntimeError("器が読めない")
         self.centroid_calls.append((kind, origin, day))
         return dict(self.registered if origin == "registered" else self.today)
 
