@@ -221,7 +221,7 @@ flowchart TD
   CORE -->|8| W
   DIF -->|2| BOOT
   DIF -->|10| C
-  DIF -->|37| CORE
+  DIF -->|38| CORE
   DIF -->|11| O
   DIF -->|7| RES
   DIF -->|1| SS

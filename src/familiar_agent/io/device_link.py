@@ -116,6 +116,43 @@ _ALLOWED = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("100.64.0.
 _NO_KEY = b"\0" * KEY_MIN  # 組の無い名前と比べる字（名前の有る無しで、比べる長さを変えない）
 
 
+def recorded_pcm(name: str) -> bytes:
+    """作り置きの録音 `sounds/<name>.wav`（いまの声の版・出-bv）を、端末へ送る生の音（24 kHz・16 bit・1 ch）にする。
+
+    録音が無い・読めなければ空（声を送らず、字だけ届く）。速さが違う録音（SBV2 の 44.1 kHz）は線形に補って直す。
+    """
+    import wave
+    from pathlib import Path
+
+    import numpy as np
+
+    from ..core.reaction_cue import voiced
+
+    path = voiced(Path(__file__).resolve().parent.parent / "sounds" / f"{name}.wav")
+    try:
+        with wave.open(str(path), "rb") as w:
+            rate, channels, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
+            frames = w.readframes(w.getnframes())
+    except (OSError, EOFError, wave.Error):
+        logger.warning("device-link 録音を読めなかった：%s", path.name)
+        return b""
+    if width != 2 or not frames:
+        logger.warning("device-link 録音の形が違う：%s", path.name)
+        return b""
+    data = np.frombuffer(frames, dtype="<i2").reshape(-1, channels).mean(axis=1)
+    if rate != PCM_RATE:
+        n = int(round(len(data) * PCM_RATE / rate))
+        data = np.interp(np.linspace(0, len(data) - 1, n), np.arange(len(data)), data)
+    return np.clip(np.round(data), -32768, 32767).astype("<i2").tobytes()
+
+
+async def _recorded_chunks(name: str) -> AsyncGenerator[bytes, None]:
+    """録音の音を 1 つにまとめて渡す（`_send_voice` の音の出どころ）。読むのはイベントループの外。"""
+    pcm = await asyncio.to_thread(recorded_pcm, name)
+    if pcm:
+        yield pcm
+
+
 def parse_keys(raw: str) -> "dict[str, bytes]":
     """`端末の名前:合言葉` を `,` で区切った字から、端末の名前 → 合言葉。使えない組は WARNING を残して使わない。
 
@@ -314,24 +351,40 @@ class DeviceLink:
             # 求めを打ち切った（家の停止など）。作っている返事の声をやめる。端末へは送らない（閉じたことは closed で届く）。
             link.hush()
             return
+        payload = dict(payload)
+        # 録音で返す知らせ（残高切れ・利用額の上限・環-z・2026-12-21）。録音の名前は端末へ送らない。
+        recorded = str(payload.pop("recorded", "") or "") if kind == "say" else ""
         link.send({"type": kind, **payload})
         text = str(payload.get("text") or "").strip() if kind == "say" else ""
         voice = self._reply_voices.get(device)
-        if text and voice and self._synth is not None:
+        if text and voice and (recorded or self._synth is not None):
+            source = _recorded_chunks(recorded) if recorded else None
             task = link.then(
-                "voice", lambda: self._send_voice(link, device, text, voice == "small")
+                "voice",
+                lambda: self._send_voice(link, device, text, voice == "small", source=source),
             )
             link.voicing.add(task)
             task.add_done_callback(link.voicing.discard)
 
-    async def _send_voice(self, link: _Link, device: str, text: str, small: bool) -> None:
+    async def _send_voice(
+        self,
+        link: _Link,
+        device: str,
+        text: str,
+        small: bool,
+        *,
+        source: "AsyncGenerator[bytes, None] | None" = None,
+    ) -> None:
         """返事の声を作って送る：`voice`（形式）→ 音 → `voice_end`（秒）。音が 1 つも無ければ何も送らない。
 
         生のままは届いたそばから流す。縮めるのは全部そろってから 1 つにまとめ、縮められなければ生のまま送る。`voice` を
         送り始めたら、途中で止まっても、やめられても、必ず `voice_end` を送る（端末が待ち続けない）。秒は送った（縮めるなら、
         縮める前の）生の音のぶん。
         """
-        assert self._synth is not None
+        # `source`：作り置きの録音の音（環-z の知らせ）。無ければ合成に字を渡して作る。
+        if source is None:
+            assert self._synth is not None
+            source = self._synth(text)
         ws = link.ws
         raw: "dict[str, object]" = {"type": "voice", "format": "pcm_s16le", "rate": PCM_RATE}
         started = False  # voice を送り始めた
@@ -340,7 +393,7 @@ class DeviceLink:
         try:
             try:
                 # どこで抜けても（やめた・送れなかった）合成を閉じる。閉じなければ Gemini は聞かれない音を作り続ける
-                async with contextlib.aclosing(self._synth(text)) as voices:
+                async with contextlib.aclosing(source) as voices:
                     async for chunk in voices:
                         if not chunk:
                             continue

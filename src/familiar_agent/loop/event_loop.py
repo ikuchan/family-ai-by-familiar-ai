@@ -1866,6 +1866,7 @@ class InformationProcessing:
             logger.exception("event-loop 主LLM の呼び出しに失敗: %s", e)
             from ..backends.types import TurnResult as _TR
 
+            self._tell_device_credit(e)
             result = _TR(stop_reason="end_turn", text="")
         if not result.tool_calls and _looks_like_text_tool_call(result.text or ""):
             # 道具呼び出しを**文で**書いてきた（Sonnet 5・`<invoke>` 約 50 回に 1 回、関数呼び出し風
@@ -3039,6 +3040,7 @@ class InformationProcessing:
         self._pending_named = False
         self._req.device = str(getattr(self, "_pending_device", "")) if kind == "発話" else ""
         self._req.closed_told = False
+        self._req.credit_told = False
         self._pending_device = ""
         # 端末の求めの話者は求めが持つ（家の顔ぶれにも明示の話者にも書かない・端-b 段 1-ろ-3・b3）。
         self._req.speaker = (
@@ -3750,6 +3752,27 @@ class InformationProcessing:
         """
         if device:
             self._to_device("closed", {}, device=device)
+
+    def _tell_device_credit(self, err: BaseException) -> None:
+        """端末の求めで主LLM が残高切れか利用額の上限で断られたら、その端末へ知らせの文を 1 回返す（環-z・2026-12-21・本人の決定）。
+
+        声は家で鳴らすのと同じ録音を送る（`recorded`・端末の口が録音を読む）。家の求めでは送らない（家は人が来たら鳴らす・
+        `Tonic._maybe_tell_credit`）。同じ求めでもう返していれば送らない。
+        """
+        from ..core import credit
+
+        device = self._req_device()
+        req = self.__dict__.get("_req")
+        if not device or req is None or getattr(req, "credit_told", False):
+            return
+        name = str(getattr(getattr(self._agent, "backend", None), "credit_name", "") or "")
+        key = credit.notice_key(name, err)
+        if key is None:
+            return
+        text = credit.sentence(key)
+        req.credit_told = True
+        logger.info("event-loop 端末の求めへ、主LLM が使えないことを知らせる（%s）", key)
+        self._to_device("say", {"text": text, "display": text, "recorded": f"credit_{key}"})
 
     def _to_device(self, kind: str, payload: dict, *, device: "str | None" = None) -> None:
         """端末へ送る（`device` を渡さなければ、いまの求めの端末）。送り先が無い・落ちたら、ログに残して続ける（家では鳴らさない）。"""

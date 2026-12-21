@@ -118,18 +118,26 @@ def pending() -> "dict[str, str]":
         return dict(_alerts())
 
 
+def notice_key(name: str, err: object) -> "str | None":
+    """担い手 `name` の失敗 `err` を知らせる印の名前（残高切れは `<担い手>`、上限は `<担い手>_limit`）。知らせない失敗は None。
+
+    上限は残高切れと別の録音で知らせる（2026-12-21 本人の決定）。上限の録音が無い担い手（`LIMITED` の外）は、残高切れの
+    録音で知らせる（黙らない・見直しの指摘）。録音は `sounds/credit_<印の名前>.wav`、文は `sentence(印の名前)`。
+    """
+    if not name:
+        return None
+    if is_credit_exhausted(err):
+        return name
+    if is_limit_reached(err):
+        return name + LIMIT_SUFFIX if name in LIMITED else name
+    return None
+
+
 def note_failure(name: str, err: object) -> bool:
     """担い手 `name` の呼び出しが失敗した。残高切れなら「知らせたい」を立て、真を返す。"""
     failed_in_call.set(True)
-    if not name:
-        return False
-    if is_credit_exhausted(err):
-        key = name
-    elif is_limit_reached(err):
-        # 上限は残高切れと別の録音で知らせる（2026-12-21 本人の決定）。上限の録音が無い担い手は、残高切れの録音で知らせる
-        # （黙らない・見直しの指摘）。
-        key = name + LIMIT_SUFFIX if name in LIMITED else name
-    else:
+    key = notice_key(name, err)
+    if key is None:
         return False
     with _lock:
         alerts = _alerts()
