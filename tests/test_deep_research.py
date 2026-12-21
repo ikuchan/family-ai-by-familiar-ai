@@ -1,6 +1,6 @@
 """「しっかり考えて」で、別の高度なモデルに調べさせて答えをそのまま話す（出-dh 段 1・2026-11-02・本人の決定）。
 
-調べもの（`search_deferred`）と並ぶ動作 `deep_research` を足す。投げると裏で別モデル（既定は Claude Fable 5.1・考える深さ low）が
+調べもの（`search_deferred`）と並ぶ動作 `deep_research` を足す。投げると裏で別モデル（既定は Claude Fable 5.2・考える深さ low）が
 Anthropic の側の Web 検索（5 回まで）で調べて考え、終わったら完了で届く。答えは主LLM に書き直させず、そのまま声にする（目標
 400 字・800 字以内を別モデルに書かせる）。2 分で打ち切り、1 つの求めで 1 回まで。値は `config.py` の既定値（`.env` は読まない）。
 段 0（2026-11-02・`jev-1.14.0`・3 回）：「しっかり考えて」「じっくり調べて」「時間かけていいから詳しく」は新しい動作 0.99、
@@ -322,11 +322,13 @@ def test_a_cut_answer_is_a_failure(responses):
     assert got.failed is True and got.text == ""
 
 
-def test_searches_are_capped_across_continuations():
+def test_a_continuation_keeps_the_same_tools():
+    """続きでも道具の指定を変えない。Fable 5.2 は、思考のブロックを返すときに道具が変わっていると 400 で断る
+    （`max_uses` を 5 から 2 にしただけで断られ、5 のままなら通った・実 API・2026-12-22）。"""
     client = _Client(_resp("", stop="pause_turn", searches=3), _resp("答え。", searches=2))
     _ask(client)
     assert client.calls[0]["tools"][0]["max_uses"] == 5
-    assert client.calls[1]["tools"][0]["max_uses"] == 2  # 合わせて 5 回まで
+    assert client.calls[1]["tools"] == client.calls[0]["tools"]
 
 
 def _dispatch(ip):
@@ -404,3 +406,18 @@ def test_its_box_is_labelled_apart_from_a_search():
     ip = _ip()
     _dispatch(ip)
     assert [lk.query for lk in ip._req.lookups] == ["読書の習慣（深く調べる）"]
+
+
+def test_the_answer_does_not_talk_about_its_tools_and_the_default_model_has_a_price():
+    """道具の都合（検索の回数の上限など）を口にしない指示があり、既定のモデルの単価が表にある（2026-12-22 本人承認）。
+
+    Fable 5.2 の試しで「調べる道具が途中で回数の上限になって止まったので」と声にする答えが出た。単価が表に無いと、
+    ログの概算の費用が 0 になる。
+    """
+    from familiar_agent.config import AgentConfig
+    from familiar_agent.tools import deep_research as dr
+
+    system = dr.system_prompt("", self_text="", target=400, limit=800, adult=True)
+    assert "調べる道具の都合" in system
+    model = AgentConfig().deep_model  # assert の中で呼ぶと、落ちたときに設定が丸ごと（鍵も）出る
+    assert model in dr._PRICE

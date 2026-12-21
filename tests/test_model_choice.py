@@ -38,6 +38,8 @@ def test_the_models_and_thinking_come_from_config_not_env(old_env):
     assert (cfg.platform, cfg.model) == ("anthropic", "claude-opus-5-6")
     assert (cfg.utility_platform, cfg.utility_model) == ("anthropic", "claude-haiku-5-5")
     assert (cfg.thinking_mode, cfg.thinking_effort) == ("adaptive", "low")
+    # 「しっかり考えて」のときの別モデル（2026-12-22 本人承認で Fable 5.1 から 5.2 へ・根拠台帳 §84）
+    assert (cfg.deep_model, cfg.deep_effort) == ("claude-fable-5-2", "low")
 
 
 def test_the_fast_mode_and_its_fallback_are_config_values():

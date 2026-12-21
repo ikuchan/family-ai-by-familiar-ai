@@ -210,7 +210,7 @@ capabilities:
     detail: >
       `deep_research` is offered only when someone clearly asks to think carefully or research in
       depth ("しっかり考えて", "じっくり調べて"). A separate model (set in `config.py`, by default
-      Claude Fable 5.1 at low effort) searches the web up to five times and writes the answer in
+      Claude Fable 5.2 at low effort) searches the web up to five times and writes the answer in
       spoken Japanese, about 400 characters and at most 800, without symbols, checking that its
       sources are trustworthy and ending with the answer rather than an offer. It is given the time
       the person spoke, decides first which days the facts are from, and dates each source by the

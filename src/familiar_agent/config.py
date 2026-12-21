@@ -1101,7 +1101,8 @@ class AgentConfig:
     # 答えをそのまま話す。`.env` は読まない（資格情報でも起動に要るものでもない・本人）。モデルを替えるならここを書き換える
     # （例：claude-opus-5-5 と medium）。試し（合成の問い 3 つ）で Fable 5.1・low は平均 24 秒・約 $0.33、Opus 5.5・medium は
     # 平均 32 秒・約 $0.22。
-    deep_model: str = "claude-fable-5-1"
+    # 2026-12-22 本人承認で Fable 5.1 から 5.2 へ：同じ問い 3 つを low で、平均 21 秒・約 $0.42（根拠台帳 §84）。
+    deep_model: str = "claude-fable-5-2"
     deep_effort: str = "low"
     deep_max_searches: int = 5  # Web 検索の回数の上限（費用をいちばん左右する）
     deep_max_tokens: int = 4096  # 出力（考える分を含む）の上限。主LLM が深く考えるときと同じくらい
