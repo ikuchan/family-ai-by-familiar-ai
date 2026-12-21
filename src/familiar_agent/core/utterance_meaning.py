@@ -292,6 +292,15 @@ def _actions_for(
     return {k: ACTIONS[k] for k in keys}
 
 
+#: 聞き直しの問い（2026-12-21・本人の決定）。今日の 18:13〜18:18 と 12/07〜12/21 の記録で試し、言い方を変えた聞き直しと
+#: 前の答えへの不満まで書いた形が、調べずに答えた 3 回を 0.69〜0.99 で拾い、会話・あいさつ 28 件を 0.31 以下に置いた。
+RE_ASKED = (
+    "この人の言葉は、直前のやりとりでパジュがすでに答えたことを、もう一度聞いているか"
+    "（言い方を変えた聞き直しも含む。前の答えが違う、または足りないと感じて聞き直している。"
+    "聞き取れなかったので同じ答えをもう一度言ってほしい、だけの頼みは含まない）"
+)
+
+
 def fanout_questions(
     *,
     music: bool,
@@ -309,7 +318,7 @@ def fanout_questions(
     段 5（2026-10-10 本人の決定ア）で、古い問いにあった決まりを移した：名前を言わない否定はいまの話者（`speaker`）を
     選べる・解くは黙っているあいだ（`silenced`）だけ・家の記録の道具は繋がっているもの（`tools`・None なら全部）だけ。
     """
-    from ..backends.jev import choice
+    from ..backends.jev import choice, noul
 
     meanings = offered(music=music, camera=camera, suggesting=suggesting)
     qs: dict[str, dict] = {
@@ -322,6 +331,9 @@ def fanout_questions(
         )
     }
     qs["effort"] = choice("考えて答えるなら、どれくらい深く考えるべきか", dict(EFFORTS))
+    # 聞き直し（2026-12-21・本人の決定）。12/21 18:15〜18:16、取り違えた順位を答えたあと家族が同じことを何度も聞き直したのに、
+    # 「知っていることで答えられる」と読み、前の答えから返した。前の答えに納得していない合図として読む。
+    qs["re_asked"] = noul(RE_ASKED)
     if "speaking" in meanings:
         # 黙る依頼の長さ（段 4-4c・いままでと同じ選択肢）。「黙る依頼を受ける」を選んだときだけ使う。
         qs["quiet_minutes"] = choice(

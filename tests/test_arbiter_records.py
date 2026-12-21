@@ -71,7 +71,8 @@ def test_a_low_confidence_utterance_records_why_by_probability():
 
 def test_a_completion_asked_to_jev_is_recorded_as_a_completion():
     jev = _jev({"action": _c("reply_light", 0.4)})
-    _decide(jev, returned=(("search_deferred", False, "明日は晴れ"),))
+    # 検索の帰りはいつも主LLM で Jev に聞かない（2026-12-21）ので、軽く返すが残る思い出すの帰りで試す。
+    _decide(jev, returned=(("recall", False, "明日は晴れ"),))
     (row,) = _rows()
     assert (row["path"], row["meaning"], row["final"]) == ("完了", "", "reply_light")
 

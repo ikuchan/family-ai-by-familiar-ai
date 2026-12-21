@@ -58,6 +58,8 @@ class Decision:
     """調停の結果。`branch` 以外はその分岐でだけ意味を持つ。"""
 
     branch: str  # light | full | action
+    #: 直前にパジュが答えたことの聞き直し（2026-12-21）。ループが主LLM に 1 行添え、前の答えで調べものを済まさない。
+    re_asked: bool = False
     text: str = ""  # light：発話／action：つなぎの一言
     effort: str = "low"  # full：思考の深さ（既定 low・課題5 G 章）
     action: str = "recall"  # action：どの動作で調べるか
@@ -847,6 +849,7 @@ class Arbiter:
         min_conf: float = 0.6,
         promise_min: float = 0.5,
         mood_quiet_min: float = 0.5,
+        reask_min: float = 0.5,
         me: "Callable[[], str] | None" = None,
         decider=None,
     ) -> None:
@@ -859,6 +862,8 @@ class Arbiter:
         self._promise_min = promise_min
         #: 沈んで黙ると見なすはいの確率の境目（`AgentConfig.arbiter_mood_quiet_min`・記-al 決定 139）。
         self._mood_quiet_min = mood_quiet_min
+        #: 聞き直しと見なすはいの確率の境目（`AgentConfig.arbiter_reask_min`・2026-12-21）。
+        self._reask_min = reask_min
         self._writer = writer
         self._timeout = timeout
         #: 確認の答え・聞き取りの確認の答えを使う確信度の下限。ほかの判定と同じ設定の `jev_confidence_min`（環-at）。
@@ -1326,6 +1331,21 @@ class Arbiter:
             camera=inp.can_see,
             suggesting=suggesting,
         )
+        # 聞き直し（2026-12-21・本人の決定）。前の答えに納得していないので、知っていることで答えず調べ直す。
+        try:
+            reask_p = float((got.get("re_asked") or {}).get("noul") or 0.0)
+        except (TypeError, ValueError):
+            reask_p = 0.0
+        re_asked = reask_p >= self._reask_min
+        if re_asked:
+            logger.info("調停（発話）：聞き直し はい %.2f（境目 %.2f）", reask_p, self._reask_min)
+            if m == "answerable" and "research" in offered:
+                reread = "・".join(
+                    p for p in (reread, "聞き直しなので調べ直す（answerable→research）") if p
+                )
+                m = "research"
+                # 聞き直しの線で決めた意味なので、意味の確率は割れていない（残すと「意味が割れた」で聞き返しに落ちる）。
+                meaning = {**meaning, "choice": m, "confidence": 1.0, "probabilities": {m: 1.0}}
         # 声で名前を呼ばれた（仮の呼びかけの続きを含む）のに成立しない言葉は、話しかけられているので黙らず、聞き取れなかったと
         # 伝えて聞き返す（2026-12-07・本人の決定ア）。名前の無い言葉と、キーボードで打った言葉（聞き違えではない）は黙る。
         misheard = inp.named and m == "unformed" and not inp.typed
@@ -1337,7 +1357,18 @@ class Arbiter:
         elif misheard:
             outcome = um.Outcome("ask_back", why="名前で呼ばれたのに成立しない言葉→聞き返す")
         elif m in offered:
-            outcome = um.decide(meaning, got.get(f"action_{m}"), about_paju=about_paju)
+            acts = got.get(f"action_{m}")
+            if re_asked and m == "research":
+                # 聞き直しは前の答えに納得していないので、記憶から答える動作は外す（見直しの指摘・2026-12-21）。
+                acts = um.trim(
+                    acts,
+                    drop=tuple(
+                        k
+                        for k in (acts or {}).get("probabilities") or {}
+                        if str(k).startswith("recall")
+                    ),
+                )
+            outcome = um.decide(meaning, acts, about_paju=about_paju)
         else:
             # 並べていない意味（使えない道具）が返ってきたら使わない。首を回せないのに回す、などを防ぐ。
             # 迷ったときに 2 回目を聞く問いは外したので（出-db 段 A）、主LLM に考えて返させる。
@@ -1431,7 +1462,7 @@ class Arbiter:
             why = f"{outcome.why}・見立て：{guess}" if guess else outcome.why
             self._keep(inp, "発話", state, questions, got, final, why, meaning=m)
         # 倒し先（`_FALLBACK`）は共有の決定なので、書き換えずに写しを返す。
-        return replace(decision, skills=tuple(chosen))
+        return replace(decision, skills=tuple(chosen), re_asked=re_asked)
 
     async def _utterance_final(
         self,

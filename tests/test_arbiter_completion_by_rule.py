@@ -84,7 +84,8 @@ def test_the_wrong_song_is_played_again():
 
 def test_a_research_answer_asks_jev_only_the_listed_actions_and_ignores_confidence():
     jev = _jev_picks("reply_light", confidence=0.1)
-    d, jev, _ = _run((("search_deferred", False, "明日は晴れ"),), jev=jev)
+    # 検索の帰りはいつも主LLM（2026-12-21）なので、軽く返すが残る思い出すの帰りで試す。
+    d, jev, _ = _run((("recall", False, "明日は晴れ"),), jev=jev)
     # 動作の問いのあと、軽い返事が約束していないかも聞く（出-en・2026-12-10）。動作の問いは選択肢だけを並べる。
     (_state, questions), _ = jev.ask.await_args_list[0]
     assert set(questions) == {"action"}
@@ -175,7 +176,8 @@ def test_a_success_is_told_as_done():
 def test_a_long_research_result_is_not_repeated():
     """**反証の側**：調べものの返りは長く W に載っているので、決まったことには繰り返さない（結果は渡す）。"""
     found = "架空市の天気は晴れ。" * 50
-    _, _, writer = _run((("search_deferred", False, found),), jev=_jev_picks("reply_light"))
+    # 検索の帰りはいつも主LLM（2026-12-21）なので、軽く返すが残る思い出すの帰りで試す。
+    _, _, writer = _run((("recall", False, found),), jev=_jev_picks("reply_light"))
     prompt = prompt_of(writer)
     assert "結果：できた" in prompt
     assert "道具の返り：" not in prompt

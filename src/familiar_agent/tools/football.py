@@ -61,7 +61,12 @@ def tool_definition(targets: "list[fs.Target]") -> "dict[str, Any]":
                 "kind": {"type": "string", "enum": list(KINDS)},
                 "team": {
                     "type": "string",
-                    "description": "絞るチームの名前（英語の綴りの一部・任意）",
+                    # 2026-12-21、日本語の名前を英語に直し違え、別のチームの順位を取ってきた（本人の決定：先に綴りを調べさせる）。
+                    "description": (
+                        "絞るチームの名前（英語の綴りの一部・任意）。海外のチームは日本語の名前を英語の綴りに直して渡す。"
+                        "綴りが確かでなければ、先に search_deferred で綴りを確かめてから渡す（分かっていれば調べない。"
+                        "調べものは 1 回の求めで 2 回まで）"
+                    ),
                 },
                 "days": {
                     "type": "integer",

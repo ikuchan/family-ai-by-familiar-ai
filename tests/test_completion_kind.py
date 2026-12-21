@@ -15,8 +15,9 @@ from familiar_agent.core.completion_kind import kind_of
 @pytest.mark.parametrize(
     "action, origin, actions",
     [
-        ("search_deferred", "発話", ("reply_full", "reply_light", "search_deferred")),
-        ("fetch_deferred", "発話", ("reply_full", "reply_light", "search_deferred")),
+        # 頼まれた検索の帰りは、いつも主LLM が答える（2026-12-21・本人の決定）。
+        ("search_deferred", "発話", ("reply_full",)),
+        ("fetch_deferred", "発話", ("reply_full",)),
         ("recall", "発話", ("reply_full", "reply_light", "search_deferred")),
         ("recall_when", "発話", ("reply_full", "reply_light", "search_deferred")),
         ("family_schedule", "発話", ("reply_full", "reply_light", "search_deferred")),

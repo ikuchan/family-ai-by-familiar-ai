@@ -173,7 +173,8 @@ def test_other_light_words_are_not_judged():
     assert d.text == "うん、いいよ。"
     assert all(k == "write" for k, _t in w.calls)
     w2 = _writer(judge="判定：黙る")
-    d2 = _run({"action": _a("reply_light")}, w2, returned=(("search_deferred", False, "晴れ"),))
+    # 検索の帰りはいつも主LLM（2026-12-21）なので、軽く返すが残る思い出すの帰りで試す。
+    d2 = _run({"action": _a("reply_light")}, w2, returned=(("recall", False, "晴れ"),))
     assert all(k == "write" for k, _t in w2.calls)
     assert d2.text == "うん、いいよ。"
 

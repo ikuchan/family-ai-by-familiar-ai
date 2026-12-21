@@ -182,7 +182,9 @@ def test_prompt_holds_no_quotable_sample_utterances():
 
     # 選択肢の説明だけを見る（問いの文に入る意味の名前は言わせる見本ではない）。
     questions = um.fanout_questions(music=True, camera=True, family=[])
-    criteria = [q["criteria"] for q in questions.values()]
+    criteria = [
+        q.get("criteria") for q in questions.values()
+    ]  # はい・いいえの問いは選択肢を持たない
     text = _ALL_TEXT + _jev_state(utterance="x") + str(criteria)
     for sample in re.findall(r"「([^」]*)」", text):
         assert sample.startswith("〜") or len(sample) <= 3, f"見本が残っている: {sample}"

@@ -270,7 +270,10 @@ def test_a_real_search_completion_is_guarded(monkeypatch):
     arbiter = Arbiter(jev=jev, writer=writer_says({"text": LATER}), timeout=2.0)
     arbiter._jev_state = lambda inp, kind: "{}"  # type: ignore[method-assign]
     i = ArbiterInput(
-        utterance="試合の結果は？", workspace_ctx="", returned=[("search_deferred", False, "結果")]
+        # 検索の帰りはいつも主LLM（2026-12-21）なので、軽く返すが残る思い出すの帰りで試す。
+        utterance="前に話したことは？",
+        workspace_ctx="",
+        returned=[("recall", False, "結果")],
     )
     d = asyncio.run(arbiter._completion_by_rule(i, 0.0))
     assert d.branch == "full" and _asked_promise(jev)

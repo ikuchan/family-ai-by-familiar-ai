@@ -165,7 +165,8 @@ def test_the_result_question_gets_the_note_only_when_low():
                 utterance="調べた結果",
                 present_ctx="パパ",
                 current_speaker="パパ",
-                returned=(("search_deferred", False, "x"),),
+                # 検索の帰りはいつも主LLM（2026-12-21）なので、軽く返すが残る思い出すの帰りで試す。
+                returned=(("recall", False, "x"),),
                 tool_return=True,
                 esteem_low=low,
             )

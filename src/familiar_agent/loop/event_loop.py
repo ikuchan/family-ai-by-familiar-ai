@@ -1025,6 +1025,8 @@ class InformationProcessing:
             self._req.accepted_offer = (
                 ""  # もう調べものを投げた。やったあとの反復で「いまやる」を繰り返させない
             )
+        if note := self._re_asked_note():
+            iter_ctx = (iter_ctx + "\n\n" + note) if iter_ctx else note
         if self._req.accepted_offer:
             # 申し出を受けた返事（出-dj・本人の決定 b）。添えないと「しましょうか？」と聞き直しうる。差し戻しの書き直しにも載せる。
             accepted = (
@@ -2343,7 +2345,12 @@ class InformationProcessing:
                 Trigger(kind="完了", query=query, result=out, intent_id=intent_id, index=index)
             )
             return
-        if action == "search_deferred" and self._req.trigger_kind == "発話":
+        # 聞き直されたときは前の答えに納得していないので、記憶の答えで済まさない（2026-12-21）。
+        if (
+            action == "search_deferred"
+            and self._req.trigger_kind == "発話"
+            and not self._req.re_asked
+        ):
             # 聞かれたことを調べる前に、記憶の答えを探す（2026-11-23・本人の決め方：過去の結果は使い、未来は半分で調べ直す）。
             known = await finals.recent_answer(
                 self._agent,
@@ -3065,6 +3072,8 @@ class InformationProcessing:
         self._req.cue_played = False
         self._req.skills = []  # 窓の外で選んだスキルは、その求めのあいだだけ（環-au）
         self._req.accepted_offer = ""  # 器は求めをまたいで使い回す（出-dj）
+        self._req.re_asked = False
+        self._req.re_asked_lookups = 0
         self._req.said_on_the_way = []  # 閉じる所に届かなかった求めのひとことを持ち越さない（環-bd 段 2）
         self._req.trigger_kind = kind
         # 人が言った瞬間（タイマーの起点・知-n）。寝ていて待つときも、待つ前に取る（「3 分後」を内省の長さだけ遅らせない）
@@ -3752,6 +3761,18 @@ class InformationProcessing:
         """
         if device:
             self._to_device("closed", {}, device=device)
+
+    def _re_asked_note(self) -> str:
+        """聞き直されたときに主LLM へ添える 1 行（2026-12-21・本人の決定）。聞き直しでなければ空。"""
+        req = self.__dict__.get("_req")
+        if not getattr(req, "re_asked", False):
+            return ""
+        if len(getattr(req, "lookups", ()) or ()) > getattr(req, "re_asked_lookups", 0):
+            return ""  # もう調べ直しを投げた。届いた結果を読む反復で「調べ直して」を繰り返させない（見直しの指摘）
+        return (
+            "相手は、パジュが直前に答えたことをもう一度聞いている。前の答えに納得していないようだ。"
+            "前の答えを根拠にせず、調べ直して答える"
+        )
 
     def _tell_device_credit(self, err: BaseException) -> None:
         """端末の求めで主LLM が残高切れか利用額の上限で断られたら、その端末へ知らせの文を 1 回返す（環-z・2026-12-21・本人の決定）。
@@ -4811,6 +4832,10 @@ class InformationProcessing:
                 cue.stop()  # 調停が落ちても・時間切れでも、機械音 A は必ず止める
         self._note_confirm_prompt(decision)
         await self._keep_heard_check(decision)
+        if getattr(decision, "re_asked", False) is True:
+            # 主LLM に 1 行添え、前の答えで調べものを済まさない（2026-12-21）。立てたときの調べものの数を控える。
+            self._req.re_asked = True
+            self._req.re_asked_lookups = len(self._req.lookups)
         if getattr(decision, "offer_accepted", False) is True:
             self._req.accepted_offer = offer  # 主LLM に 1 行添える（`_build_system`・出-dj）
             self._req.accepted_offer_lookups = len(self._req.lookups)
@@ -4868,6 +4893,7 @@ class InformationProcessing:
             writer=agent._utility_backend,
             min_conf=float(getattr(agent.config, "jev_confidence_min", 0.6)),
             promise_min=float(getattr(agent.config, "arbiter_promise_min", 0.5)),
+            reask_min=float(getattr(agent.config, "arbiter_reask_min", 0.5)),
             mood_quiet_min=float(getattr(agent.config, "arbiter_mood_quiet_min", 0.5)),
             me=self._me,  # Jev の問いで自分を書く名前（W と同じ・記-z）
             decider=decider,

@@ -136,10 +136,10 @@ capabilities:
     detail: >
       `get_football` reads ESPN's public endpoints (no key) and returns, in Japan time, the results
       (finished and in-play matches), the fixtures (not started, postponed, cancelled) or the
-      standings (top 10 and the asked team) for one target. The targets are the lines of the
+      standings (top 10 and the asked team) for one target. The team is passed in its English spelling; when Paju is not sure how a foreign team's Japanese name is spelled in English, it looks the spelling up first (search_deferred), because on 2026-12-21 a wrong spelling fetched another team's row. The targets are the lines of the
       「見ているサッカー」 section of ME.md (a league code, or a team number for a national team);
       without that section the tool is not offered. Football results are not looked up with search
-      (search snippets carried no dates). The reply starts with the current time and the source.
+      (search snippets carried no dates); only a foreign team's English spelling may be searched, and only when not known (it uses one of the 2 searches a request may make). The reply starts with the current time and the source.
       If ESPN does not answer, results and fixtures are read from API-Football instead (key
       `API_FOOTBALL_KEY` in .env, free plan: only yesterday to tomorrow, no standings); otherwise it fails
       rather than giving an old answer. When the family asks for results and one or two matches are in play or start within 3 hours,

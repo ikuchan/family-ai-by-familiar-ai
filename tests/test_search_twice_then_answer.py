@@ -83,7 +83,8 @@ def test_the_arbiter_does_not_offer_a_third_search():
         return await real(state, questions)
 
     jev.ask = ask
-    kw = {"returned": (("search_deferred", False, "結果2"),), "utterance": "ベスト11を調べて"}
+    # 検索の帰りはいつも主LLM（2026-12-21）で調停は聞かないので、検索を候補に出す思い出すの帰りで試す。
+    kw = {"returned": (("recall", False, "結果2"),), "utterance": "ベスト11を調べて"}
     asyncio.run(decide(jev=jev, origin="発話", spent_actions=frozenset({"search_deferred"}), **kw))
     assert "search_deferred" not in seen[-1]["action"]["criteria"]
     seen.clear()

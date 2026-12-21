@@ -298,7 +298,10 @@ def test_a_requested_football_result_does_not_offer_search_again():
     from familiar_agent.core.completion_kind import kind_of
 
     got = kind_of("get_football", failed=False, result="x", origin="発話", spent_with_results=False)
-    assert got == ("頼まれた調べものの答えが届いた", ("reply_full", "reply_light"))
+    assert got == (
+        "頼まれた調べものの答えが届いた",
+        ("reply_full",),
+    )  # 帰りはいつも主LLM（2026-12-21）
 
 
 def test_search_tells_the_main_llm_to_use_the_football_tool():
@@ -604,3 +607,12 @@ def test_a_backup_refusal_is_logged_without_the_key(caplog):
     assert not ok
     assert "予備でも読めなかった" in caplog.text and "requests" in caplog.text
     assert "ひみつのかぎ" not in caplog.text
+
+
+def test_the_team_field_says_to_check_a_foreign_spelling_first():
+    """2026-12-21 18:14・18:15、主LLM が日本語のチーム名を英語に直し違え、別のチームの順位だけを取ってきた（本人の決定：説明で
+    「綴りが確かでなければ、先に調べてから渡す」と頼む）。"""
+    tool, _ = _tool({})
+    (d,) = tool.get_tool_definitions()
+    desc = d["input_schema"]["properties"]["team"]["description"]
+    assert "英語の綴り" in desc and "確かでなければ" in desc and "search_deferred" in desc

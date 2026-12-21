@@ -48,6 +48,10 @@ _RESEARCH = frozenset(
         "vault",
     }
 )
+#: 頼まれたら、帰りの答えをいつも主LLM が作る調べもの（2026-12-21・本人の決定）。家の記録・予定・思い出すは含めない。
+_ANSWERED_BY_MAIN = frozenset(
+    {"search_deferred", "fetch_deferred", "get_weather", "get_football", "get_news"}
+)
 _LOOK = frozenset({"look", "see"})
 
 #: 端末の求めの音楽を端末の Spotify で開いたときの返りに入る字（端-c c6b・`event_loop._device_music`）。
@@ -139,9 +143,11 @@ def kind_of(
             # 自分から天気予報を見た（知-bx）。天気は検索に任せない（古い抜粋で晴れと伝えた）ので、調べ直すを並べない。
             # サッカーの試合も同じ（知-by 候補 1・探す気持ちで自分から試合を見る）。
             return "自分から調べに行った結果が届いた", ("silent", "talk_light")
-        if action == "get_football":
-            # 頼まれた試合の結果（知-by）。検索で調べ直すと、日付の無い抜粋が取り先の得点と食い違う（見直しの指摘）。
-            return "頼まれた調べものの答えが届いた", ("reply_full", "reply_light")
+        if action in _ANSWERED_BY_MAIN and not self_started:
+            # 頼まれた調べもの（検索・天気・試合・ニュース）の帰りは、いつも主LLM が答える（2026-12-21・本人の決定）。
+            # 12/21 18:14・18:15、試合の道具が別のチームの順位を取ってきたのに、軽量LLM がそのまま短く答えた。主LLM なら問いと
+            # 結果の食い違いに気づいて調べ直せる。調べ直しも主LLM が選ぶので、ここで調べ直すを並べない。
+            return "頼まれた調べものの答えが届いた", ("reply_full",)
         if self_started:
             return "自分から調べに行った結果が届いた", ("silent", "talk_light", "search_deferred")
         return "頼まれた調べものの答えが届いた", ("reply_full", "reply_light", "search_deferred")

@@ -170,6 +170,11 @@ class Request:
     # 相手が受けたパジュの申し出の文と、受けたときの調べものの数（出-dj）。主LLM が調べものを投げるまで system に添える
     # （差し戻しの書き直しにも載せ、やったあとの反復には載せない・`_build_system`）。
     accepted_offer: str = ""
+    # 直前にパジュが答えたことの聞き直し（2026-12-21・本人の決定）。主LLM に 1 行添え、前の答えで調べものを済まさない。
+    # 求めの始めに戻す。
+    re_asked: bool = False
+    # 聞き直しの印を立てたときの調べものの数。これより増えたら（調べ直しを投げたら）1 行を外す（見直しの指摘）。
+    re_asked_lookups: int = 0
     accepted_offer_lookups: int = 0
     # 窓の外の求めで、調停の Jev が「使う」と選んだスキルの名前（環-au）。求めのあいだだけ載せる（窓の中は窓の会話が持つ）。
     skills: list[str] = field(default_factory=list)
