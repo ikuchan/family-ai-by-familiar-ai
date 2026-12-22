@@ -47,10 +47,10 @@ def test_g_d_direction_matches_design():
     def m(**over):
         return replace(r, **over)
 
-    # BOND：P 負が主駆動（快が無いほど募る）
-    assert g_d(m(p=0.02)).bond > g_d(m(p=0.90)).bond
-    # BOND：Pn 正も駆動する（不快でも募る）
-    assert g_d(m(pn=0.80)).bond > g_d(r).bond
+    # BOND：P 正が主駆動（嬉しいほど募る・記-al 決定 160）
+    assert g_d(m(p=0.90)).bond > g_d(m(p=0.02)).bond
+    # BOND：Pn は負（不快なら募りにくい）
+    assert g_d(m(pn=0.80)).bond < g_d(r).bond
     # SEEKING：A 主駆動（高ぶりで探索）
     assert g_d(m(a=0.90)).seeking > g_d(m(a=0.10)).seeking
     # SAFETY：Dom 負が主駆動（無力・コントロール喪失で安全希求）

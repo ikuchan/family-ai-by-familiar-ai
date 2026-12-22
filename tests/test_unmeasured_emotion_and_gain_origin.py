@@ -101,8 +101,8 @@ def test_the_old_origin_reproduces_the_old_behaviour():
     assert g.bond == pytest.approx(_CFG.bias_bond, abs=1e-9)
 
 
-def test_the_direction_of_the_coefficients_is_unchanged():
-    """BOND は P が低いほど募る（寂しい）。係数の意味は変えていない。"""
+def test_bond_grows_faster_when_content_than_lonely():
+    """BOND は P が高いほど募る（嬉しいほど話しかけたくなる・記-al 決定 160）。"""
     lonely = g_d(MoodPAD(p=0.05, pn=REST_PAD.pn, a=REST_PAD.a, dom=REST_PAD.dom))
     content = g_d(MoodPAD(p=0.90, pn=REST_PAD.pn, a=REST_PAD.a, dom=REST_PAD.dom))
-    assert lonely.bond > content.bond
+    assert content.bond > lonely.bond
