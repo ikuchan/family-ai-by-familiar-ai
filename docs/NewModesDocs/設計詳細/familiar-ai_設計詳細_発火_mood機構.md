@@ -28,7 +28,7 @@ $$g_{D,i}(M) = \mathrm{logistic}\Big(\mathrm{logit}(b_i) + \sum_j C_{ij}\cdot \m
 - $C_{ij}$＝変調行列（5欲求×4 PAD 軸・Config）。
 - $x_j$＝各 PAD 軸の生の感情値（0〜1・全軸中立0.5）。logit で畳み込み前へ戻す（**引き算不要・中立0.5→0**）。
 - **ロジット合成で 0/1 端に漸近**＝崖なし・低頻度欲求の mood 過敏も緩和。
-- 中立 mood（全軸0.5）では $\sum_j C_{ij}\,\mathrm{logit}(x_j)=0$ となり $g_{D,i}=b_i$。
+- 平静の気分（`REST_PAD`）では和が 0 となり $g_{D,i}=b_i$。コードは $\mathrm{logit}(x_j)$ から平静の値の $\mathrm{logit}(r_j)$ を引いて足す（平静を 0.5 から動かしたため。0.5 の軸では引く分が 0）。
 - **自尊の項（BOND だけ・記-al 決定 159・2026-12-22）**：ロジットの和に $-0.7\cdot(\mathrm{logit}(e)-\mathrm{logit}(0.7))$ を足す（$e$＝自尊、0.2 より下は 0.2 として扱う）。自尊が低いほど BOND が速く溜まる。平静の気分で、自尊 0.85 なら 11.1 時間、0.7 なら 6 時間、0.3 なら 1.8 時間（`DriveConfig.c_bond_esteem`）。
 ### 2.3 神経科学の leaky integrator との対応
 - 膜電位＝$drive_i$／静止電位＝drive=0（中立の感情＝0.5）／閾値で all-or-none＝$\Theta_{fire}$ 超えで発火／発火後リセット＝放電 $q_i$。
@@ -56,7 +56,8 @@ $$drive_i \leftarrow \mathrm{clip}\big(drive_i + rate\cdot mult_i(t)\cdot learn\
 - 発火で $n_i \leftarrow \min(20, n_i+1)$。人の発話（`_last_human_at`）が最後に会話を見た時刻
   `reset_at` より新しければ全軸 $n_i \leftarrow 0$（会話で基準へ戻る）。入退室は会話でない。
 - REST は持たない（夜に募らせる別の規則がある）。
-- 不在 22 時間の見込み：SEEKING 30→60→120→240→480 分で 5 回、SAFETY 60→120→240→480 分で 4 回、BOND 2 回（平静の気分・昼の速さで数えた見込み）。
+- 不在 22 時間の見込み：SEEKING と SAFETY は 2→4→8 時間で 3 回ずつ、BOND は 6→12 時間で 2 回（平静の気分・昼の速さで数えた見込み。BOND は誰かが映っている時間だけで数える）。
+- 話さない日が続くとほぼ止まる。それでよいと本人が決めた（2026-12-23・`設計方針_自尊と期待` 決定 (170)）。
 - 実装：`core/solitude.py`（純関数）・`core/drive_dynamics.accumulate(solitude=)`・T の tick
   （`loop/tonic.step_drives(last_human_at=)`）が更新・`agent_state` の鍵 `drive5_solitude` に永続化。
   発火のログに「ひとり n 回目・次は約 X 分後」を添える。
