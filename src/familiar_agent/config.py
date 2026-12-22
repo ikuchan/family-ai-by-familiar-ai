@@ -1201,9 +1201,10 @@ class DriveConfig:
 
     # バイアス b_i（中立時 g_{D,i}=b_i・0〜1・仮値）
     bias_seeking: float = 0.20
-    bias_safety: float = 0.05
+    bias_safety: float = 1 / 60  # 平静で 1 時間（記-al 決定 163・2026-12-22 本人。前は 20 分）
     #: 平静の気分で自分から見回るときに見る定点の数（環-bo・2026-12-18・仮（本人の確認待ち）・`look_around_limit`）
     look_around_calm: int = 2
+    look_around_most: int = 3  # どんな気分でもここまで（記-al 決定 163）
     bias_bond: float = 0.0028  # 平静で 6 時間（記-al 決定 160・2026-12-22 本人。前は 3 時間）
     bias_rest: float = 0.0009
 
@@ -1268,7 +1269,8 @@ class DriveConfig:
 
     # 変調行列 C_ij（各欲求の [P, Pn, A, Dom]・絶対値≤1.0・仮値）
     c_seeking: tuple[float, float, float, float] = (0.0, -0.5, 1.0, 0.4)
-    c_safety: tuple[float, float, float, float] = (0.0, 0.75, 0.25, -1.0)
+    # 沈むと見に行くのが減り、嬉しいと増える（記-al 決定 75・163）。前は逆の向きだった。
+    c_safety: tuple[float, float, float, float] = (0.0, -0.375, 0.0, 0.5)
     # 嬉しいほど話しかけたくなり、嫌なことがあるとためらう（記-al 決定 8・113・160）。前は逆の向きだった。
     c_bond: tuple[float, float, float, float] = (1.0, -0.5, 0.0, 0.25)
     c_rest: tuple[float, float, float, float] = (-0.68, -0.68, -0.68, 0.0)

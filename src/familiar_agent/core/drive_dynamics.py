@@ -91,8 +91,9 @@ def look_around_limit(mood: MoodPAD, max_iterations: int, cfg: DriveConfig | Non
     （最後の反復は見ずに終える）。少なくとも 1 か所は見て、安全弁の上限（`event_max_iterations`）は超えない。
     """
     cfg = cfg or DriveConfig()
-    # 0.5 はいつも切り上げる（`round` は偶数へ寄せるので、2.5 は 2・3.5 は 4 になる）。
-    looks = math.floor(cfg.look_around_calm * g_d(mood, cfg).safety / cfg.bias_safety + 0.5)
+    # 切り捨てる（少し明るいだけでは平静の数のまま・記-al 決定 163）。1e-6 は平静の割り算の端数で 1 減らないため。
+    looks = math.floor(cfg.look_around_calm * g_d(mood, cfg).safety / cfg.bias_safety + 1e-6)
+    looks = min(looks, cfg.look_around_most)
     return min(max(1, max_iterations), max(2, looks + 1))
 
 

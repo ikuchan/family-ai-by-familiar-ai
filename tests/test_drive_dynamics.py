@@ -53,8 +53,9 @@ def test_g_d_direction_matches_design():
     assert g_d(m(pn=0.80)).bond < g_d(r).bond
     # SEEKING：A 主駆動（高ぶりで探索）
     assert g_d(m(a=0.90)).seeking > g_d(m(a=0.10)).seeking
-    # SAFETY：Dom 負が主駆動（無力・コントロール喪失で安全希求）
-    assert g_d(m(dom=0.10)).safety > g_d(m(dom=0.90)).safety
+    # SAFETY：Dom 正・Pn 負（沈むと見に行くのが減る・記-al 決定 163）
+    assert g_d(m(dom=0.10)).safety < g_d(m(dom=0.90)).safety
+    assert g_d(m(pn=0.80)).safety < g_d(r).safety
     # REST：P/Pn/A すべて負（情動が鎮まると休みたい）
     assert g_d(m(p=0.02, pn=0.02, a=0.10)).rest > g_d(m(p=0.90, pn=0.90, a=0.90)).rest
 
@@ -142,20 +143,19 @@ def test_tick_persists_to_drive5():
 def test_the_look_around_limit_follows_the_safety_gain():
     """見回りの反復の上限は、気分が safety を強める度合いで決まる。平静で 2 か所（上限 3）を見る。
 
-    **反証の側**：落ち着いた気分では短く、不安な気分では長くなり、安全弁の上限は超えない。
+    **反証の側**：沈んだ気分では短く、自信のある気分では長くなり、安全弁の上限は超えない（記-al 決定 163）。
     """
     from familiar_agent.core.drive_dynamics import look_around_limit
 
     calm = look_around_limit(REST_PAD, 5)
-    settled = look_around_limit(MoodPAD(p=0.17, pn=0.06, a=0.50, dom=0.58), 5)
-    uneasy = look_around_limit(MoodPAD(p=0.1, pn=0.5, a=0.7, dom=0.3), 5)
+    low = look_around_limit(MoodPAD(p=0.08, pn=0.18, a=0.50, dom=0.36), 5)
+    sure = MoodPAD(p=0.3, pn=0.01, a=0.3, dom=0.9)
     assert calm == 3
-    assert settled < calm < uneasy
-    assert uneasy == 5
-    assert look_around_limit(MoodPAD(p=0.1, pn=0.5, a=0.7, dom=0.3), 4) == 4  # 安全弁を超えない
-    assert (
-        look_around_limit(MoodPAD(p=0.3, pn=0.01, a=0.3, dom=0.9), 5) == 2
-    )  # 少なくとも 1 か所は見る
+    assert low < calm < look_around_limit(sure, 5)
+    assert look_around_limit(sure, 5) == 4  # 見るのは 3 か所まで
+    assert look_around_limit(sure, 3) == 3  # 安全弁を超えない
+    # 少なくとも 1 か所は見る
+    assert look_around_limit(MoodPAD(p=0.1, pn=0.5, a=0.7, dom=0.3), 5) == 2
     assert (
         look_around_limit(REST_PAD, 1) == 1
     )  # 安全弁が 1 なら 1（下限より安全弁が先・見直しの指摘）

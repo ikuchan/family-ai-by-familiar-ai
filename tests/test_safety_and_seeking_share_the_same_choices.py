@@ -123,8 +123,8 @@ def test_the_two_voices_differ_by_what_they_look_for(monkeypatch):
 
 def _limit(axis, returned):
     req = SimpleNamespace(trigger_kind="情動", fired_axis=axis)
-    settled = MoodPAD(p=0.3, pn=0.01, a=0.3, dom=0.9)
-    with patch("familiar_agent.db.read_if_free", return_value=(True, settled)):
+    low = MoodPAD(p=0.08, pn=0.18, a=0.50, dom=0.36)
+    with patch("familiar_agent.db.read_if_free", return_value=(True, low)):
         return max_chain_now(req, 5, frozenset(returned))
 
 
