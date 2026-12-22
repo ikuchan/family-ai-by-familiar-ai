@@ -44,8 +44,8 @@ def test_nothing_happens_when_everything_is_calm():
     assert e.a == pytest.approx(0.4)  # 高ぶりは渡したまま（いまの驚きのまま変えない）
 
 
-# (4) ベースは W の感情の平均と平静を、Safety の高さでなめらかに混ぜる
-@pytest.mark.parametrize(("safety", "want"), [(0.0, 0.10), (0.5, 0.35), (1.0, 0.60)])
+# (4) ベースは W の感情の平均と平静を、Safety の高さ（2 乗して読む・`safety_power`）でなめらかに混ぜる
+@pytest.mark.parametrize(("safety", "want"), [(0.0, 0.10), (0.5, 0.225), (1.0, 0.60)])
 def test_the_base_moves_from_calm_to_w_with_safety(safety, want):
     w = MoodPAD(p=0.6, pn=0.1, dom=0.5)
     e = _e(w=w, drives=AiDrivers(seeking=0.5, safety=safety))

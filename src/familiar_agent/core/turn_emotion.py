@@ -91,6 +91,15 @@ def _s_curve(x: float, center: float, steep: float) -> float:
     return (raw(_clip(x)) - lo) / (hi - lo)
 
 
+def _seeking_felt(x: float, line: float) -> float:
+    """Seeking の高さを、境が 0.5 に当たる目盛りに読み替える（0 と 1 は動かない）。
+
+    間隔を延ばすと同じ時間でも低く溜まるので、そのまま読むと感情の出方が変わる（`設計方針_自尊と期待` 決定 166）。
+    """
+    x = _clip(x)
+    return 0.5 * x / line if x < line else 0.5 + 0.5 * (x - line) / (1.0 - line)
+
+
 def _get(pad: MoodPAD, axis: str) -> float:
     return float(getattr(pad, axis))
 
@@ -118,7 +127,7 @@ def turn_emotion(
     見た言葉（話し手が分からなければ None）。
     """
     calm = MoodPAD()
-    safety = _clip(drives.safety)
+    safety = _clip(drives.safety) ** k.safety_power
     # その人の記憶の量（決定 (3)）。話し手が分からない回は `UNKNOWN_SPEAKER_KNOWN`。
     known = person.n / (person.n + k.person_n0) if person is not None else UNKNOWN_SPEAKER_KNOWN
     # ベース（決定 (4)、(3)）：W の平均にその人との記憶の感情を混ぜ、Safety で平静と混ぜる。
@@ -139,7 +148,7 @@ def turn_emotion(
     d = {ax: k.text * (_get(text, ax) - _get(calm, ax)) for ax in _AXES}  # 文の読み（決定 (8)）
     # その人との記憶の温かさ（決定 (3)）。温かいほど Bond の快が大きく、Rest の不快が小さい。
     warm = 1.0 + (person.pad.p - person.pad.pn) if person is not None else 1.0
-    seeking = _clip(drives.seeking)
+    seeking = _seeking_felt(drives.seeking, k.seek_line)
     if person is not None:  # 期待との差（決定 (2)）：強さは距離、向きは情動
         z = person.surprise()
         d["p"] += k.dist * z * seeking
@@ -147,13 +156,12 @@ def turn_emotion(
         d["pn"] += k.dist * z * safety
     if not talked:  # 会話ではない回は、情動の表を引かない（ベースと文の読みと距離だけ）
         scene = Scene()
-    line = k.seek_line
-    if seeking >= line and (scene.asked or scene.learned):  # 決定 (5)
-        v = k.seek * (seeking - line) / (1 - line) * known
+    if seeking >= 0.5 and (scene.asked or scene.learned):  # 決定 (5)
+        v = k.seek * (seeking - 0.5) / 0.5 * known
         d["p"] += v
         d["dom"] += v
-    if seeking < line and scene.asked:
-        v = k.seek * (line - seeking) / line * known
+    if seeking < 0.5 and scene.asked:
+        v = k.seek * (0.5 - seeking) / 0.5 * known
         d["pn"] += v
         d["dom"] -= v
     rest = _clip(drives.rest)

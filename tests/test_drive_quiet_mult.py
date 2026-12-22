@@ -51,10 +51,10 @@ def test_accumulation_slows_by_the_quiet_multiplier():
 
 
 def test_seeking_fires_at_most_once_an_hour_at_night():
-    """中立 mood の深夜、探索が 0 から Θ_fire へ至るまでが 1 時間より短くならない。いまは約 6 時間。
+    """中立 mood の深夜、探索が 0 から Θ_fire へ至るまでが 1 時間より短くならない。いまは約 24 時間。
 
-    #13 の要求は、探索の発火を 1 時間に 1 回程度に抑えること。昼の間隔を 5 分から 30 分に延ばした（記-al 決定 166）
-    ので、倍率 0.083 のままで深夜は約 6 時間になる。放電は
+    #13 の要求は、探索の発火を 1 時間に 1 回程度に抑えること。昼の間隔を 5 分から 2 時間に延ばした（記-al 決定 166）
+    ので、倍率 0.083 のままで深夜は約 24 時間になる。放電は
     全放電（q = 1−ε）なので、0 から閾値までの時間がそのまま発火の周期になる。
     """
     cfg = effective_drive_cfg(DriveConfig(), now=_DEEP_NIGHT)
@@ -62,7 +62,7 @@ def test_seeking_fires_at_most_once_an_hour_at_night():
     per_second = cfg.rate * cfg.mult * cfg.learn * cfg.bias_seeking
     seconds_to_fire = cfg.theta_fire / per_second
     assert seconds_to_fire >= 3600.0
-    assert seconds_to_fire == pytest.approx(6 * 3600.0, rel=0.05)
+    assert seconds_to_fire == pytest.approx(24 * 3600.0, rel=0.05)
 
 
 def test_step_drives_applies_the_time_of_day_multiplier():

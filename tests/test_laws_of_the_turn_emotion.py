@@ -29,8 +29,8 @@ LAWFUL = settings(
 )
 K = TurnEmotionConfig()
 EPS = 1e-9
-#: 文書の境：Seeking は 1/12（平静で 2.5 分ぶん）を境に向きが変わる、Rest は一定（既定 0.5）を超えると不快。
-DOC_SEEK_LINE = 1 / 12
+#: 文書の境：Seeking は 1/48（平静で 2.5 分ぶん）を境に向きが変わる、Rest は一定（既定 0.5）を超えると不快。
+DOC_SEEK_LINE = 1 / 48
 
 U = st.floats(min_value=0.0, max_value=1.0)
 PAD = st.builds(MoodPAD, p=U, pn=U, a=U, dom=U)
@@ -339,7 +339,7 @@ def test_bond_distance_and_low_seeking_each_really_move():
         near = _run(c)
         far = _run({**c, "person": replace(c["person"], closeness=0.2)})
         assert (far.dom > near.dom) is up and (far.dom < near.dom) is not up, (seeking, safety)
-    for seeking in (0.08, 0.04, 0.0):
+    for seeking in (0.02, 0.01, 0.0):
         c = _plain(seeking=seeking)
         asked = _run({**c, "scene": Scene(asked=True)})
         assert asked.pn > _run(c).pn and asked.dom < _run(c).dom, seeking

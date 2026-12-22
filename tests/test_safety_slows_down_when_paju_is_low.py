@@ -1,7 +1,7 @@
-"""SAFETY は平静で 1 時間、沈むと遅くなり、嬉しいと速くなる（`設計方針_自尊と期待` 決定 75・163、2026-12-22 本人）。
+"""SAFETY は平静で 2 時間、沈むと遅くなり、嬉しいと速くなる（`設計方針_自尊と期待` 決定 75・163、2026-12-22 本人）。
 
 本人「セーフティ多すぎませんか？」→「おすすめで」。前は平静で 20 分、沈むほど速かった。家では会話の多い日に
-1 日 32 回、1 時間に 6 回まで動いていた。
+1 日 32 回、1 時間に 6 回まで動いていた。同じ日に 1 時間を経て、「普通の時に２時間くらい」で 2 時間にした。
 """
 
 from __future__ import annotations
@@ -20,21 +20,21 @@ HAPPY = MoodPAD(p=0.50, pn=0.05, a=0.55, dom=0.62)
 
 
 @pytest.mark.parametrize(
-    ("mood", "minutes"), [(REST_PAD, 60), (NO_REPLY, 100), (HARD, 160), (HAPPY, 35)]
+    ("mood", "minutes"), [(REST_PAD, 120), (NO_REPLY, 206), (HARD, 329), (HAPPY, 71)]
 )
 def test_the_times_shown_to_the_family(mood, minutes):
     got = CFG.theta_fire / (CFG.rate * CFG.learn * g_d(mood, CFG).safety) / 60
     assert got == pytest.approx(minutes, abs=5)
 
 
-def test_it_does_not_fire_before_an_hour_and_does_after():
+def test_it_does_not_fire_before_two_hours_and_does_after():
     def after(minutes: int) -> float:
         d = AiDrivers()
         for _ in range(minutes):
             d = accumulate(d, REST_PAD, dt=60.0, cfg=CFG)
         return d.safety
 
-    assert after(55) < CFG.theta_fire <= after(65)
+    assert after(115) < CFG.theta_fire <= after(125)
 
 
 def test_a_low_paju_looks_at_fewer_places():
