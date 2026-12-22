@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -17,8 +18,9 @@ from datetime import date
 
 from ..io.oif import MI
 from ..core.structured_ask import read_json_merged
-from ..core import measure
+from ..core import expectation, measure
 from ..core import self_image as si
+from ..mood_register import load_current_esteem
 from ..store import clock
 
 logger = logging.getLogger(__name__)
@@ -53,7 +55,7 @@ _PROMPT = """\
 - 各欄の行数と 1 行の字数：望み {hopes_rows} 行×{hopes_chars} 字、気がかり {concerns_rows} 行×{concerns_chars} 字、価値 {values_rows} 行×{values_chars} 字。
 - 変えた行には、根拠にした出来事の id を sources に書く（出来事に無いことは書けない）。
 - 具体の名前・場所・日付は書かない。構えとして抽象化する。
-
+{lean}
 [いまの自己像]
 {image}
 
@@ -65,6 +67,13 @@ _PROMPT = """\
 """
 
 
+#: 自尊の段（`expectation.esteem_band`）ごとに、見直しの守ることへ足す 1 行（記-al 決定 168）。ふつうは足さない。
+_LEAN = {
+    "低い": "- いまは自分に自信が持てない。うまくいかなかった出来事を先に振り返り、見直すなら「気がかり」を中心にする。ほかの欄も、出来事に合わなくなった行は直す。\n",
+    "高い": "- いまは自分に自信がある。見直すなら「望み」を中心にし、まだしていないことへ望みを広げる。ほかの欄も、出来事に合わなくなった行は直す。\n",
+}
+
+
 def _image_json(image: si.SelfImage) -> str:
     return json.dumps(
         {name: [{"text": x.text} for x in image.field(name)] for name in si.FIELDS},
@@ -73,9 +82,17 @@ def _image_json(image: si.SelfImage) -> str:
 
 
 async def propose(
-    agent, image: si.SelfImage, materials: list, *, today: "date | None" = None
+    agent,
+    image: si.SelfImage,
+    materials: list,
+    *,
+    today: "date | None" = None,
+    esteem: str = "ふつう",
 ) -> Proposal:
-    """LLM に見直しを頼み、検査して通れば新しい自己像を返す。DB には書かない（呼び手が書く）。"""
+    """LLM に見直しを頼み、検査して通れば新しい自己像を返す。DB には書かない（呼び手が書く）。
+
+    `esteem` は自尊の段。低いと「気がかり」、高いと「望み」を中心に見直させる（記-al 決定 168）。
+    """
     today = today or clock.today_local()
     prompt = _PROMPT.format(
         max_changes=MAX_CHANGES,
@@ -85,6 +102,7 @@ async def propose(
         concerns_chars=si.FIELDS["気がかり"][1],
         values_rows=si.FIELDS["価値"][0],
         values_chars=si.FIELDS["価値"][1],
+        lean=_LEAN.get(esteem, ""),
         image=_image_json(image),
         materials="\n".join(f"- {m.obs_id} [{m.direction}] {m.text}" for m in materials),
     )
@@ -153,7 +171,8 @@ async def update_self_image(agent, materials: list) -> Proposal:
     if not materials:
         measure.record("層2", 変えた=0, 見送り="材料なし")
         return Proposal(image=image, applied=False, changed=0, reason="材料なし")
-    out = await propose(agent, image, materials)
+    esteem = expectation.esteem_band(await asyncio.to_thread(load_current_esteem))
+    out = await propose(agent, image, materials, esteem=esteem)
     if out.applied:
         si.store(out.image)
         content = "自己像を見直した：" + "／".join(out.diffs)
@@ -163,7 +182,7 @@ async def update_self_image(agent, materials: list) -> Proposal:
             now=True,
             **agent._observation_perspective(),
         )
-        logger.info("rest 自己像：%d 行を変えた", out.changed)
+        logger.info("rest 自己像：%d 行を変えた（自尊 %s）", out.changed, esteem)
     else:
         logger.info("rest 自己像：変えなかった（%s）", out.reason or "変える必要なし")
     measure.record("層2", 変えた=out.changed, 見送り=out.reason or "-")
