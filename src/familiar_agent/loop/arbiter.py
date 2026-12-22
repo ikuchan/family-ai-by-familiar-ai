@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from typing import Any
 from collections.abc import Awaitable, Callable
 
+from ..core.drive_autonomy import PATROL_AXES
 from ..core import measure
 from ..core.aio import wait_within
 from ..core.utterance_meaning import ASK_BACK_MAX_CHARS
@@ -610,6 +611,9 @@ class ArbiterInput:
     fired_axis: str = ""
     #: 「前に自分から話しかけたのは N 分前。」（`core/self_talk.note`・出-ee）。bond の求めだけ。Jev の [いま湧いたこと] の頭に載せる。
     self_talk_note: str = ""
+    #: 気分の数字とほかの情動の行（主LLM が見る `[内部状態(PI)]` と同じ・決定 164）。情動の求めの最初の判断だけ入れる。W を選ぶ
+    #: ときに使った気分なので、W と一緒に見せる。気分でどれを選ぶかの指示は書かない。
+    pi_ctx: str = ""
     #: 自尊が「低い」か（`expectation.esteem_band`・記-al 決定 123）。低いときだけ、作業状態の頭に自尊の行を置き、
     #: bond の求めと結果の問いに整理ヘの文を足す。高い、ふつうのときは今のまま（決定 118、123）。
     esteem_low: bool = False
@@ -660,13 +664,14 @@ _COMPLETION_TEXT: "dict[str, str]" = {
     "reply_full": "結果を読んで、考えて返す",
     "talk_full": "記憶を踏まえて、考えて話しかける",
 }
+#: 自分から見回る先。部屋はカメラがあるとき、天気（知-bx）・サッカーの試合（知-by）・ニュースの見出し（知-ca）は道具が繋がって
+#: いるときだけ並べる。検索に天気や試合を任せると、古い話で知らせる。
+_PATROL_ACTIONS = ("look", "get_weather", "get_football", "get_news", "search_deferred")
 #: 情動の軸 → 2 回目に並べる動作（出-ay 段 4-3・本人の表）。rest は調停に来ない（REST の内省パス）。
 _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
-    # 天気（知-bx・2026-12-07 本人「使えるようにする」）。検索に天気を任せると古い話で知らせる。道具が繋がっているときだけ並べる。
-    # サッカーの試合（知-by 候補 1・2026-12-10 本人）。自分から試合を検索した回が 12/07〜12/09 に 23 回あった。
-    # ニュースの見出し（知-ca 段 2・2026-12-18 本人「Google ニュースのトピックを読む」）。周りを見回るほかにネットを見回る。
-    "seeking": ("search_deferred", "get_weather", "get_football", "get_news"),
-    "safety": ("look", "search_deferred"),
+    # 見回りの先は SEEKING と SAFETY で同じ（決定 162・2026-12-22 本人）。違いは内なる声の文で出す。
+    "seeking": _PATROL_ACTIONS,
+    "safety": _PATROL_ACTIONS,
     # bond の黙るは、少し前に自分から話しかけていたとき（出-ee・2026-12-02・本人の決定 A）。前の話しかけの間は
     # `self_talk_note` が [いま湧いたこと] の頭に載せる。
     "bond": ("talk_light", "talk_full", "silent"),
@@ -695,7 +700,12 @@ def _with_esteem(question: dict, low: bool) -> dict:
     return {**question, "instructions": f"{question['instructions']}\n{_ESTEEM_LOW_NOTE}"}
 
 
+_WEATHER_USE = (
+    "天気予報（気象庁とウェザーニュース）は家族の外出や洗濯の役に立つので、いつも気にかけている。"
+)
 _AFFECT_TEXT: "dict[str, str]" = {
+    "look": "カメラの首を向けて、部屋のいまの様子を見る",
+    "search_deferred": "家族が気にかけていることを、ネットで検索して調べる",
     "silent": "黙る（前に自分から話しかけてから、まだ間がない）",
     "get_weather": "天気予報（気象庁とウェザーニュース）を見る",
     "get_football": "家族が見ているサッカーの試合の結果・日程・順位を見る",
@@ -765,38 +775,36 @@ def _family_call_names(family_md: str) -> "list[str]":
     return [n for n in (call_name_of(m) for m in members) if n]
 
 
-async def _weather_choice(timeout: float) -> str:
-    """探索で Jev に並べる天気の選択肢の文に、使い道と前に見てからの時間を書く（知-ca・2026-12-20 本人「前に天気を見てからの
-    時間を Jev に渡す」）。12/20 の探索 20 回で、天気は毎回並んでいたのに Jev の確率は 0.00〜0.08 で、一度も選ばれなかった。
-    同じ 20 回の状態で聞き直すと（jev-1.16.0・各 2 回）、時間だけを足した文では 0.10〜0.13 に上がるが選ばれず、使い道も書くと
-    13 時間前で 40 回中 15 回、3 日前で 5 回選び、1 時間前では 0 回だった。そのあと本人の文（「…は家族の外出や洗濯の役に立つので、
-    いつも気にかけている。前に見たのは N 時間前」・2026-12-20）に替えると、13 時間前で 32 回、75 時間前で 34 回、1 時間前で 3 回選んだ。
-    時間は日に直さず、いつも時間で書く（本人の文のまま）。
+async def _with_last_seen(texts: "dict[str, str]", timeout: float) -> "dict[str, str]":
+    """見回りの先ごとに、前に見てからの時間を書き足す（外の不確実性・`設計方針_自尊と期待` 決定 165、2026-12-22 本人）。
 
-    前に見た時刻は、道を問わず調停が天気を選んだ記録から読む（発話で頼まれた天気も数える。主LLM が自分で天気の道具を呼んだ回は
-    記録に残らないので数えない）。読めない・`timeout` 秒で読めないときは、前の文のままにする（時間の無い使い道だけでは、見た
-    ばかりでも選びうる）。
+    天気で先に入れた形（知-ca・2026-12-20 本人「前に天気を見てからの時間を Jev に渡す」）を 5 つの先に広げた。過去の発火 40 回の
+    状態で聞き直すと（jev-1.16.0）、SAFETY も SEEKING も、時間のたった先ほど高く付いた。時間は日に直さず、いつも時間で書く。
+
+    前に見た時刻は、道具の結果が届いた時刻から読む（`intents.last_seen`。選んだだけで動かなかった・失敗した先は数えない）。
+    読めない・`timeout` 秒で読めないときは、どの先にも書かない。
     """
-    from ..store import arbiter_records
+    from ..store import intents
 
     try:
-        last = await wait_within(
-            asyncio.to_thread(arbiter_records.last_at, final="get_weather"), timeout
-        )
+        last = await wait_within(asyncio.to_thread(intents.last_seen, tuple(texts)), timeout)
     except Exception:  # noqa: BLE001  時間切れも含む
-        logger.warning(
-            "前に天気を見た時刻を読めなかったので、天気の選択肢は前の文のままにする", exc_info=True
-        )
-        return _AFFECT_TEXT["get_weather"]
-    if last is None:
-        ago = "前に見た記録は無い"
-    else:
-        hours = (datetime.now(timezone.utc) - last).total_seconds() / 3600
-        ago = "前に見たのは 1 時間以内" if hours < 1 else f"前に見たのは {int(hours)} 時間前"
-    return (
-        "天気予報（気象庁とウェザーニュース）は家族の外出や洗濯の役に立つので、いつも気にかけている。"
-        f"{ago}（予報は半日ほどで新しくなる）"
-    )
+        logger.warning("前に見た時刻を読めなかったので、選択肢に時間を書かない", exc_info=True)
+        return texts
+    now = datetime.now(timezone.utc)
+    out = {}
+    for action, text in texts.items():
+        at = last[action]
+        if at is None:
+            ago = "前に見た記録は無い"
+        else:
+            hours = (now - at).total_seconds() / 3600
+            ago = "前に見たのは 1 時間以内" if hours < 1 else f"前に見たのは {int(hours)} 時間前"
+        if action == "get_weather":  # 天気だけは本人の文（2026-12-20）
+            out[action] = f"{_WEATHER_USE}{ago}（予報は半日ほどで新しくなる）"
+        else:
+            out[action] = f"{text}。{ago}"
+    return out
 
 
 async def _not_the_last_seeking(
@@ -918,12 +926,13 @@ class Arbiter:
         )
         # 自尊が低いときの行（決定 123）。W の外に置くので、W を削っても残る（12 月 16 日に試した置き方：作業状態の頭）。
         esteem = _ESTEEM_LOW_LINE if inp.esteem_low else ""
+        pi = f"{inp.pi_ctx}\n\n" if path == "情動" and inp.pi_ctx else ""
         return (
             f"[いま起きたこと]\n{_JEV_LEAD[path]}\n{notes}\n"
             f"[いま]\n{inp.now_ctx or '（分からない）'}\n\n"
             f"[いま誰が居るか]\n{inp.present_ctx or '（分からない）'}\n\n"
             f"{heading}\n{self_talk}{inp.utterance}\n\n"
-            f"[いまの作業状態]\n{esteem}{inp.workspace_ctx or _NO_WORKSPACE}"
+            f"[いまの作業状態]\n{pi}{esteem}{inp.workspace_ctx or _NO_WORKSPACE}"
         )
 
     async def decide(
@@ -1198,8 +1207,8 @@ class Arbiter:
     async def _affect_by_rule(self, inp: ArbiterInput, started: float) -> Decision:
         """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-        seeking は調べに行くか天気予報を見るか試合を見るか（天気と試合の道具は繋がっているときだけ並べる・知-bx・知-by）。safety は見るか調べるか、bond は軽く／考えて話しかけるか、esteem はそれに調べるを
-        足して Jev に聞く。**確信度は使わない**（本人）。Jev が答えない・書けなければ full。ただし seeking は、Jev に
+        seeking と safety は同じ見回りの先（`_PATROL_ACTIONS`・決定 162）から、bond は軽く／考えて話しかけるか黙るか、esteem は
+        話しかける 2 つに調べるを足して Jev に聞く。**確信度は使わない**（本人）。Jev が答えない・書けなければ full。ただし seeking は、Jev に
         聞けない・答えないときも、天気を並べる前と同じく調べに行く（知-bx）。
         """
         from ..backends.jev import choice
@@ -1208,7 +1217,7 @@ class Arbiter:
         actions = tuple(
             a
             for a in _AFFECT_ACTIONS[inp.fired_axis]
-            if a not in _EXTRA_ACTIONS or a in inp.extra_actions
+            if (a not in _EXTRA_ACTIONS or a in inp.extra_actions) and (a != "look" or inp.can_see)
         )
         if not actions:
             return _FALLBACK
@@ -1226,8 +1235,8 @@ class Arbiter:
                 a: _AFFECT_TEXT.get(a) or _COMPLETION_TEXT.get(a, _action_note(a) or a)
                 for a in actions
             }
-            if "get_weather" in texts:
-                texts["get_weather"] = await _weather_choice(_timeout_of(self))
+            if inp.fired_axis in PATROL_AXES:
+                texts = await _with_last_seen(texts, _timeout_of(self))
             questions = {
                 "action": _with_esteem(
                     choice(

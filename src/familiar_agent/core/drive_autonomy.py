@@ -17,6 +17,8 @@ SOCIAL_DRIVES: frozenset[str] = frozenset({"bond", "esteem"})
 # 話しかけるときは独り言でなく「話しかけ」として渡す（出-at）。中身はいま `SOCIAL_DRIVES` と同じだが、
 # 決めごとが別（在席が要るか／声にするか）なので分けて持つ。
 TALKING_AXES: frozenset[str] = frozenset({"bond", "esteem"})
+# 自分から見回る軸（記-al 決定 162）。部屋・天気・ニュース・試合・調べものの同じ先から選ぶ。
+PATROL_AXES: frozenset[str] = frozenset({"seeking", "safety"})
 
 _AXES: tuple[str, ...] = ("seeking", "rest", "bond", "safety", "esteem")
 

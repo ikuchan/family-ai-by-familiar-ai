@@ -1,7 +1,7 @@
 """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-seeking は調べに行くだけ（Jev に聞かない）。天気や試合の道具が繋がっていれば、それを見るも並べて Jev に聞き、Jev が答えなければ
-調べに行く（知-bx）。safety は見るか調べるか、bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）、esteem は話しかける 2 つに
+seeking と safety は同じ見回りの先から選ぶ（記-al 決定 162・`tests/test_safety_and_seeking_share_the_same_choices.py`）。seeking は
+Jev が答えなければ調べに行く（知-bx）。bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）、esteem は話しかける 2 つに
 調べるを足して Jev に聞く。確信度は使わない（本人）。結果が届いた反復は完了の道（段 4-2）を通る。
 """
 
@@ -25,7 +25,7 @@ def _jev_picks(choice: str, confidence: float = 0.1) -> MagicMock:
     return jev
 
 
-def _run(axis, *, jev=None, writer=None, returned=()):
+def _run(axis, *, jev=None, writer=None, returned=(), can_see=True):
     jev = jev or jev_says("full")
     writer = writer or writer_says(
         {
@@ -41,7 +41,7 @@ def _run(axis, *, jev=None, writer=None, returned=()):
             utterance=f"[内的な促し:{axis}] したい",
             origin="情動",
             fired_axis=axis,
-            can_see=True,
+            can_see=can_see,
             talking=axis in ("bond", "esteem"),
             returned=returned,
         )
@@ -50,8 +50,8 @@ def _run(axis, *, jev=None, writer=None, returned=()):
 
 
 def test_seeking_goes_to_search_without_asking_jev():
-    """天気の道具が繋がっていないとき（`extra_actions` が空）。"""
-    d, jev = _run("seeking")
+    """並べる先が調べものしか無いとき（カメラが無く、`extra_actions` が空）。"""
+    d, jev = _run("seeking", can_see=False)
     jev.ask.assert_not_awaited()
     assert (d.branch, d.action, d.query) == ("action", "search_deferred", "架空市 今週末 イベント")
 
@@ -109,6 +109,7 @@ def test_seeking_may_also_look_at_the_weather():
     """
     d, jev = asyncio.run(_seeking_with_weather(_jev_picks("get_weather")))
     assert set(jev.ask.await_args.args[1]["action"]["criteria"]) == {
+        "look",
         "search_deferred",
         "get_weather",
     }
@@ -159,6 +160,7 @@ def test_seeking_may_also_look_at_the_football():
 
     d, jev = asyncio.run(go(("get_weather", "get_football")))
     assert set(jev.ask.await_args.args[1]["action"]["criteria"]) == {
+        "look",
         "search_deferred",
         "get_weather",
         "get_football",
@@ -288,14 +290,15 @@ def _weather_text(monkeypatch, last):
     """探索の発火で Jev に渡る天気の選択肢の文。前に天気を見た時刻は `last`（読めなければ例外を渡す）。"""
     from datetime import datetime, timedelta, timezone
 
-    from familiar_agent.store import arbiter_records
+    from familiar_agent.store import intents
 
-    def last_at(**_kw):
+    def last_seen(actions):
         if isinstance(last, Exception):
             raise last
-        return None if last is None else datetime.now(timezone.utc) - timedelta(hours=last)
+        at = None if last is None else datetime.now(timezone.utc) - timedelta(hours=last)
+        return dict.fromkeys(actions, at)
 
-    monkeypatch.setattr(arbiter_records, "last_at", last_at)
+    monkeypatch.setattr(intents, "last_seen", last_seen)
     _d, jev = asyncio.run(_seeking_with_weather(_jev_picks("get_weather")))
     return jev.ask.await_args.args[1]["action"]["criteria"]["get_weather"]
 

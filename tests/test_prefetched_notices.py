@@ -252,7 +252,7 @@ def test_other_requests_and_empty_results_are_not_judged(monkeypatch):
     async def run():
         for kind, axis, res in (
             ("発話", "", "- x"),
-            ("情動", "safety", "- x"),
+            ("情動", "bond", "- x"),
             ("情動", "seeking", ""),
         ):
             ip = _loop(trigger_kind=kind, axis=axis, results=res)

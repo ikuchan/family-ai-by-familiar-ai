@@ -126,3 +126,22 @@ def test_asking_the_same_words_again_is_not_dropped():
     again = ip._triggers.get_nowait()
     ip._drained_completions.append(again)
     assert ip._drop_orphan_completions() is False
+
+
+def test_a_search_that_was_never_sent_is_not_recorded_as_returned():
+    """使い切った・記憶の答えで済ませた調べものは、完了は積むが、台帳には「投げなかった」と残す（記-al 決定 165）。"""
+    from familiar_agent.core.completion_kind import SEARCH_SPENT
+    from familiar_agent.loop import finals
+
+    for result, state in (
+        (f"{SEARCH_SPENT}。", intents.NOT_SENT),
+        (f"{finals.REUSED_MARK}前に調べて答えた記録：晴れ", intents.NOT_SENT),
+        ("晴れ", intents.RETURNED),
+    ):
+        ip, store = _ip()
+        lk = ip._open_lookup("search_deferred", "天気")
+        ip._drained_completions.append(
+            Trigger(kind="完了", query="天気", result=result, intent_id=lk.intent_id)
+        )
+        asyncio.run(ip._intake())
+        assert store.calls[-1][2]["state"] == state

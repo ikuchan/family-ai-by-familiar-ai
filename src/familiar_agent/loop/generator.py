@@ -191,11 +191,12 @@ def _iter_ctx(
     return text
 
 
-def _pi_ctx(req) -> str:
+def _pi_ctx(req, *, record: bool = True) -> str:
     """mood/drive を PI として渡す（情-f）。気分は数字と家のふだんの幅、欲求は言葉（`core/inner_state`）。
 
     ふだんの幅は REST が晩に測り直して `agent_state` に置いたもの（記-al 決定 128〜130、133）。欲求の境目は
     `InnerStateConfig`（層 3 の設定値・DB > 既定）。数値は計測ログにも書く（ふだんの幅の材料）。DB 失敗は空で degrade。
+    調停へ渡すとき（決定 164）は `record=False`：同じ反復の気分を二重に書くと、ふだんの幅の材料が偏る。
     """
     try:
         from ..config import InnerStateConfig
@@ -216,7 +217,7 @@ def _pi_ctx(req) -> str:
         )
         fired = getattr(req, "fired_axis", "") or ""
         # 数値は計測ログにも（REST が気分のふだんの幅を測り直す材料・欲求の p70 を合わせ直す材料・記-i）。
-        if mood is not None:
+        if record and mood is not None:
             measure.record(
                 "気分",
                 P=f"{mood.p:.2f}",
@@ -224,15 +225,16 @@ def _pi_ctx(req) -> str:
                 A=f"{mood.a:.2f}",
                 Dom=f"{mood.dom:.2f}",
             )
-        measure.record(
-            "欲求",
-            SEEKING=f"{drives.seeking:.2f}",
-            REST=f"{drives.rest:.2f}",
-            BOND=f"{drives.bond:.2f}",
-            SAFETY=f"{drives.safety:.2f}",
-            ESTEEM=f"{drives.esteem:.2f}",
-            発火=fired or "-",
-        )
+        if record:
+            measure.record(
+                "欲求",
+                SEEKING=f"{drives.seeking:.2f}",
+                REST=f"{drives.rest:.2f}",
+                BOND=f"{drives.bond:.2f}",
+                SAFETY=f"{drives.safety:.2f}",
+                ESTEEM=f"{drives.esteem:.2f}",
+                発火=fired or "-",
+            )
         return inner_state.pi_line(mood, drives, fired=fired, usual=usual, p70=p70)
     except Exception as e:  # noqa: BLE001
         logger.debug("PI ctx unavailable: %s", e)

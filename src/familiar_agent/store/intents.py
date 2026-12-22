@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +23,8 @@ RETURNED = "結果が届いた"
 ABORTED = "打ち切った"
 CLOSED = "求めと一緒に閉じた"
 LATE = "閉じた後に届いた"
+#: 完了は積んだが、道具は動かしていない（調べものの使い切り・記憶の答えで済ませた）。
+NOT_SENT = "投げなかった"
 
 _last: "asyncio.Task[None] | None" = None
 _pending: "set[asyncio.Task[None]]" = set()
@@ -106,6 +110,38 @@ def ended(
         _update,
         {"intent_id": intent_id, "state": state, "failed": failed, "result_chars": result_chars},
     )
+
+
+def last_seen(actions: "Iterable[str]") -> "dict[str, datetime | None]":
+    """道具ごとに、いちばん新しく結果が届いた時刻。無ければ None（前に見てからの時間・記-al 決定 165）。
+
+    道は問わない（発話で頼まれたぶんも、主LLM が呼んだぶんも数える）。失敗・打ち切り・閉じた後に届いて捨てた結果・まだ開いて
+    いるものは、見たことにならないので数えない。部屋（`look`）だけは、写真の残った観察から読む。`see` で見た回も数え、カメラが
+    撮れなかった回は数えない（カメラの完了は失敗の印を持たない）。
+    """
+    from ..db import get_db
+
+    wanted = list(actions)
+    db = get_db()
+    with db.lock:
+        conn = db.conn()
+        with conn.cursor() as cur:
+            # 索引は主キーだけ。全部をなめても軽い（2026-12-22 に 3,428 行）。
+            cur.execute(
+                "SELECT action, max(ended_at) FROM intents "
+                "WHERE action = ANY(%s) AND state = %s AND NOT coalesce(failed, false) GROUP BY action",
+                (wanted, RETURNED),
+            )
+            found = dict(cur.fetchall())
+            if "look" in wanted:
+                cur.execute(
+                    "SELECT max(timestamp) FROM observations "
+                    "WHERE direction = '観察' AND image_path IS NOT NULL"
+                )
+                row = cur.fetchone()
+                found["look"] = row[0] if row else None
+        conn.commit()
+    return {action: found.get(action) for action in wanted}
 
 
 async def flush() -> None:

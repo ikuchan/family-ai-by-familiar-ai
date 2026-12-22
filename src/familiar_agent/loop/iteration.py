@@ -77,15 +77,26 @@ def may_stay_silent(*, kind: str, round_: int, returned: bool, source: str) -> b
     return kind == "発話" and round_ == 1 and not returned and source in ("voice", "device")
 
 
-def max_chain_now(req, base: int) -> int:
-    """この反復の上限。自分から見回る求め（safety の軸の情動）だけ、そのときの気分で決める（環-bo）。
+def looks_around(req, returned: "frozenset[str]") -> bool:
+    """部屋を見回っている求めか。SAFETY の発火と、首を向けた帰りの SEEKING（決定 162 で SEEKING も部屋を見る）。
+
+    SEEKING の調べものの帰りは含めない（調べ直しの深さは、これまでどおり安全弁の上限まで）。
+    """
+    if req.trigger_kind != "情動":
+        return False
+    axis = getattr(req, "fired_axis", "")
+    return axis == "safety" or (axis == "seeking" and "look" in returned)
+
+
+def max_chain_now(req, base: int, returned: "frozenset[str]" = frozenset()) -> int:
+    """この反復の上限（何が返ったかで変わるので、W を組んだあとで決める）。部屋を見回っている求め（`looks_around`）だけ、そのときの気分で決める（環-bo）。
 
     見回りの look の帰りに、調停はほぼ毎回「もう一度見る」を選び、安全弁の上限まで首を動かし続けた（12/01〜18 で
     726 回中 723 回）。ほかの求めは安全弁の上限（`base`）のまま。気分は DB の錠が空いているときだけ読み、読めなければ
     平静の気分で決める（錠を待つとループごと止まる・環-be。安全弁の上限に戻すと、その回から見回りがまた長くなる）。
     """
     base = max(1, base)
-    if req.trigger_kind != "情動" or getattr(req, "fired_axis", "") != "safety":
+    if not looks_around(req, returned):
         return base
     from ..core.drive_dynamics import look_around_limit
     from ..db import read_if_free
@@ -110,7 +121,6 @@ class Iteration:
         # いる最中でも、出力せずに畳む。実機で、打ち切った直後に走っていた反復が
         # fetch_deferred を投げ、返事も1つ余計に出た。
         self.gen = ip._request_generation
-        self.max_chain = max_chain_now(ip._req, self.agent.config.event_max_iterations)
 
     async def run(self) -> str:
         decided = await self._intake()
@@ -146,9 +156,7 @@ class Iteration:
         ip._req.iterations += 1
         self.chain = ip._req.iterations
         if self.drained:
-            logger.debug(
-                "event-loop iter=%d/%d QC取込=%d件", self.chain, self.max_chain, self.drained
-            )
+            logger.debug("event-loop iter=%d QC取込=%d件", self.chain, self.drained)
 
     @_timed("想起")
     async def _recall(self) -> None:
@@ -188,6 +196,9 @@ class Iteration:
         # 同じ値を渡す（別々に数えると食い違う）。
         self.present_ctx = _present_ctx(self.agent)
         self.round_ = ip._thinking_round
+        self.max_chain = max_chain_now(
+            ip._req, self.agent.config.event_max_iterations, self.ws.returned_actions
+        )
         logger.debug(
             "event-loop iter=%d/%d 考え=%d回目 顔ぶれ=%s",
             self.chain, self.max_chain, self.round_, self.present_ctx,

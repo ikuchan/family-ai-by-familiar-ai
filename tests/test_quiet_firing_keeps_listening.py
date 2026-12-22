@@ -375,7 +375,7 @@ def test_the_events_of_a_patrol_that_looks_the_same_way_twice_keep_the_laws(monk
     from tests.test_laws_of_the_state_chart import _check
 
     monkeypatch.setattr(
-        iteration, "max_chain_now", lambda req, base: 4
+        iteration, "max_chain_now", lambda req, base, returned: 4
     )  # 見回りの上限は 4 回（12/20 と同じ）
     ip = _patrol_that_looked()
     ip._req.request_id = None  # 求めは駆動体が開く

@@ -50,7 +50,7 @@ from ..core import (
 )
 from ..core.aio import spawn_outside, wait_within
 from ..core.completion_kind import is_spent
-from ..core.drive_autonomy import TALKING_AXES
+from ..core.drive_autonomy import PATROL_AXES, TALKING_AXES
 from ..core.reaction_cue import TIMEOUT_RECORDING, TIMEOUT_WORDS
 from ..core.silence_hold import Heard
 from ..core.tool_gate import gate_personal_tools
@@ -134,6 +134,9 @@ from .prompt import build_event_system_prompt
 from ..core.redact import chars, tag
 
 logger = logging.getLogger(__name__)
+
+#: 調停に見せる気分の行を読む待ちの上限（秒）。ふだんは数ミリ秒で、DB の錠がふさがっているときだけ届く。
+_PI_READ_SEC = 1.0
 
 #: 起点の記録を O へ書くときの上限（字）。会話・独白・情動・知らせの起点。
 #: 待ちの見張りが起きる間隔（秒）。待たせているあいだ、この間隔で窓を延ばす（窓は 10 秒なので 1 秒で足りる）。
@@ -1954,14 +1957,29 @@ class InformationProcessing:
                 or "入力なし",
             )
 
+    async def _pi_for_arbiter(self, returned: tuple) -> str:
+        """情動の求めの最初の判断で、調停に見せる気分とほかの情動の行（記-al 決定 164）。読めなければ空。
+
+        DB の錠を待つとループごと止まるので、別スレッドで読み、待ちに上限を付ける（環-be）。
+        """
+        if self._req.trigger_kind != "情動" or returned:
+            return ""
+        try:
+            return await wait_within(
+                asyncio.to_thread(_pi_ctx, self._req, record=False), _PI_READ_SEC
+            )
+        except asyncio.TimeoutError:
+            logger.warning("気分を %.1f 秒で読めなかったので、調停に渡さない", _PI_READ_SEC)
+            return ""
+
     def _keep_prefetched(self) -> None:
-        """SEEKING の求めで調べものの結果が届いていれば、知らせる値打ちを裏で判定させ、知らせ待ちに置く（記-ag 段 2）。
+        """自分から見回る求め（SEEKING・SAFETY）で調べものの結果が届いていれば、知らせる値打ちを裏で判定させ、知らせ待ちに置く（記-ag 段 2）。
 
         見るのは閉じた時点で届いている結果だけ（閉じたあとに届いた結果は捨てる）。打ち切られた求めは見ない（打ち切られた
         時点で、求めの状態はもう次の求めのもの）。判定は軽量LLM（`prefetch.keep`）で、閉じるのを待たせない。打ち切り（`_drop_work`）で消えないよう、申告と同じ
         `_verdict_tasks` に置く（調べ終えた結果は、あとから古くならない）。
         """
-        if self._req.trigger_kind != "情動" or self._req.fired_axis != "seeking":
+        if self._req.trigger_kind != "情動" or self._req.fired_axis not in PATROL_AXES:
             return
         results = self._search_results(weather=True)
         if not results:
@@ -2756,8 +2774,12 @@ class InformationProcessing:
                     self._talk_line(
                         self._me(), _talk_result(query, workspace.strip_ago(result_text))
                     )
+                sent = not is_spent(c.result) and finals.REUSED_MARK not in (c.result or "")
                 self._ledger.close(
-                    lk.intent_id, state=_intents.RETURNED, failed=lk.failed, result=c.result
+                    lk.intent_id,
+                    state=_intents.RETURNED if sent else _intents.NOT_SENT,
+                    failed=lk.failed,
+                    result=c.result,
                 )
                 if lk.index not in self._req.just_returned:
                     self._req.just_returned.append(lk.index)  # W の最上部に載せる（出-x）
@@ -4883,9 +4905,11 @@ class InformationProcessing:
         cue = self._start_reaction_cue(ws.returned_lookups)
         heard = await self._take_heard_check(ws)
         offer, offer_deep = await self._take_offer(ws)
+        pi_ctx = await self._pi_for_arbiter(ws.returned_lookups)
         try:
             decision = await self._arbiter().decide(
                 self._arbiter_input(
+                    pi_ctx=pi_ctx,
                     utterance=utterance,
                     workspace_ctx=writer_w,  # 狭い窓（記-h）。窓の中では [直近のやりとり] を外す
                     # 書き手の文で起点の言葉のすぐ前に置く（環-ar 段 C）
@@ -5007,6 +5031,7 @@ class InformationProcessing:
         window_ctx: str = "",
         skills: "tuple[skills_mod.Skill, ...]" = (),
         active_skills: "tuple[str, ...]" = (),
+        pi_ctx: str = "",
     ) -> ArbiterInput:
         """調停へ渡す材料。判定（`_decide`）が見る。"""
         from ..capability_state import load_summary
@@ -5065,6 +5090,7 @@ class InformationProcessing:
                 getattr(self._req, "fired_axis", "") or ""
             ),  # 情動を軸で決める（出-ay 段 4-3）
             self_talk_note=self._self_talk_note(),  # 出-ee
+            pi_ctx=pi_ctx,  # 記-al 決定 164
             esteem_low=_esteem_low(),  # 記-al 決定 123
             timer_active=timer_active,  # 操作の言葉の守り（出-aa）
             timer_ctx=timer_frame,  # 軽く返す文にも残りの時間を（ウの 3）
@@ -7230,14 +7256,16 @@ class InformationProcessing:
                 )
 
     def _quiet_at_cap(self) -> bool:
-        """SAFETY の発火の求めか（情-r・2026-11-02・本人の決定イ）。真なら、反復の上限の回は主LLM を呼ばずに黙って閉じる。
+        """部屋を見回っている求めか（`iteration.looks_around`・情-r・2026-11-02・本人の決定イ）。真なら、反復の上限の回は主LLM を呼ばずに黙って閉じる。
 
         SAFETY の発火は話しかけないので、上限の回に主LLM を呼んで書かせても声にならない（11/02 22:27 に画像つきで書かせて
         捨てた）。見回しの上限は、そのときの気分で決まる（`iteration.max_chain_now`・環-bo）。閉じるのは反復の組（`Iteration`）で、ここは決めるだけ。
         """
-        if self._req.trigger_kind != "情動" or getattr(self._req, "fired_axis", "") != "safety":
+        from .iteration import looks_around
+
+        if not looks_around(self._req, self._returned_now):
             return False
-        logger.info("event-loop safety の発火で上限に達したので、主LLM を呼ばずに閉じる")
+        logger.info("event-loop 見回りで上限に達したので、主LLM を呼ばずに閉じる")
         return True
 
     def _never_speaks(self) -> bool:

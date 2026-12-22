@@ -5,7 +5,7 @@ law は `設計方針_ネットを見回る` の決定 (7)（返す見出し）�
 コードの動きを読んで先に同じ文書に書いた。
 
 本物の見出しの読み（`news.headlines`）と道具（`news.NewsTool.call`）、本物の探索の選び直し（`arbiter._not_the_last_seeking`）と
-天気の選択肢の文（`arbiter._weather_choice`）に、生成したページ、時刻、確率、前回の先を流す。期待は文書の文から書いた模型で
+天気の選択肢の文（`arbiter._with_last_seen`）に、生成したページ、時刻、確率、前回の先を流す。期待は文書の文から書いた模型で
 出し、コードの関数で出さない。見出しと出どころは作り物である。
 
 範囲の外：調停が探索で何を並べるか（`tests/test_arbiter_affect_by_rule.py`）、Jev の確率そのもの、ページの読み取りの形
@@ -23,7 +23,7 @@ from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from familiar_agent.loop import arbiter
-from familiar_agent.store import arbiter_records
+from familiar_agent.store import arbiter_records, intents
 from familiar_agent.tools import news
 
 LAWFUL = settings(
@@ -224,12 +224,11 @@ def test_seeking_never_picks_a_place_that_was_not_offered():
 
 
 def _weather(hours_ago) -> str:
-    def last_at(**_kw):
+    def last_seen(actions):
         if isinstance(hours_ago, Exception):
             raise hours_ago
-        if hours_ago is None:
-            return None
-        return NOW - timedelta(hours=hours_ago)
+        at = None if hours_ago is None else NOW - timedelta(hours=hours_ago)
+        return dict.fromkeys(actions, at)
 
     class _Frozen(
         datetime
@@ -239,10 +238,11 @@ def _weather(hours_ago) -> str:
             return NOW
 
     with (
-        patch.object(arbiter_records, "last_at", last_at),
+        patch.object(intents, "last_seen", last_seen),
         patch.object(arbiter, "datetime", _Frozen),
     ):
-        return asyncio.run(arbiter._weather_choice(1.0))
+        texts = {"get_weather": arbiter._AFFECT_TEXT["get_weather"]}
+        return asyncio.run(arbiter._with_last_seen(texts, 1.0))["get_weather"]
 
 
 @LAWFUL
