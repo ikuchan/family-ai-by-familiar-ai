@@ -4054,7 +4054,7 @@ class InformationProcessing:
             logger.warning("event-loop 前の手応えを残せなかった", exc_info=True)
 
     def _feedback_frame(self) -> str:
-        """`[前の手応え]`：話しかけてよいとき（bond・esteem）に、前に返事があった話と返事がなかった話（記-al 段 3）。"""
+        """`[前の手応え]`：話しかけてよいとき（bond）に、前に返事があった話と返事がなかった話（記-al 段 3）。"""
         if not self._talking():
             return ""
         from ..core import talk_feedback as tf
@@ -4066,7 +4066,7 @@ class InformationProcessing:
             return ""
 
     def _suggestion_frame(self) -> str:
-        """`[音楽のおすすめ]`：話しかけてよいとき（bond・esteem）に勧める材料、勧めた日の会話では返事の受け方。
+        """`[音楽のおすすめ]`：話しかけてよいとき（bond）に勧める材料、勧めた日の会話では返事の受け方。
 
         `[遊びのおすすめ]`（環-ba）：話しかけてよいときに、その日まだ誘っていなければ遊びに誘ってよいこと。音楽の
         道具が無くても載せる。両方あるときは空行でつなぐ（どちらを誘うかは書く側が決める）。
@@ -4116,7 +4116,7 @@ class InformationProcessing:
             return ""
 
     def _note_self_talk(self, talked: bool) -> None:
-        """話しかける軸（bond・esteem）の求めで声が出たら、その時刻を残す（出-ee）。人への返事と独り言は数えない。
+        """話しかける軸（bond）の求めで声が出たら、その時刻を残す（出-ee）。人への返事と独り言は数えない。
 
         `talked` は声の前に読んだ「自分から話しかけた声か」（`_talking()`・端末でない・録音でない）。
         """
@@ -5196,7 +5196,7 @@ class InformationProcessing:
         return False
 
     def _talking(self) -> bool:
-        """情動が話しかける軸（bond・esteem）で起きた求めか（出-at）。"""
+        """情動が話しかける軸（bond）で起きた求めか（出-at）。"""
         return self._req.trigger_kind == "情動" and self._req.fired_axis in TALKING_AXES
 
     def _prefetched_turn(self) -> bool:
@@ -5427,7 +5427,7 @@ class InformationProcessing:
         """say の無い文が返事なら、主LLM へ 1 回だけ「say で言って」と差し戻す（出-ck・2026-10-15・本人の決定チ）。
 
         文そのものは機械が声にしない——独り言として書いた文を外に出すことになる（本人）。聞くのは声にしてよい求め
-        （会話・情動の bond・esteem）で、言い直し（`retries`）でも差し戻しの返り（`say_asked`）でもないときだけ。
+        （会話・情動の bond）で、言い直し（`retries`）でも差し戻しの返り（`say_asked`）でもないときだけ。
         差し戻したら真（呼び手は閉じずに言い直しを待つ）。言い直しは発話前の検査を通す。
         """
         req = self._req
@@ -5729,7 +5729,7 @@ class InformationProcessing:
         if not text:
             return "", "沈黙"
         if self._never_speaks():
-            # **会話をしようとするのは BOND と ESTEEM だけ**（出-as §2.1・本人の決定）。見回る・探すなどの
+            # **会話をしようとするのは BOND だけ**（出-as §2.1・本人の決定）。見回る・探すなどの
             # 発火は行動だけで、返事の文は声に出さない（声にしなかっただけの独り言として残る）。
             logger.info(
                 "event-loop %s の発火なので話しかけない：%s", self._req.fired_axis, chars(text)
@@ -7269,7 +7269,7 @@ class InformationProcessing:
         return True
 
     def _never_speaks(self) -> bool:
-        """人が居ても話しかけない求めか。情動の求めで、話しかける軸（bond・esteem、`_talking`）でないもの（出-as §2.1）。
+        """人が居ても話しかけない求めか。情動の求めで、話しかける軸（bond、`_talking`）でないもの（出-as §2.1）。
 
         返事の文を声にしない口（`_speak`）、時間切れの答えを書かない口（`_answer_timed_out`）、電子音を鳴らさない口
         （`_beep_while_waiting`・決定ロ）が、この 1 つで決める。
@@ -7540,7 +7540,7 @@ class InformationProcessing:
                 # 開け直しても、同じ窓の会話の続き（環-ar 段 A）。
                 # 端末の言葉は、名前の無い続きでも開け直す（窓はその端末のもの・2026-12-12）。名前の印は文頭の名前で決めるので、
                 # 印だけで決めると、返事のあいだに家が窓を取り、端末の次の言葉を断る。
-                # 話しかける発火（bond、esteem）の一言も同じ（環-ba・2026-11-15 本人の決定）。「しりとりしない？」や
+                # 話しかける発火（bond）の一言も同じ（環-ba・2026-11-15 本人の決定）。「しりとりしない？」や
                 # 「いま話していい？」への名前の無い「いいよ」を、門で捨てずに受ける。パジュから始めた求めなので、声が出なかった
                 # ときは開けない（何も言っていないのに、家族どうしの会話を受けてしまう）。
                 # 先回りの知らせも同じ（記-al 段 1・2026-12-13 本人「3も4も、反応がなければ失敗したと感じて欲しい」）。名前の無い

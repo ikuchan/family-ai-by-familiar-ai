@@ -10,17 +10,14 @@ from ..config import DriveConfig
 from ..drive_register import AiDrivers
 from .drive_dynamics import DriveFiring
 
-# 社会欲求＝在席が要る（不在なら起こさない）。内的欲求は在席に依らない。
-SOCIAL_DRIVES: frozenset[str] = frozenset({"bond", "esteem"})
-
 # 会話をしようとする軸（出-as §2.1・2026-09-26）。ほかの発火は行動だけで、返事の文は声に出さない。
-# 話しかけるときは独り言でなく「話しかけ」として渡す（出-at）。中身はいま `SOCIAL_DRIVES` と同じだが、
-# 決めごとが別（在席が要るか／声にするか）なので分けて持つ。
-TALKING_AXES: frozenset[str] = frozenset({"bond", "esteem"})
+# 話しかけるときは独り言でなく「話しかけ」として渡す（出-at）。
+# 自尊からは起こさない（記-al 決定 161・2026-12-22 本人）。
+TALKING_AXES: frozenset[str] = frozenset({"bond"})
 # 自分から見回る軸（記-al 決定 162）。部屋・天気・ニュース・試合・調べものの同じ先から選ぶ。
 PATROL_AXES: frozenset[str] = frozenset({"seeking", "safety"})
 
-_AXES: tuple[str, ...] = ("seeking", "rest", "bond", "safety", "esteem")
+_AXES: tuple[str, ...] = ("seeking", "rest", "bond", "safety")
 
 
 def select_fired_axis(firing: DriveFiring, accumulated: AiDrivers) -> str | None:

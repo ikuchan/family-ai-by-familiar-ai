@@ -9,8 +9,8 @@ law は `設計方針_話していいかの決まり` の §2.1（情動の溜�
 関数で出さない。名前は作り名である。
 
 範囲の外：§2.3 の窓と名前の聞き分け（第 4 段・第 7 段）、§2.2 の話者（第 13 段・第 14 段）、名前だけの声で BOND を
-押し上げることと窓を開けること（`tests/test_a_bare_name_opens_quietly.py`）、話しかけるのが BOND と ESTEEM の発火だけで
-あること（`tests/test_affect_speaks_only_for_bond_and_esteem.py`）、§2.5 の黙る、§2.6 の独り言。
+押し上げることと窓を開けること（`tests/test_a_bare_name_opens_quietly.py`）、話しかけるのが BOND の発火だけで
+あること（`tests/test_affect_speaks_only_for_bond.py`）、§2.5 の黙る、§2.6 の独り言。
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ DOC_WORDS_STRICT = (0.30, -0.90)  # 名前＋言葉・厳しい段
 DOC_KNOWN = 0.35  # 誰の声か分かる点数（どれかの家族にこれ以上で当たる）
 
 #: 文書 §2.1 の値。
-DOC_FADE = 3.0  # 誰も居ないあいだ、BOND と ESTEEM は溜まる速さの 1/3 で減る
+DOC_FADE = 3.0  # 誰も居ないあいだ、BOND は溜まる速さの 1/3 で減る
 DOC_QUIET_MULT = 0.083  # 静穏時間（23〜7 時）に溜まる速さに掛ける倍率
 DOC_QUIET_REST = 3.0  # 静穏時間に REST へ掛ける倍率（逆に募らせる）
 
@@ -241,8 +241,8 @@ def test_strict_is_only_for_a_voice_nobody_is_known_by(v, present, scores, near_
     assert got is expected(v, strict=not known, near_ok=near_ok)
 
 
-AXES = ("seeking", "rest", "bond", "safety", "esteem")
-SOCIAL = ("bond", "esteem")
+AXES = ("seeking", "rest", "bond", "safety")
+SOCIAL = ("bond",)
 LONELY = ("seeking", "safety", "bond")  # ひとりのときの間延びを持つ軸（§2.1 の境目の扱い）
 LEVEL = st.sampled_from([0.0, 0.001, 0.3, 0.5, 0.9, 0.998, 1.0])
 PAD = st.sampled_from([0.05, 0.1, 0.3, 0.5, 0.7, 0.95])
@@ -266,8 +266,8 @@ def _cfg_at(at) -> DriveConfig:
 
 @LAWFUL
 @given(state=drive_states())
-def test_bond_and_esteem_grow_only_while_someone_is_here(state):
-    """BOND と ESTEEM は、居るあいだだけ溜まり、誰も居なければ溜まる速さの 1/3 の速さで減る。ほかの 3 軸は居るかに関わらない。"""
+def test_bond_grows_only_while_someone_is_here(state):
+    """BOND は、居るあいだだけ溜まり、誰も居なければ溜まる速さの 1/3 の速さで減る。ほかの 3 軸は居るかに関わらない。"""
     drives, mood, dt, hour, lonely = state
     cfg = _cfg_at(hour)
     here = dd.accumulate(drives, mood, dt=dt, cfg=cfg, solitude=lonely, occupied=True)
@@ -291,7 +291,7 @@ def test_bond_and_esteem_grow_only_while_someone_is_here(state):
 @LAWFUL
 @given(state=drive_states())
 def test_quiet_hours_slow_the_drives_and_raise_rest(state):
-    """静穏時間（23 時ちょうどから 7 時ちょうどの前まで）は、居ても BOND と ESTEEM の溜まる速さを 0.083 倍にする。
+    """静穏時間（23 時ちょうどから 7 時ちょうどの前まで）は、居ても BOND の溜まる速さを 0.083 倍にする。
 
     SEEKING と SAFETY も 0.083 倍、REST は逆に 3 倍にする（§2.1 の境目の扱い）。
     """
@@ -312,7 +312,7 @@ def test_quiet_hours_slow_the_drives_and_raise_rest(state):
 @LAWFUL
 @given(state=drive_states(), occupied=st.booleans())
 def test_loneliness_slows_seeking_safety_and_bond_only(state, occupied):
-    """ひとりのときの間延びは、SEEKING・SAFETY・BOND の溜まる速さ（居ないときは減る速さ）を 2^(−n) 倍にし、REST と ESTEEM は変えない（§2.1 の境目の扱い）。"""
+    """ひとりのときの間延びは、SEEKING・SAFETY・BOND の溜まる速さ（居ないときは減る速さ）を 2^(−n) 倍にし、REST は変えない（§2.1 の境目の扱い）。"""
     _, mood, dt, at, lonely = state
     start = AiDrivers(
         **{a: 0.5 for a in AXES}

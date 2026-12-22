@@ -29,7 +29,6 @@ voice_seeking  # unused variable (src/familiar_agent/config.py:860)
 voice_rest  # unused variable (src/familiar_agent/config.py:866)
 voice_bond  # unused variable (src/familiar_agent/config.py:872)
 voice_safety  # unused variable (src/familiar_agent/config.py:878)
-voice_esteem  # unused variable (src/familiar_agent/config.py:884)
 measure_kind  # unused variable (src/familiar_agent/core/settings.py:20)
 
 # ── 値から引く列挙（`Verdict("important")`）と、DB に残る関係の種類の語彙 ──────────────

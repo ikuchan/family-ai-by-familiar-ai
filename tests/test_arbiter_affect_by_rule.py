@@ -1,8 +1,8 @@
 """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
 seeking と safety は同じ見回りの先から選ぶ（記-al 決定 162・`tests/test_safety_and_seeking_share_the_same_choices.py`）。seeking は
-Jev が答えなければ調べに行く（知-bx）。bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）、esteem は話しかける 2 つに
-調べるを足して Jev に聞く。確信度は使わない（本人）。結果が届いた反復は完了の道（段 4-2）を通る。
+Jev が答えなければ調べに行く（知-bx）。bond は軽く／考えて話しかけるか黙るか（黙るは出-ee）を
+Jev に聞く。確信度は使わない（本人）。結果が届いた反復は完了の道（段 4-2）を通る。
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ def _run(axis, *, jev=None, writer=None, returned=(), can_see=True):
             origin="情動",
             fired_axis=axis,
             can_see=can_see,
-            talking=axis in ("bond", "esteem"),
+            talking=axis in ("bond",),
             returned=returned,
         )
     )
@@ -75,16 +75,6 @@ def test_bond_talks_lightly_or_thinks():
     assert (d.branch, d.text) == ("light", "パパ、おかえり")
     d, _ = _run("bond", jev=_jev_picks("talk_full"))
     assert d.branch == "full"
-
-
-def test_esteem_may_also_search():
-    d, jev = _run("esteem", jev=_jev_picks("search_deferred"))
-    assert set(jev.ask.await_args.args[1]["action"]["criteria"]) == {
-        "talk_light",
-        "talk_full",
-        "search_deferred",
-    }
-    assert (d.branch, d.action) == ("action", "search_deferred")
 
 
 def test_a_result_inside_an_affect_request_is_the_completion_road():

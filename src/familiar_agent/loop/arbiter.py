@@ -600,14 +600,14 @@ class ArbiterInput:
     self_understanding: str = ""
     self_image: str = ""
     season_env: str = ""
-    # 情動のうち話しかける軸（bond・esteem）。light の文を話しかけにする（出-at）
+    # 情動のうち話しかける軸（bond）。light の文を話しかけにする（出-at）
     talking: bool = False
     #: 話しかけるときに勧めてよい曲（`[音楽のおすすめ]`・知-aq）と誘ってよい遊び（`[遊びのおすすめ]`・環-ba）。主LLM にしか
     #: 載らず、軽く話しかける文では勧められなかった。
     suggestion_ctx: str = ""
     #: この反復で道具から返ったもの（名前・失敗の印・結果の文）。完了を機械で分けるのに使う（出-ay 段 4-2）。
     returned: "tuple[tuple[str, bool, str], ...]" = ()
-    #: 情動の求めで発火した軸（seeking・safety・bond・esteem）。情動を軸で決めるのに使う（出-ay 段 4-3）。
+    #: 情動の求めで発火した軸（seeking・safety・bond）。情動を軸で決めるのに使う（出-ay 段 4-3）。
     fired_axis: str = ""
     #: 「前に自分から話しかけたのは N 分前。」（`core/self_talk.note`・出-ee）。bond の求めだけ。Jev の [いま湧いたこと] の頭に載せる。
     self_talk_note: str = ""
@@ -675,7 +675,6 @@ _AFFECT_ACTIONS: "dict[str, tuple[str, ...]]" = {
     # bond の黙るは、少し前に自分から話しかけていたとき（出-ee・2026-12-02・本人の決定 A）。前の話しかけの間は
     # `self_talk_note` が [いま湧いたこと] の頭に載せる。
     "bond": ("talk_light", "talk_full", "silent"),
-    "esteem": ("talk_light", "talk_full", "search_deferred"),
 }
 #: 情動の 2 回目だけの説明（完了の `_COMPLETION_TEXT` より先に引く）。jev-1.14.0 で言い方を 3 通り比べて選んだ（出-ee）。
 #: 自尊が低いときに作業状態の頭に置く行（記-al 決定 123・12 月 16 日に試した形のまま）。
@@ -1207,8 +1206,8 @@ class Arbiter:
     async def _affect_by_rule(self, inp: ArbiterInput, started: float) -> Decision:
         """情動は発火した軸で決め、要るときだけ Jev に 2 回目を聞く（出-ay 段 4-3・2026-10-09・`設計方針_判定の段` §2.2.5）。
 
-        seeking と safety は同じ見回りの先（`_PATROL_ACTIONS`・決定 162）から、bond は軽く／考えて話しかけるか黙るか、esteem は
-        話しかける 2 つに調べるを足して Jev に聞く。**確信度は使わない**（本人）。Jev が答えない・書けなければ full。ただし seeking は、Jev に
+        seeking と safety は同じ見回りの先（`_PATROL_ACTIONS`・決定 162）から、bond は軽く／考えて話しかけるか黙るかを
+        Jev に聞く。**確信度は使わない**（本人）。Jev が答えない・書けなければ full。ただし seeking は、Jev に
         聞けない・答えないときも、天気を並べる前と同じく調べに行く（知-bx）。
         """
         from ..backends.jev import choice

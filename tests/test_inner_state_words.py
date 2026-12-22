@@ -4,7 +4,7 @@
 「とても低い」になる癖があった（境目が重なる軸）。数字と幅なら、どの軸もふだんより上か下かがそのまま伝わる。
 
 **欲求は発火した軸を明示し、ほかは p70 超だけ弱く**。固定の 0.5／0.75 では REST が常に「高」、
-BOND・ESTEEM が常に「低」で情報が無かった。
+BOND が常に「低」で情報が無かった。
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from familiar_agent.drive_register import AiDrivers
 from familiar_agent.mood_register import MoodPAD
 
 _USUAL = UsualRange(p=(0.08, 0.17), pn=(0.06, 0.11), a=(0.50, 0.57), dom=(0.45, 0.58))
-_P70 = DriveP70(seeking=0.66, rest=0.95, bond=0.03, safety=0.75, esteem=0.07)
+_P70 = DriveP70(seeking=0.66, rest=0.95, bond=0.03, safety=0.75)
 
 
 def test_the_mood_is_four_numbers_with_the_usual_range():
@@ -32,7 +32,7 @@ def test_an_unmeasured_mood_says_so():
 
 
 def test_the_fired_drive_comes_first_and_others_only_when_above_their_p70():
-    drives = AiDrivers(seeking=0.9, rest=0.95, bond=0.01, safety=0.8, esteem=0.06)
+    drives = AiDrivers(seeking=0.9, rest=0.95, bond=0.01, safety=0.8)
     words = inner_state.drive_words(drives, fired="seeking", p70=_P70)
     assert words.startswith("発火：SEEKING（探索したい）")
     assert "（ほかに 安心したさ がやや）" in words
@@ -40,14 +40,14 @@ def test_the_fired_drive_comes_first_and_others_only_when_above_their_p70():
 
 
 def test_no_firing_and_nothing_above_p70():
-    drives = AiDrivers(seeking=0.3, rest=0.9, bond=0.0, safety=0.2, esteem=0.05)
+    drives = AiDrivers(seeking=0.3, rest=0.9, bond=0.0, safety=0.2)
     assert inner_state.drive_words(drives, fired="", p70=_P70) == "発火：なし"
 
 
 def test_the_prompt_line_has_the_mood_and_the_drive():
     line = inner_state.pi_line(
         MoodPAD(p=0.30, pn=0.10, a=0.50, dom=0.62),
-        AiDrivers(seeking=0.9, rest=0.95, bond=0.01, safety=0.8, esteem=0.06),
+        AiDrivers(seeking=0.9, rest=0.95, bond=0.01, safety=0.8),
         fired="seeking",
         usual=_USUAL,
         p70=_P70,
@@ -74,7 +74,7 @@ def _agent_with_state(monkeypatch, tmp_path, *, mood=None, drives=None):
         lambda: (
             drives
             if drives is not None
-            else AiDrivers(seeking=0.9, rest=0.95, bond=0.01, safety=0.8, esteem=0.06)
+            else AiDrivers(seeking=0.9, rest=0.95, bond=0.01, safety=0.8)
         ),
     )
     a = MagicMock()
@@ -115,7 +115,7 @@ def test_a_conversation_turn_says_no_firing(monkeypatch, tmp_path):
     _agent_with_state(
         monkeypatch,
         tmp_path,
-        drives=AiDrivers(seeking=0.3, rest=0.95, bond=0.0, safety=0.2, esteem=0.05),
+        drives=AiDrivers(seeking=0.3, rest=0.95, bond=0.0, safety=0.2),
     )
     assert "発火：なし" in _pi_ctx(Request())
 

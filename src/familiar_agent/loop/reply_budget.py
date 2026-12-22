@@ -37,12 +37,12 @@ class ReplyBudget:
     max_tokens: int  # API の出力上限
 
     soliloquy: bool = False  # 情動が起点（独り言）。誰にも向けない・言わなくてもよい
-    talking: bool = False  # 情動のうち話しかける軸（bond・esteem・出-at）。独り言より先に見る
+    talking: bool = False  # 情動のうち話しかける軸（bond・出-at）。独り言より先に見る
 
     def line(self) -> str:
         """主LLM へ渡す 1 行。"""
         if self.talking:
-            # 声にする情動は bond・esteem だけ（出-as）。「誰にも向けない」と内声の「声をかける」が
+            # 声にする情動は bond だけ（出-as）。「誰にも向けない」と内声の「声をかける」が
             # 食い違っていたうえ、話しかけ方がどこにも無かった（出-at・本人の決定イ）。
             return (
                 f"[話しかけ] 目標 {self.target} 字・{self.limit} 字以内"

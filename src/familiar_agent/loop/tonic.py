@@ -156,7 +156,7 @@ class Tonic:
         # 前回の顔ぶれ。差分を取って人の出入りを QD へ積む。None＝まだ一度も見ていない
         # （起動直後に既に居る人を「たった今来た」と扱わないため、空集合と区別する）。
         self._present_names: set[str] | None = None
-        # 自発の可否は `DRIVE5_AUTONOMOUS`（5欲求）で決める（旧 15 欲求の系は環-d で撤去）。
+        # 自発の可否は `DRIVE5_AUTONOMOUS`（4 欲求）で決める（旧 15 欲求の系は環-d で撤去）。
         self._cfg = drive_cfg or DriveConfig()
         self._task: asyncio.Task | None = None
 
@@ -217,7 +217,7 @@ class Tonic:
             logger.debug("tonic 顔ぶれの初回走査：%s", "・".join(sorted(current)) or "誰も居ない")
             return
         # **人の出入りでは話しかけない**（出-as §2.7・2026-09-26）。求めは立てず、記憶に記録だけする。
-        # 居なくなったことは情動の側（bond・esteem が減る）で受ける。
+        # 居なくなったことは情動の側（bond が減る）で受ける。
         if current != previous:
             logger.info("tonic 顔ぶれの変化：%s → %s", _names(previous), _names(current))
         for name in sorted(current - previous):
@@ -295,7 +295,7 @@ class Tonic:
         return isinstance(keys, list) and bool(keys)
 
     def _someone_here(self) -> bool:
-        """**居る**か（知-ai・2026-10-05）：顔ぶれが先、在席（カメラ）が 2 番目。BOND・ESTEEM の溜まり方が見る。
+        """**居る**か（知-ai・2026-10-05）：顔ぶれが先、在席（カメラ）が 2 番目。BOND の溜まり方が見る。
 
         カメラの無い機体・読めないときは、顔ぶれが無ければ居ない扱い（出-as §2.1 のまま）。
         """
@@ -676,7 +676,7 @@ class Tonic:
                 firing, accumulated = await step_drives(
                     dt,
                     last_human_at=getattr(self._agent, "_last_human_at", None),
-                    occupied=self._someone_here(),  # BOND・ESTEEM は映っているときだけ（出-as）
+                    occupied=self._someone_here(),  # BOND は映っているときだけ（出-as）
                 )
                 if not firing.any:
                     continue

@@ -1,7 +1,9 @@
-"""New-5 drive register (SEEKING, REST, BOND, SAFETY, ESTEEM).
+"""Drive register (SEEKING, REST, BOND, SAFETY).
 
-Holds the new 5-drive vector `AiDrivers`, each axis in [0,1] with a still
-(default) value of 0.0, persisted under agent_state key "drive5".
+Holds the 4-drive vector `AiDrivers`, each axis in [0,1] with a still
+(default) value of 0.0, persisted under agent_state key "drive5" (the name is from
+when ESTEEM was a fifth drive; it was removed on 2026-12-22, 記-al 決定 161, and an
+old "esteem" value in the row is ignored).
 
 This started as a thin vertical slice (Phase 1 B-2). Accumulation, discharge and
 mood modulation live in `core/drive_dynamics.py` and are driven by `loop/tonic.py`.
@@ -33,7 +35,6 @@ class AiDrivers:
     rest: float = 0.0
     bond: float = 0.0
     safety: float = 0.0
-    esteem: float = 0.0
 
     def clipped(self) -> "AiDrivers":
         return replace(
@@ -42,7 +43,6 @@ class AiDrivers:
             rest=max(0.0, min(1.0, self.rest)),
             bond=max(0.0, min(1.0, self.bond)),
             safety=max(0.0, min(1.0, self.safety)),
-            esteem=max(0.0, min(1.0, self.esteem)),
         )
 
     def to_json_dict(self) -> dict:
@@ -51,7 +51,6 @@ class AiDrivers:
             "rest": self.rest,
             "bond": self.bond,
             "safety": self.safety,
-            "esteem": self.esteem,
         }
 
     @classmethod
@@ -61,7 +60,6 @@ class AiDrivers:
             rest=data.get("rest", 0.0),
             bond=data.get("bond", 0.0),
             safety=data.get("safety", 0.0),
-            esteem=data.get("esteem", 0.0),
         )
 
 

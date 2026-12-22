@@ -112,7 +112,7 @@
 ### 3-1. T レジスタの現状→移行
 | レジスタ | 現状 | 移行 |
 |---|---|---|
-| drive（float[5]） | `agent_state["drive5"]` | **【Slice 2a/2b 実装済み・接続】** 器＝`drive_register.py`（5欲求 SEEKING／REST／BOND／SAFETY／ESTEEM の `AiDrivers`・各軸 [0,1]・静止0.0／`agent_state` の state_key `drive5`・`load_drives`・`save_drives`）。dynamics＝`core/drive_dynamics.py`（蓄積 $g_{D,i}(M)$・発火 $\Theta_{fire}$・放電 $q$）。`gui._process_queue` のアイドルで毎周回 tick し `drive5` へ永続化する（Slice 2a）。`DRIVE5_AUTONOMOUS`（既定 off）が on で発火→自発ターン結線＝`core/drive_autonomy.py`（`select_fired_axis`・`drive_gate`・`inner_voice_for`・`drive_snapshot`）。ターンには発火軸の内声（Config 文字列・[D-行動選択]）と drive5 定性スナップショットを同梱する。off では既存15欲求 `DesireSystem` が駆動し完全排他（旧15→新5 移行は後続）。PI.drive の全ターンサーフェスは後続で、現状は自発ターンへのスナップショット同梱のみ |
+| drive（float[5]） | `agent_state["drive5"]` | **【Slice 2a/2b 実装済み・接続】** 器＝`drive_register.py`（4 欲求 SEEKING／REST／BOND／SAFETY の `AiDrivers`・各軸 [0,1]・静止0.0／`agent_state` の state_key `drive5`・`load_drives`・`save_drives`）。dynamics＝`core/drive_dynamics.py`（蓄積 $g_{D,i}(M)$・発火 $\Theta_{fire}$・放電 $q$）。`gui._process_queue` のアイドルで毎周回 tick し `drive5` へ永続化する（Slice 2a）。`DRIVE5_AUTONOMOUS`（既定 off）が on で発火→自発ターン結線＝`core/drive_autonomy.py`（`select_fired_axis`・`drive_gate`・`inner_voice_for`・`drive_snapshot`）。ターンには発火軸の内声（Config 文字列・[D-行動選択]）と drive5 定性スナップショットを同梱する。off では既存15欲求 `DesireSystem` が駆動し完全排他（旧15→新5 移行は後続）。PI.drive の全ターンサーフェスは後続で、現状は自発ターンへのスナップショット同梱のみ |
 | mood（PAD） | 毎ターン再計算 | **T の mood レジスタとして永続化**（`agent_state` へ）。発火で PI.emotion へ。**【B-1 実装済み・接続済み】**（2026-09-10 確認。`loop/generator.py` が主LLM の文脈へ載せ、`loop/tonic.py` が読んで欲求の変調に使う） `mood_register.py`＝4軸 PAD の器 `MoodPAD`／各軸を M_rest=(0.5,0.5,0.5,0.5) へ半減期600秒で収束させる `decay_to_rest`／`agent_state`（state_key `mood_pad`）の `load_mood`・`save_mood`。emotion→PAD 写像 φ（課題11k）と既存 mood へは未接続で外部挙動不変 |
 | norm（定点別 EMA＋確率） | （旧 prediction.py の `P(entity)` EMA・環-ab で外した） | 定点別の `P(entity \| 定点)` を**新しく書く**＋DINOv2 定点別「普通」（こちらは実装済み）。T(G) private |
 | presence（定点別 在席） | `self._present` を都度導出 | **YOLO 由来の定点別 occupancy マップ**（新規）。T(G) private |
@@ -177,7 +177,7 @@
 
 - **顔ぶれの持ち時間**：人ごとに 10 秒（`PRESENCE_HOLD_SEC`・v0.41 で 1 分から）。写真に写った・声が当たった・名乗りが当たった・`/voice` で登録した、のたびに数え直し、T の tick が切れた人を外す（`expire_presence`）。在席が「誰も居ない」になっても消さない。
 - **写真の見立て**：写った人を入れるか数え直すだけで、置き換えない。話者は付けない。
-- **居る**（`agent._someone_here`）：顔ぶれの持ち時間が残っていれば居る。全員切れていれば在席で決める。出口の門・BOND と ESTEEM の溜まり方・REST 内省・窓の外の声で見に行く理由がこれを見る。
+- **居る**（`agent._someone_here`）：顔ぶれの持ち時間が残っていれば居る。全員切れていれば在席で決める。出口の門・BOND の溜まり方・REST 内省・窓の外の声で見に行く理由がこれを見る。
 - **在席**：3 秒ごとに確かめ（`CAMERA_OCCUPANCY_INTERVAL`）、滞留窓 10 秒（`CAMERA_OCCUPANCY_DWELL`・v0.41 で 30 秒から）。
 - **在席の切り替わりの記録**（知-bg 段 1・v0.39・2026-10-16・本人の決定ア）：在席が「居る」から「居ない」に変わった確認で、INFO に「在席：居なくなった（最後に人を見たのは 定点・N 秒前／そのあとの読み 枠なし・動かないので数えない・向きが読めない・移動中・撮れなかった・確認に失敗 の回数）」を 1 行残す。また人を見たら「在席：また居る（定点・居なかったのは N 秒）」を 1 行残す（N は最後に人を見た時刻から）。判定は変えない（`OccupancySensor._note_change`）。名前で呼んだ声の 4 件が「居ない」と判定され、人が消えた理由が DEBUG にしか無く分けられなかったので、実機で貯めて直し方を決める。
 - **名前で呼ばれた時点の在席の記録**（知-bg 段 2・v0.40・2026-10-17・本人の決定ウ）：名前で起こすかの判定のログ（「名前で起こした／起こさなかった」）の末尾に、最後に人を見た定点と秒（「最後に人を見たのは 定点・N 秒前」）を足す。起動してから人を見ていなければ「起動してから人を見ていない」、見張りが無ければ「在席の見張りなし」を足し、読めなければ何も足さない（`OccupancySensor.last_person`・`InformationProcessing._last_seen_note`）。判定は変えない。段 1 の 14 時間（10/16 18:00〜10/17 08:44）では、居なくなった 20 件がすべて枠なしで、名前で起こす判定 6 件はすべて居ないときだった。在席のせいで捨てた可能性があるのは 1 件だけで、声紋が当たれば厳しい段にしない案と、窓を延ばす案のどちらにするかを決めるには足りなかった。

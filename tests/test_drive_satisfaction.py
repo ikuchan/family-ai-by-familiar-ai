@@ -174,7 +174,7 @@ def test_rest_is_not_a_satisfiable_axis():
     from familiar_agent.core.drive_satisfaction import SATISFIABLE_AXES
 
     assert "rest" not in SATISFIABLE_AXES
-    assert set(SATISFIABLE_AXES) == {"seeking", "bond", "safety", "esteem"}
+    assert set(SATISFIABLE_AXES) == {"seeking", "bond", "safety"}
 
 
 def test_apply_satisfaction_leaves_rest_alone():
@@ -202,7 +202,8 @@ def test_the_judge_is_not_offered_rest(monkeypatch):
     )
     assert "rest" not in seen["choices"]
     assert "rest" not in seen["prompt"]
-    assert "seeking" in seen["prompt"] and "esteem" in seen["prompt"]
+    assert "seeking" in seen["prompt"] and "safety" in seen["prompt"]
+    assert "認めてもらう" in seen["prompt"]  # 承認は bond が満たされる（記-al 決定 1）
 
 
 def test_a_rest_answer_touches_nothing(monkeypatch):

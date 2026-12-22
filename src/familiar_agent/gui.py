@@ -917,7 +917,6 @@ class DrivePanel(QWidget):
         ("rest", "休息", "#8a94a6"),
         ("bond", "絆", "#ff7ea3"),
         ("safety", "安全", "#7adcff"),
-        ("esteem", "承認", "#c17aff"),
     ]
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -2218,7 +2217,7 @@ class FamiliarWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _tick_drives(self, dt: float) -> "tuple[DriveFiring, AiDrivers] | None":
-        """新5欲求の1 tick（現 mood で蓄積・発火・放電）を drive5 へ永続化。
+        """4 欲求の 1 tick（現 mood で蓄積・発火・放電）を drive5 へ永続化。
 
         戻り値＝(発火, 蓄積後・放電前の drives)。放電は案A（発火時・`dd.tick` 内）。
         呼び出し側（idle ループ）は autonomous ON のとき発火軸を選び自発ターンへ繋ぐ。
@@ -2253,8 +2252,8 @@ class FamiliarWindow(QMainWindow):
                 g = dd.g_d(mood)
                 logger.debug(
                     "DRIVE obs: mood=(%.2f,%.2f,%.2f,%.2f) "
-                    "g_D(seek=%.3f,safe=%.3f,bond=%.3f,est=%.3f,rest=%.3f) "
-                    "drive(seek=%.2f,safe=%.2f,bond=%.2f,est=%.2f,rest=%.2f)",
+                    "g_D(seek=%.3f,safe=%.3f,bond=%.3f,rest=%.3f) "
+                    "drive(seek=%.2f,safe=%.2f,bond=%.2f,rest=%.2f)",
                     mood.p,
                     mood.pn,
                     mood.a,
@@ -2262,12 +2261,10 @@ class FamiliarWindow(QMainWindow):
                     g.seeking,
                     g.safety,
                     g.bond,
-                    g.esteem,
                     g.rest,
                     accumulated.seeking,
                     accumulated.safety,
                     accumulated.bond,
-                    accumulated.esteem,
                     accumulated.rest,
                 )
             return firing, accumulated

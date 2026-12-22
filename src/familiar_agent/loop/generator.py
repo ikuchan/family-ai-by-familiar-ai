@@ -213,7 +213,6 @@ def _pi_ctx(req, *, record: bool = True) -> str:
             rest=cfg.drive_p70_rest,
             bond=cfg.drive_p70_bond,
             safety=cfg.drive_p70_safety,
-            esteem=cfg.drive_p70_esteem,
         )
         fired = getattr(req, "fired_axis", "") or ""
         # 数値は計測ログにも（REST が気分のふだんの幅を測り直す材料・欲求の p70 を合わせ直す材料・記-i）。
@@ -232,7 +231,6 @@ def _pi_ctx(req, *, record: bool = True) -> str:
                 REST=f"{drives.rest:.2f}",
                 BOND=f"{drives.bond:.2f}",
                 SAFETY=f"{drives.safety:.2f}",
-                ESTEEM=f"{drives.esteem:.2f}",
                 発火=fired or "-",
             )
         return inner_state.pi_line(mood, drives, fired=fired, usual=usual, p70=p70)

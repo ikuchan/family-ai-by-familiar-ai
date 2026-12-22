@@ -4,7 +4,7 @@
 - 12/14 からは、反応の結び目（関係「反応」）があるので、その種類をそのまま使う。
 - それより前は窓の会話が残っていない。パジュの声（「自分が答えた：」の発話）と家族の言葉（求めの起点の発話）を時刻順に並べ、
   `gap_sec`（60 秒・仮）より空いたら別の会話とみなし、アプリと同じ `core/reaction.outcomes` で反応を読む（近似）。
-  アプリが会話に並べる声だけを並べる：家族の言葉への答えと、返事を求める声（話しかける軸〔bond・esteem〕の情動から話しかけた声、
+  アプリが会話に並べる声だけを並べる：家族の言葉への答えと、返事を求める声（話しかける軸〔bond と、2026-12-22 より前の esteem〕の情動から話しかけた声、
   先回りの知らせ）。ほかの情動の声と機器の知らせ（タイマーなど）は並べない。結び目のある日からは近似を使わない。
 - 書くのはアプリの口（`ExpectationGapStore.add`）だけ。同じ声は 2 度書かない。
 """
@@ -15,11 +15,12 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ..core import reaction
-from ..core.drive_autonomy import TALKING_AXES
 from ..core.window_talk import Turn
 
 #: パジュの声の記録の頭（`event_loop` が書く形）。
 SAID_HEAD = "自分が答えた："
+#: 過去の記録で話しかけた軸。esteem の発火は 2026-12-22 に外した（記-al 決定 161）が、それより前の記録には残る。
+TALKED_AXES = frozenset({"bond", "esteem"})
 #: 情動の求めの起点の頭（`event_loop` が書く「[内的な促し:軸] …」）と、先回りの知らせの起点の頭（`loop/prefetch.KIND`）。
 URGE_HEAD = "[内的な促し:"
 PREFETCH_HEAD = "[調べておいたこと]"
@@ -95,7 +96,7 @@ def read_records(conn, *, since: datetime, until: datetime) -> "list[Rec]":
         asks = False
         if paju and parent == "情動":
             axis = str(origin or "")[len(URGE_HEAD) :].split("]", 1)[0].lower()
-            if not str(origin or "").startswith(URGE_HEAD) or axis not in TALKING_AXES:
+            if not str(origin or "").startswith(URGE_HEAD) or axis not in TALKED_AXES:
                 continue  # 話しかける軸でない情動の声は、アプリも会話に並べない
             asks = True
         elif paju and parent == "機器":

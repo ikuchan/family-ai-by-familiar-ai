@@ -69,13 +69,13 @@ def _defaults() -> dict[str, float]:
         "MemoryConfig.diffuse_far_share": m.diffuse_far_share,
         "AgentConfig.arbiter_timeout_sec": 5.0,
     }
-    for axis in ("seeking", "rest", "bond", "safety", "esteem"):
+    for axis in ("seeking", "rest", "bond", "safety"):
         out[f"InnerStateConfig.drive_p70_{axis}"] = float(getattr(inner, f"drive_p70_{axis}"))
     return out
 
 
 def adjust_inner_state(summary: dict) -> list[Change]:
-    """欲求（5 軸の p70）の境目を、計測した分位へ 1 刻み近づける。
+    """欲求（4 軸の p70）の境目を、計測した分位へ 1 刻み近づける。
 
     気分の 5 段の境目は撤去した（記-al 決定 128）。気分は数字とふだんの幅で見せ、幅は `refresh_usual_range` が測る。
     """
@@ -85,7 +85,7 @@ def adjust_inner_state(summary: dict) -> list[Change]:
     if int(counts.get("欲求", 0) or 0) < MIN_SAMPLES["内部状態"]:
         return out
     for col, qs in summary.items():
-        if col.upper() in ("SEEKING", "REST", "BOND", "SAFETY", "ESTEEM") and "p70" in qs:
+        if col.upper() in ("SEEKING", "REST", "BOND", "SAFETY") and "p70" in qs:
             field = f"InnerStateConfig.drive_p70_{col.lower()}"
             cur = _current(field, defaults[field])
             nxt = _step_toward(field, cur, float(qs["p70"]))

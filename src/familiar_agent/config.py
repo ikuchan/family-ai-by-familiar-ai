@@ -1131,7 +1131,7 @@ class AgentConfig:
 class InnerStateConfig:
     """内部状態の言葉の境目（情-f・2026-09-14・層 3 の設定値）。
 
-    欲求 5 軸の p70。初期値は実測（`core/inner_state.py`）。REST 内省が合わせ直す
+    欲求 4 軸の p70。初期値は実測（`core/inner_state.py`）。REST 内省が合わせ直す
     （`設計方針_REST内省_設定値を調整する`）。気分の 5 段の境目は撤去した（記-al 決定 128。気分は数字と
     ふだんの幅で見せ、幅は `agent_state` に置く）。
     **`.env` は読まない**（DB > 既定）。
@@ -1148,9 +1148,6 @@ class InnerStateConfig:
     )
     drive_p70_safety: float = field(
         default_factory=lambda: _resolve_setting("InnerStateConfig.drive_p70_safety", 0.75)
-    )
-    drive_p70_esteem: float = field(
-        default_factory=lambda: _resolve_setting("InnerStateConfig.drive_p70_esteem", 0.07)
     )
 
 
@@ -1176,7 +1173,7 @@ class DriveConfig:
     # 増分は毎秒 1.499e-5（rate × bias_rest）で、8時間ちょうど1回には 2.315 が要る。3.0 なら
     # 1.295 溜まって閾値を 30% 上回り、2回に必要な 4.63 には届かない。
     #
-    # bond・safety・esteem は探索と同じ 0.083 のままにしてある。これらに適した値は
+    # bond・safety は探索と同じ 0.083 のままにしてある。これらに適した値は
     # 検討していない（#13 は探索の頻度だけを見て決めた）。
     mult_quiet: float = 0.083
     mult_quiet_rest: float = 3.0
@@ -1208,7 +1205,6 @@ class DriveConfig:
     #: 平静の気分で自分から見回るときに見る定点の数（環-bo・2026-12-18・仮（本人の確認待ち）・`look_around_limit`）
     look_around_calm: int = 2
     bias_bond: float = 0.0056
-    bias_esteem: float = 0.0014
     bias_rest: float = 0.0009
 
     # Slice 2b：新Drive発火で自発ターンを起こすか（既定 on。旧 15 欲求の系は環-d で撤去）
@@ -1226,7 +1222,7 @@ class DriveConfig:
     # 内声は「湧いた気持ち」だけを言う（情-e・2026-09-13）。理由の要求（「理由まで結論づけて」）
     # と相手を前提にする語（「結果を踏まえて話す」「相手へ働きかける」）は外した。自発なので
     # 許可も理由も要らない。以前は主LLM が存在しない理由（「誰か来た気配がする」）を作った。
-    # 話しかける軸（bond・esteem）だけは話しかけ方を含める（出-at・本人の決定ア-2・2026-09-30）。
+    # 話しかける軸（bond）だけは話しかけ方を含める（出-at・本人の決定ア-2・2026-09-30）。
     # 「話してよいか」は相手への礼儀として尋ねるもので、自分が動くための許可ではない。理由は求めない。
     voice_seeking: str = field(
         default_factory=lambda: os.environ.get(
@@ -1256,7 +1252,7 @@ class DriveConfig:
     voice_bond: str = field(
         default_factory=lambda: os.environ.get(
             "VOICE_BOND",
-            "誰かと居たい気持ちが湧いている。"
+            "誰かと居たい、認めてもらいたい気持ちが湧いている。"
             "居れば、驚かせないよう丁寧に、短く話しかける。まず話してよいかを尋ねる一言から。"
             "居なければ何もしなくてよい。",
         )
@@ -1269,19 +1265,11 @@ class DriveConfig:
             "前に見てから時間がたって、いまどうなっているか分からないものを確かめる。",
         )
     )
-    voice_esteem: str = field(
-        default_factory=lambda: os.environ.get(
-            "VOICE_ESTEEM",
-            "役に立ちたい気持ちが湧いている。できることがあればする。"
-            "居れば、驚かせないよう丁寧に、短く話しかける。まず話してよいかを尋ねる一言から。",
-        )
-    )
 
     # 変調行列 C_ij（各欲求の [P, Pn, A, Dom]・絶対値≤1.0・仮値）
     c_seeking: tuple[float, float, float, float] = (0.0, -0.5, 1.0, 0.4)
     c_safety: tuple[float, float, float, float] = (0.0, 0.75, 0.25, -1.0)
     c_bond: tuple[float, float, float, float] = (-1.0, 0.5, 0.0, 0.25)
-    c_esteem: tuple[float, float, float, float] = (-0.2, 0.2, 1.0, -0.4)
     c_rest: tuple[float, float, float, float] = (-0.68, -0.68, -0.68, 0.0)
 
     def mult_for(self, axis: str) -> float:

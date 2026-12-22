@@ -358,7 +358,7 @@ def test_a_voice_request_beeps_even_when_the_camera_sees_nobody():
 
 
 # ── 話しかけない求めでは鳴らさない（環-aw 決定ロの直し・2026-11-15・本人の決定 案 1 とア） ─────────────
-# 情動の発火で話しかけるのは bond と esteem だけ（出-as §2.1）。ほかの発火は人が居ても声にしないのに、答えの来ない電子音が
+# 情動の発火で話しかけるのは bond だけ（出-as §2.1）。ほかの発火は人が居ても声にしないのに、答えの来ない電子音が
 # 15〜23 秒鳴っていた（11/15 12:34 など、safety）。
 
 
@@ -375,7 +375,7 @@ def test_no_beeps_for_a_firing_that_never_speaks_even_with_people_here(axis):
     assert beeps == []
 
 
-@pytest.mark.parametrize("axis", ["bond", "esteem"])
+@pytest.mark.parametrize("axis", ["bond"])
 def test_talking_firings_still_beep_with_people_here(axis):
     """**反証の側**：話しかける発火は、人が居れば今までどおり鳴らす。"""
     ip, beeps = _ip()

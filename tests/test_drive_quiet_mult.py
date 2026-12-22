@@ -44,7 +44,7 @@ def test_accumulation_slows_by_the_quiet_multiplier():
     cfg = DriveConfig()
     day = accumulate(AiDrivers(), MoodPAD(), cfg=effective_drive_cfg(cfg, now=_DAYTIME))
     night = accumulate(AiDrivers(), MoodPAD(), cfg=effective_drive_cfg(cfg, now=_DEEP_NIGHT))
-    for axis in ("seeking", "bond", "safety", "esteem"):
+    for axis in ("seeking", "bond", "safety"):
         assert getattr(night, axis) == pytest.approx(
             getattr(day, axis) * cfg.mult_quiet, rel=1e-9
         ), axis
@@ -102,7 +102,7 @@ def test_rest_is_not_slowed_at_night_but_hastened():
 
 def test_daytime_multipliers_are_one_for_every_axis():
     cfg = effective_drive_cfg(DriveConfig(), now=_DAYTIME)
-    for axis in ("seeking", "rest", "bond", "safety", "esteem"):
+    for axis in ("seeking", "rest", "bond", "safety"):
         assert cfg.mult_for(axis) == pytest.approx(1.0), axis
 
 

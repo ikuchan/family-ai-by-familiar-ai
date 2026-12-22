@@ -5,7 +5,7 @@
 載るのも、似ている順に引いた記憶に入ったときだけだった（近い 8 件中 3 件）。
 
 - bond の選択肢に「黙る（前に自分から話しかけてから、まだ間がない）」を足す（完了の「黙る」の説明は変えない）。
-- 話しかける軸（bond・esteem）の求めで声が出たら、その時刻を DB（`agent_state` の鍵 `self_talk`）に残す。
+- 話しかける軸（bond）の求めで声が出たら、その時刻を DB（`agent_state` の鍵 `self_talk`）に残す。
 - bond の求めでは、Jev への [いま湧いたこと] の頭に「前に自分から話しかけたのは N 分前。」を載せる。残っていなければ載せない。
 """
 
@@ -149,7 +149,7 @@ def _speaking_ip(monkeypatch, *, kind: str, axis: str, answered_while_speaking: 
 
 
 def test_a_talking_firing_records_when_it_spoke(monkeypatch):
-    for axis in ("bond", "esteem"):
+    for axis in ("bond",):
         ip, saved = _speaking_ip(monkeypatch, kind="情動", axis=axis)
         _spoken, outcome = asyncio.run(ip._speak("少しお話ししてもいいですか？"))
         assert outcome == "発話"
@@ -183,7 +183,5 @@ def test_only_a_bond_firing_reads_the_last_talk(monkeypatch):
     last = datetime.now(timezone.utc) - timedelta(minutes=10)
     ip = _ip(monkeypatch, kind="情動", axis="bond", last=last)
     assert ip._self_talk_note() == "前に自分から話しかけたのは 10 分前。"
-    ip = _ip(monkeypatch, kind="情動", axis="esteem", last=last)
-    assert ip._self_talk_note() == ""  # **反証の側**：esteem の選択肢には黙るを足していない
     ip = _ip(monkeypatch, kind="発話", axis="", last=last)
     assert ip._self_talk_note() == ""

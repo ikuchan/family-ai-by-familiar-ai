@@ -1,10 +1,10 @@
-"""情動が話しかけるのは bond と esteem だけで、その 2 つはカメラに人が映っているときだけ溜まる
+"""情動が話しかけるのは bond だけで、bond はカメラに人が映っているときだけ溜まる
 （出-as 段 8・2026-09-26・`設計方針_話していいかの決まり` §2.1）。
 
-- bond・esteem：映っていれば溜まる（静穏時間は溜まる速さを 0.083 倍・いまの倍率）。映っていなければ、
+- bond：映っていれば溜まる（静穏時間は溜まる速さを 0.083 倍・いまの倍率）。映っていなければ、
   **溜まる速さの 1/3 の速さで減る**（本人の決定）。
 - seeking・safety・rest：いまのまま（映っているかに関わらず溜まる）。
-- 会話をしようとするのは bond・esteem が発火したときだけ。ほかの発火では、見る・首を振るなどの行動はするが、
+- 会話をしようとするのは bond が発火したときだけ。ほかの発火では、見る・首を振るなどの行動はするが、
   返事の文は声に出さない（声にしなかっただけの独り言として残す）。
 """
 
@@ -23,7 +23,7 @@ from familiar_agent.loop.event_loop import InformationProcessing
 
 from tests.test_event_loop import _agent
 
-HALF = AiDrivers(seeking=0.5, rest=0.5, bond=0.5, safety=0.5, esteem=0.5)
+HALF = AiDrivers(seeking=0.5, rest=0.5, bond=0.5, safety=0.5)
 
 
 def _mood():
@@ -36,14 +36,14 @@ def _grow(visible: bool) -> AiDrivers:
     return dd.accumulate(HALF, _mood(), dt=10.0, cfg=DriveConfig(), occupied=visible)
 
 
-def test_bond_and_esteem_grow_while_someone_is_visible():
+def test_bond_grows_while_someone_is_visible():
     seen = _grow(True)
-    assert seen.bond > 0.5 and seen.esteem > 0.5
+    assert seen.bond > 0.5
 
 
-def test_bond_and_esteem_fade_at_a_third_while_nobody_is_visible():
+def test_bond_fades_at_a_third_while_nobody_is_visible():
     seen, alone = _grow(True), _grow(False)
-    for axis in ("bond", "esteem"):
+    for axis in ("bond",):
         up = getattr(seen, axis) - 0.5
         down = 0.5 - getattr(alone, axis)
         assert down == pytest.approx(up / 3, rel=1e-6)
@@ -72,7 +72,7 @@ def test_without_a_camera_nobody_is_visible():
     assert Tonic(MagicMock(), occupancy=sensor)._someone_here() is True
 
 
-# ── 話しかけるのは bond・esteem だけ ─────────────────────────────────────
+# ── 話しかけるのは bond だけ ─────────────────────────────────────
 
 
 def _affect(axis: str):
@@ -94,8 +94,8 @@ def test_other_urges_do_not_talk(axis):
     ip._dif.speak.assert_not_awaited()
 
 
-@pytest.mark.parametrize("axis", ["bond", "esteem"])
-def test_bond_and_esteem_talk(axis):
+@pytest.mark.parametrize("axis", ["bond"])
+def test_bond_talks(axis):
     ip = _affect(axis)
     spoken, outcome = asyncio.run(ip._speak("ねえ、元気？"))
     assert outcome == "発話"

@@ -22,7 +22,7 @@ from ..drive_register import AiDrivers
 from ..mood_register import REST_PAD, MoodPAD
 from .solitude import Solitude
 
-#: 誰も映っていないとき、BOND・ESTEEM が減る速さ＝溜まる速さの 1/SOCIAL_FADE（出-as・本人の決定 1/3）。
+#: 誰も映っていないとき、BOND が減る速さ＝溜まる速さの 1/SOCIAL_FADE（出-as・本人の決定 1/3）。
 SOCIAL_FADE = 3.0
 
 _EPS = 1e-9
@@ -64,7 +64,6 @@ def g_d(mood: MoodPAD, cfg: DriveConfig | None = None, *, rest: MoodPAD = REST_P
         rest=_gain(cfg.bias_rest, cfg.c_rest, pad, rest_t),
         bond=_gain(cfg.bias_bond, cfg.c_bond, pad, rest_t),
         safety=_gain(cfg.bias_safety, cfg.c_safety, pad, rest_t),
-        esteem=_gain(cfg.bias_esteem, cfg.c_esteem, pad, rest_t),
     )
 
 
@@ -97,8 +96,8 @@ def accumulate(
     `solitude`（ひとりの回数・情-d）は、人と会話しないかぎり SEEKING・SAFETY・BOND の
     間隔を倍々に伸ばす。None なら 1 倍（従来どおり）。
 
-    `occupied`（カメラに人が映っているか・出-as §2.1・2026-09-26）：人に話しかけたくなる BOND と
-    ESTEEM は、**映っているあいだだけ溜まり、映っていなければ溜まる速さの 1/3 で減る**（本人の決定）。
+    `occupied`（カメラに人が映っているか・出-as §2.1・2026-09-26）：人に話しかけたくなる BOND は、
+    **映っているあいだだけ溜まり、映っていなければ溜まる速さの 1/3 で減る**（本人の決定）。
     ほかの 3 軸は映っているかに関わらない。
     """
     cfg = cfg or DriveConfig()
@@ -110,16 +109,12 @@ def accumulate(
     def _step(axis: str) -> float:
         return base * cfg.mult_for(axis) * lonely.factor(axis)
 
-    def _social(axis: str, gain: float) -> float:
-        grow = _step(axis) * gain
-        return grow if occupied else -grow / SOCIAL_FADE
-
+    grow = _step("bond") * g.bond
     return AiDrivers(
         seeking=drives.seeking + _step("seeking") * g.seeking,
         rest=drives.rest + _step("rest") * g.rest,
-        bond=drives.bond + _social("bond", g.bond),
+        bond=drives.bond + (grow if occupied else -grow / SOCIAL_FADE),
         safety=drives.safety + _step("safety") * g.safety,
-        esteem=drives.esteem + _social("esteem", g.esteem),
     ).clipped()
 
 
@@ -131,11 +126,10 @@ class DriveFiring:
     rest: bool = False
     bond: bool = False
     safety: bool = False
-    esteem: bool = False
 
     @property
     def any(self) -> bool:
-        return self.seeking or self.rest or self.bond or self.safety or self.esteem
+        return self.seeking or self.rest or self.bond or self.safety
 
 
 def fired(drives: AiDrivers, cfg: DriveConfig | None = None) -> DriveFiring:
@@ -147,7 +141,6 @@ def fired(drives: AiDrivers, cfg: DriveConfig | None = None) -> DriveFiring:
         rest=drives.rest >= th,
         bond=drives.bond >= th,
         safety=drives.safety >= th,
-        esteem=drives.esteem >= th,
     )
 
 
@@ -175,7 +168,7 @@ def nudge(drives: AiDrivers, axis: str, amount: float, cfg: DriveConfig | None =
     使い手：窓の外の声で、誰か居るとき BOND（知っている声）か SAFETY（知らない声）へ（情-p・2026-10-10）。
     """
     cfg = cfg or DriveConfig()
-    if axis not in ("seeking", "rest", "bond", "safety", "esteem"):
+    if axis not in ("seeking", "rest", "bond", "safety"):
         return drives
     value = min(cfg.theta_fire, max(0.0, getattr(drives, axis) + max(0.0, amount)))
     return replace(drives, **{axis: value})
@@ -194,5 +187,4 @@ def discharge(drives: AiDrivers, firing: DriveFiring, cfg: DriveConfig | None = 
         rest=d(drives.rest, firing.rest),
         bond=d(drives.bond, firing.bond),
         safety=d(drives.safety, firing.safety),
-        esteem=d(drives.esteem, firing.esteem),
     )

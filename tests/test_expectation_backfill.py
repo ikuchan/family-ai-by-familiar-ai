@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from familiar_agent.core import reaction
 from familiar_agent.store import expectation_backfill as eb
 
@@ -60,7 +62,8 @@ def test_a_recorded_reaction_the_guess_missed_is_kept():
     assert [(o.said_id, o.kind) for o, _ in got] == [("r0", reaction.NO_REPLY)]
 
 
-def test_records_are_read_from_the_store():
+@pytest.mark.parametrize("axis", ["BOND", "ESTEEM"])  # ESTEEM は 2026-12-22 より前の記録に残る
+def test_records_are_read_from_the_store(axis):
     """パジュの声は「自分が答えた：」の発話で、親が家族の言葉か情動のもの。家族の言葉は親の無い発話。機器の知らせは読まない。"""
     import uuid
 
@@ -94,7 +97,7 @@ def test_records_are_read_from_the_store():
             "発話",
             ids["dev"],
         ),
-        (ids["emo"], "[内的な促し:BOND] 話したい", base + timedelta(seconds=40), "情動", None),
+        (ids["emo"], f"[内的な促し:{axis}] 話したい", base + timedelta(seconds=40), "情動", None),
         (
             ids["emo_said"],
             "自分が答えた：ねえ、いい？",

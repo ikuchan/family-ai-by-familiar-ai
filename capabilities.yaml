@@ -2,17 +2,17 @@ capabilities:
   - id: autonomous_initiation
     summary: Speak up or act on its own when an inner urge fires, without waiting to be addressed
     detail: >
-      Five urges (seeking, rest, bond, safety, esteem) build up over time and fire at a
-      threshold; the firing starts a turn of its own. Only bond (wanting company) and
-      esteem (wanting to be useful) try to talk to someone; seeking, safety and rest act
+      Four urges (seeking, rest, bond, safety) build up over time and fire at a
+      threshold; the firing starts a turn of its own. Only bond (wanting company and to be
+      acknowledged) tries to talk to someone; seeking, safety and rest act
       without speaking (look around, turn the head, rest), and their words stay unspoken.
-      When bond or esteem speaks, it talks to the person rather than musing aloud:
+      When bond speaks, it talks to the person rather than musing aloud:
       politely and briefly, careful not to startle, and first asking whether now is a
       good time to talk. When bond fires, the next 7 days of the family schedule and
       the lines newly written in the note to the agent are added to what recall
       searches with, so what comes to mind leans towards the family and their plans.
-      Bond and esteem build up only while the camera sees a person, and ebb at a third of
-      that speed while nobody is seen; at night (23-7) they build up at 0.083 times the
+      Bond builds up only while the camera sees a person, and ebbs at a third of
+      that speed while nobody is seen; at night (23-7) it builds up at 0.083 times the
       speed. An urge speaks aloud only when the camera sees someone; otherwise what it
       wanted to say is kept as a note to that person ("〇〇に言いたかったこと"), which recall
       brings back later and which is folded away once it has been said in a spoken reply.

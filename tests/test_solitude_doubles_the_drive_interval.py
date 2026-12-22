@@ -30,14 +30,13 @@ def test_the_rate_halves_for_each_lonely_firing() -> None:
     assert lonely.safety == pytest.approx(plain.safety)
 
 
-def test_rest_and_esteem_are_untouched() -> None:
+def test_rest_is_untouched() -> None:
     cfg = DriveConfig()
     plain = dd.accumulate(AiDrivers(), _NEUTRAL, dt=60.0, cfg=cfg)
     lonely = dd.accumulate(
         AiDrivers(), _NEUTRAL, dt=60.0, cfg=cfg, solitude=Solitude(seeking=5, safety=5, bond=5)
     )
     assert lonely.rest == pytest.approx(plain.rest)
-    assert lonely.esteem == pytest.approx(plain.esteem)
 
 
 def test_a_firing_counts_and_a_conversation_resets() -> None:

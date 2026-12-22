@@ -1,7 +1,7 @@
 """音楽のおすすめを毎晩選び直し、軽く話しかけるときにも渡す（知-aq・2026-10-22・本人の決定）。
 
 10/12 に用意した候補が 9 日間、一度も勧められないまま残っていた。晩の REST は候補が残っていれば何もせず、勧める材料
-`[音楽のおすすめ]` は主LLM にしか載らなかった——bond・esteem の発火は 4 日で 1 回で、そのときも調停は軽く話しかける
+`[音楽のおすすめ]` は主LLM にしか載らなかった——bond の発火は 4 日で 1 回で、そのときも調停は軽く話しかける
 （`talk_light`）を選び、軽量LLM の文には材料が無かった。
 
 - 軽く話しかけるときも、書き手に材料を渡す（本人の決定ア）。
@@ -54,7 +54,7 @@ def test_a_reply_to_someone_does_not_carry_it():
 
 
 def test_the_loop_hands_the_frame_only_on_a_talking_drive(monkeypatch):
-    """`_arbiter_input` は、bond・esteem の情動のときだけ `[音楽のおすすめ]` を渡す。"""
+    """`_arbiter_input` は、bond の情動のときだけ `[音楽のおすすめ]` を渡す。"""
     from familiar_agent.loop.event_loop import InformationProcessing
     from tests.test_event_loop import _agent
 

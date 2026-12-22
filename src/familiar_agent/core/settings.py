@@ -22,7 +22,7 @@ class Setting:
     note: str  # 根拠（`根拠台帳` の節など）
 
 
-_DRIVE_AXES = ("seeking", "rest", "bond", "safety", "esteem")
+_DRIVE_AXES = ("seeking", "rest", "bond", "safety")
 
 REGISTRY: tuple[Setting, ...] = (
     Setting(

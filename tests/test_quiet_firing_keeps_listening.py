@@ -40,7 +40,7 @@ def test_a_firing_that_never_speaks_keeps_hearing(axis):
     assert not ip._deaf_to(Trigger(kind="会話入力", query="パジュ、いま何時？"))
 
 
-@pytest.mark.parametrize("axis", ["bond", "esteem"])
+@pytest.mark.parametrize("axis", ["bond"])
 def test_a_talking_firing_still_stops_hearing(axis):
     """**反証の側**：話しかける発火は、今までどおり考えているあいだ聞かない。"""
     ip = _opened(axis)

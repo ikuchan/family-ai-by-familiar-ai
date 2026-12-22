@@ -42,7 +42,7 @@ class Turn:
 
     `asks` は返事を求めるパジュの声（自分から話しかけた声と先回りの知らせ）。窓が閉じたとき、声ごとの反応を
     `core/reaction.outcomes` が読む。調べた結果の行は声でも言葉でもないので持たない。`talking` は、そのうち自分から
-    話しかけた声（bond・esteem の発火）で、手応えを次に話しかけるときの材料に残す（記-al 段 3・`core/talk_feedback`）。
+    話しかけた声（bond の発火）で、手応えを次に話しかけるときの材料に残す（記-al 段 3・`core/talk_feedback`）。
     """
 
     paju: bool

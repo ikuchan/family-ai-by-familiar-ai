@@ -3,7 +3,7 @@
 - DRIVE5_AUTONOMOUS：新Drive発火で自発ターンを起こすか（既定 off＝legacy と完全排他）。
 - 内声は Config 文字列（env 上書き可）で持ち、行動は指定しない（主LLM が O と文脈から選ぶ）。
 - select_fired_axis：同時発火時は accumulated（放電前）最大の1軸を選ぶ。
-- drive_gate：agent実行中/入力待ち/静穏で棄却。社会欲求(BOND/ESTEEM)は在席ゼロで棄却。
+- drive_gate：agent実行中/入力待ち/静穏で棄却。社会欲求(BOND)は在席ゼロで棄却。
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 from familiar_agent.config import DriveConfig
 from familiar_agent.core.drive_autonomy import (
-    SOCIAL_DRIVES,
     inner_voice_for,
     select_fired_axis,
 )
@@ -37,7 +36,7 @@ def test_autonomous_flag_env_off():
 
 def test_inner_voice_present_for_all_axes():
     cfg = DriveConfig()
-    for axis in ("seeking", "rest", "bond", "safety", "esteem"):
+    for axis in ("seeking", "rest", "bond", "safety"):
         assert inner_voice_for(axis, cfg).strip()  # 空でない
 
 
@@ -48,7 +47,7 @@ def test_all_voices_say_only_what_arose():
     主LLM が存在しない理由を作った。自発なので許可も理由も要らない。
     """
     cfg = DriveConfig()
-    for axis in ("seeking", "rest", "bond", "safety", "esteem"):
+    for axis in ("seeking", "rest", "bond", "safety"):
         v = inner_voice_for(axis, cfg)
         assert "理由" not in v and "結論づけて" not in v
         assert "話す" not in v
@@ -74,10 +73,6 @@ def test_select_fired_axis_picks_highest_accumulated():
 
 
 # ── drive_gate ───────────────────────────────────────────────────────────────
-
-
-def test_social_drives_are_bond_and_esteem():
-    assert SOCIAL_DRIVES == frozenset({"bond", "esteem"})
 
 
 # ── 定性ラベルの帯（Config 可変・低<0.5 / 中 / 高≥0.75） ─────────────────────

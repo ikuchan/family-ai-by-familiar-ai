@@ -106,7 +106,7 @@ def test_neither_yes_nor_no_is_not_taken() -> None:
 
 # ── 選択肢の部分集合 ────────────────────────────────────────────────────────
 
-_AXES = {"seeking", "rest", "bond", "safety", "esteem"}
+_AXES = {"seeking", "rest", "bond", "safety"}
 
 
 def test_a_subset_picks_every_named_choice() -> None:

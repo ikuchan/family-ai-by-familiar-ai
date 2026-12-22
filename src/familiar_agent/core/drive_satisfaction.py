@@ -20,7 +20,7 @@ from ..drive_register import AiDrivers
 from ..mood_register import MoodPAD
 from .drive_dynamics import DriveFiring, discharge
 
-_AXES: tuple[str, ...] = ("seeking", "rest", "bond", "safety", "esteem")
+_AXES: tuple[str, ...] = ("seeking", "rest", "bond", "safety")
 #: 満たされたかを判定する軸（rest を除く）。
 SATISFIABLE_AXES: tuple[str, ...] = tuple(ax for ax in _AXES if ax != "rest")
 

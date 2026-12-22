@@ -61,7 +61,7 @@ def test_an_unregistered_value_never_moves():
     assert rs._step_toward("MemoryConfig.no_such_value", 0.0, 1.0) is None
 
 
-AXES = ("SEEKING", "REST", "BOND", "SAFETY", "ESTEEM")
+AXES = ("SEEKING", "REST", "BOND", "SAFETY")
 
 
 @LAWFUL

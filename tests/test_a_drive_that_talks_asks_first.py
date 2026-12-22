@@ -1,6 +1,6 @@
 """情動で話しかけるときは、独り言ではなく話しかけとして、まず話してよいかを尋ねる（出-at・2026-09-30）。
 
-声にする情動は bond・esteem だけ（出-as §2.1）。ところが長さの行は軸に関わらず「[独り言]…誰にも向けない」で、
+声にする情動は bond だけ（出-as §2.1）。ところが長さの行は軸に関わらず「[独り言]…誰にも向けない」で、
 bond の内声「居れば声をかける」と食い違っていた。話しかけ方（驚かせない・丁寧に・短く・許可を尋ねる）の
 指示もどこにも無かった。主LLM の長さの行と、調停が light で閉じるときの軽量LLM の書き方の両方に渡す
 （片方だけだと、調停が light を選んだときに長いまま話しかける）。seeking・safety・rest は独り言のまま。
@@ -20,8 +20,8 @@ from tests.test_event_loop import _agent
 ASK_FIRST = "まず話してよいかを尋ねる一言"
 
 
-def test_only_bond_and_esteem_talk():
-    assert TALKING_AXES == frozenset({"bond", "esteem"})
+def test_only_bond_talks():
+    assert TALKING_AXES == frozenset({"bond"})
 
 
 def test_a_talking_drive_gets_a_talking_line():
@@ -56,7 +56,6 @@ def _budget_talking_for(axis: str) -> bool:
 
 def test_the_iteration_tells_the_budget_when_the_drive_talks():
     assert _budget_talking_for("bond") is True
-    assert _budget_talking_for("esteem") is True
     assert _budget_talking_for("seeking") is False
 
 
@@ -97,10 +96,10 @@ def test_the_talking_voices_carry_the_manner(monkeypatch):
     # 「話してよいか」は相手への礼儀として尋ねるもので、自分が動くための許可ではない。理由は求めない。
     from familiar_agent.config import DriveConfig
 
-    for key in ("VOICE_BOND", "VOICE_ESTEEM", "VOICE_SEEKING", "VOICE_SAFETY", "VOICE_REST"):
+    for key in ("VOICE_BOND", "VOICE_SEEKING", "VOICE_SAFETY", "VOICE_REST"):
         monkeypatch.delenv(key, raising=False)
     cfg = DriveConfig()
-    for axis in ("bond", "esteem"):
+    for axis in ("bond",):
         assert MANNER in getattr(cfg, f"voice_{axis}"), axis
     for axis in ("seeking", "safety", "rest"):
         assert MANNER not in getattr(cfg, f"voice_{axis}"), axis
@@ -135,7 +134,6 @@ def test_the_talking_voices_stay_a_feeling(monkeypatch):
     """内声は Jev が読む気持ちの文なので、書き方の決まり（話題を添える）は入れない（頼みの文と長さの行にだけ置く）。"""
     from familiar_agent.config import DriveConfig
 
-    for key in ("VOICE_BOND", "VOICE_ESTEEM"):
-        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("VOICE_BOND", raising=False)
     cfg = DriveConfig()
-    assert TOPIC not in cfg.voice_bond and TOPIC not in cfg.voice_esteem
+    assert TOPIC not in cfg.voice_bond

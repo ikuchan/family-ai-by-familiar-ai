@@ -97,7 +97,7 @@ def today() -> str:
 def frame(s: Suggestions, *, today: str, talking: bool, conversation: bool) -> str:
     """主LLM のシステム文に載せる枠。載せなければ空。
 
-    - 話しかけてよいとき（bond・esteem の発火）で、その日にまだ勧めていなければ、勧める材料を載せる。
+    - 話しかけてよいとき（bond の発火）で、その日にまだ勧めていなければ、勧める材料を載せる。
     - 勧めた日の会話では、何を勧めたかと、返事の受け方を載せる。
     """
     c = s.candidate

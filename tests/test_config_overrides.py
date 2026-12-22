@@ -121,11 +121,11 @@ def test_the_default_is_used_when_nothing_is_adjusted():
 
 
 def test_the_inner_state_boundaries_are_registered_with_ranges():
-    """欲求 5 軸の p70＝5 個が、範囲つきで登録されている（気分の 16 個は撤去した・記-al 決定 128）。"""
+    """欲求 4 軸の p70＝4 個が、範囲つきで登録されている（気分の 16 個は撤去した・記-al 決定 128）。"""
     from familiar_agent.config_overrides import is_protected
 
     keys = [k for k in RANGES if k.startswith("InnerStateConfig.")]
-    assert len(keys) == 5, keys
+    assert len(keys) == 4, keys
     for k in keys:
         lo, hi = RANGES[k]
         assert 0.0 <= lo < hi <= 1.0, k

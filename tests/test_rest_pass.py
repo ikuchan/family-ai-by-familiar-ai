@@ -56,8 +56,8 @@ def _no_season_layer():
         yield
 
 
-_REST = DriveFiring(seeking=False, rest=True, bond=False, safety=False, esteem=False)
-_SEEKING = DriveFiring(seeking=True, rest=False, bond=False, safety=False, esteem=False)
+_REST = DriveFiring(seeking=False, rest=True, bond=False, safety=False)
+_SEEKING = DriveFiring(seeking=True, rest=False, bond=False, safety=False)
 
 
 def _ip():

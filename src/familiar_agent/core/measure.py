@@ -159,7 +159,7 @@ def summarize_arbiter(rows: list[Row]) -> dict:
 
 
 def summarize_inner_state(rows: list[Row]) -> dict:
-    """`気分`（P・Pn・A・Dom）と `欲求`（5 軸）の行から、軸ごとの分位（境目の材料）。"""
+    """`気分`（P・Pn・A・Dom）と `欲求`（4 軸）の行から、軸ごとの分位（境目の材料）。"""
     out: dict = {"件数": {"気分": 0, "欲求": 0}}
     for kind in ("気分", "欲求"):
         cols: dict[str, list[float]] = {}

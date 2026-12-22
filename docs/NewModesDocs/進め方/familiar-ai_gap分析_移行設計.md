@@ -77,7 +77,7 @@ person_id 保持メモ（[D-在席相関/V2] で更新）：**`observations.pers
 5. 旧感情系・旧欲求 → 新（PAD・5欲求）
 
 旧感情系 → PAD：AffectiveState/mental_state の感情を M（PAD）／MI の emotion(PAD) へ。emotion 文字列→PAD の写像（畳み込み関数 φ）は課題11(k)。全軸 [0,1]・中立0.5・両側（双極 P を P/Pn に分離）。
-旧15欲求 → 5欲求：SEEKING／REST／BOND／SAFETY／ESTEEM（PAD 4軸とマズロー5段階に対応）。DEFAULT_DESIRES 全15件の集約マッピングは確定済み（6-2）。ESTEEM は旧システムに出所がない新規追加軸（移行でなく新設計の gap）。蓄積レート等の値は課題5 B。
+旧15欲求 → 5欲求：SEEKING／REST／BOND／SAFETY／ESTEEM（ESTEEM は 2026-12-22 に情動から外した・`設計方針_自尊と期待` 決定 161）（PAD 4軸とマズロー5段階に対応）。DEFAULT_DESIRES 全15件の集約マッピングは確定済み（6-2）。ESTEEM は旧システムに出所がない新規追加軸（移行でなく新設計の gap）。蓄積レート等の値は課題5 B。
 失敗（agency_error）→ 情動：I の 根づき には入れず T 側の mood 変調（失敗→mood Pn↑/Dom↓→ESTEEM 変調・間接経路）。経路は確定、PAD 写像値は課題11(k) 据え置き。
 
 6. 課題8 への申し送り（実装時）

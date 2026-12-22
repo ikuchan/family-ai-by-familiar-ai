@@ -28,7 +28,6 @@ def test_g_d_at_rest_equals_bias():
     assert g.seeking == pytest.approx(_CFG.bias_seeking, abs=1e-9)
     assert g.safety == pytest.approx(_CFG.bias_safety, abs=1e-9)
     assert g.bond == pytest.approx(_CFG.bias_bond, abs=1e-9)
-    assert g.esteem == pytest.approx(_CFG.bias_esteem, abs=1e-9)
     assert g.rest == pytest.approx(_CFG.bias_rest, abs=1e-9)
 
 

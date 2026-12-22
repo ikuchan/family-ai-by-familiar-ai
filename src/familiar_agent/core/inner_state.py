@@ -7,7 +7,7 @@
 作った会話で確かめた（決定 128、131）。数字を声に出さないのは決まりの文（`no-raw-internal-metrics`）が受け持つ。
 
 **欲求は発火した軸を明示し、ほかはその軸の p70 を超えたものだけ弱く添える。** 固定の
-0.5／0.75 では REST（人が居るあいだ放電されず 0.95 に張り付く）が常に「高」、BOND・ESTEEM
+0.5／0.75 では REST（人が居るあいだ放電されず 0.95 に張り付く）が常に「高」、BOND
 （0.00〜0.08）が常に「低」で、情報が無かった。軸ごとの分位なら、張り付いた軸は自分の p70 を
 超えないので出ない。欲求の数字は出さない。境目（`DriveP70`）は層 3 の設定値で、REST 内省が合わせ直す。
 """
@@ -25,14 +25,12 @@ DRIVE_AXES = (
     ("rest", "REST", "休みたい"),
     ("bond", "BOND", "つながりたい"),
     ("safety", "SAFETY", "安心したい"),
-    ("esteem", "ESTEEM", "認められたい"),
 )
 _DRIVE_WEAK = {
     "seeking": "探索したさ",
     "rest": "休みたさ",
     "bond": "つながりたさ",
     "safety": "安心したさ",
-    "esteem": "認められたさ",
 }
 
 #: 1 週間の気分の行がこれに満たなければ、ふだんの幅は測れない（仮の値・決定 133・家はいま 1 週間で 48 行）。
@@ -115,13 +113,12 @@ def measure_usual(rows, last: UsualRange, line_rows=None) -> "UsualRange | None"
 
 @dataclass(frozen=True)
 class DriveP70:
-    """欲求 5 軸の p70。初期値は 2026-09-14 の実測（09-12〜14・2,093 回）。"""
+    """欲求 4 軸の p70。初期値は 2026-09-14 の実測（09-12〜14・2,093 回）。"""
 
     seeking: float = 0.66
     rest: float = 0.95
     bond: float = 0.03
     safety: float = 0.75
-    esteem: float = 0.07
 
 
 def mood_words(mood, usual: UsualRange) -> str:

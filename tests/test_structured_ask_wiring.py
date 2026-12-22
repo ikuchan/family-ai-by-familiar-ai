@@ -54,7 +54,7 @@ def test_an_unreadable_intent_falls_back_to_string_equality() -> None:
 def test_the_satisfied_axes_are_read_through_the_gate() -> None:
     from familiar_agent.core.structured_ask import ask_subset
 
-    axes = {"seeking", "rest", "bond", "safety", "esteem"}
+    axes = {"seeking", "rest", "bond", "safety"}
     got = asyncio.run(ask_subset(_backend("seeking, bond"), "p", choices=axes))
     assert got == frozenset({"seeking", "bond"})
 

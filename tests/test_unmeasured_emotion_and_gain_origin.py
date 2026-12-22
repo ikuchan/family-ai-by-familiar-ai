@@ -91,7 +91,6 @@ def test_at_rest_the_modulation_vanishes():
     assert g.rest == pytest.approx(_CFG.bias_rest, abs=1e-9)
     assert g.bond == pytest.approx(_CFG.bias_bond, abs=1e-9)
     assert g.safety == pytest.approx(_CFG.bias_safety, abs=1e-9)
-    assert g.esteem == pytest.approx(_CFG.bias_esteem, abs=1e-9)
 
 
 # 守り：式の一般化であって作り替えではない

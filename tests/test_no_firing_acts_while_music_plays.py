@@ -16,7 +16,7 @@ from familiar_agent.core.drive_dynamics import DriveFiring
 from familiar_agent.drive_register import AiDrivers
 from familiar_agent.loop.tonic import Tonic
 
-AXES = ("seeking", "rest", "bond", "safety", "esteem")
+AXES = ("seeking", "rest", "bond", "safety")
 
 
 def _run(axis: str, *, playing: bool):

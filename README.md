@@ -21,9 +21,9 @@ to that name and spends its days as one of the family. (This README calls it "Pa
 
 ### 💗 It acts from its own feelings
 
-Paju has a mood on three axes (pleasure, displeasure, being in control) and five drives (seeking, rest, bond,
-safety, esteem). The drives build up over time, and when one fills, Paju acts without being asked. It starts a
-conversation only when it wants company or wants to be useful, and to avoid startling anyone it first asks
+Paju has a mood on three axes (pleasure, displeasure, being in control) and four drives (seeking, rest, bond,
+safety). The drives build up over time, and when one fills, Paju acts without being asked. It starts a
+conversation only when it wants company or to be acknowledged, and to avoid startling anyone it first asks
 "Is now a good time to talk?". Whatever it wanted to say while nobody was in view, it keeps and says later. At
 night (23:00–07:00) the drives build up slowly.
 

@@ -22,7 +22,7 @@ def _ip(kind="発話", *, window_open=True, now=1000.0, monkeypatch=None):
     a = _agent(stream_returns=[])
     ip = InformationProcessing(a)
     ip._req.trigger_kind = kind
-    ip._req.fired_axis = "bond"  # 情動なら話しかける軸（出-as 段 8：話すのは bond・esteem だけ）
+    ip._req.fired_axis = "bond"  # 情動なら話しかける軸（出-as 段 8：話すのは bond だけ）
     ip._req.request_text = "おはよう"
     ip._delivery_block_reason = lambda: ""
     ip._dif = MagicMock(camera=lambda: None, sensor=lambda: None)
@@ -53,7 +53,7 @@ def test_a_reply_after_the_window_closed_is_still_spoken(monkeypatch):
 
 
 def test_a_safety_firing_is_still_not_spoken_after_the_window(monkeypatch):
-    """情動の決まり（話すのは bond・esteem だけ）は変えない。"""
+    """情動の決まり（話すのは bond だけ）は変えない。"""
     a, ip = _ip("情動", window_open=False, monkeypatch=monkeypatch)
     ip._req.fired_axis = "safety"
     spoken, outcome = asyncio.run(ip._speak("おはよう"))

@@ -30,7 +30,7 @@ def test_period_follows_the_confirmed_value():
 
 def test_fires_push_affect_when_a_drive_fires():
     ip = _ip()
-    firing = DriveFiring(seeking=True, rest=False, bond=False, safety=False, esteem=False)
+    firing = DriveFiring(seeking=True, rest=False, bond=False, safety=False)
 
     async def scenario():
         with patch(
@@ -52,7 +52,7 @@ def test_fires_push_affect_when_a_drive_fires():
 
 def test_does_not_push_when_nothing_fires():
     ip = _ip()
-    none = DriveFiring(seeking=False, rest=False, bond=False, safety=False, esteem=False)
+    none = DriveFiring(seeking=False, rest=False, bond=False, safety=False)
 
     async def scenario():
         with patch(
@@ -71,7 +71,7 @@ def test_respects_drive5_autonomous_switch():
     # T が見るのは DRIVE5_AUTONOMOUS（5欲求の自発）であって、旧 15 欲求（環-d で撤去）用の
     # AUTO_DESIRE ではない。系統が違うので独立させる。
     ip = _ip()
-    firing = DriveFiring(seeking=True, rest=False, bond=False, safety=False, esteem=False)
+    firing = DriveFiring(seeking=True, rest=False, bond=False, safety=False)
 
     async def scenario():
         cfg = DriveConfig()
@@ -92,7 +92,7 @@ def test_respects_drive5_autonomous_switch():
 
 def test_close_stops_the_task():
     ip = _ip()
-    none = DriveFiring(seeking=False, rest=False, bond=False, safety=False, esteem=False)
+    none = DriveFiring(seeking=False, rest=False, bond=False, safety=False)
 
     async def scenario():
         with patch(

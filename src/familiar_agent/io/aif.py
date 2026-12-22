@@ -30,7 +30,7 @@ _TRAIL_CHARS = 24
 class Firing:
     """T が起こした情動発火。I の入口へ渡る。
 
-    `axis` は 5 欲求の軸名（`seeking`・`safety`・`bond`・`esteem`・`rest`）。
+    `axis` は 4 欲求の軸名（`seeking`・`safety`・`bond`・`rest`）。
     `inner_voice` は Config が持つ軸ごとの文で、行動は指定しない（[D-行動選択]）。
     """
 

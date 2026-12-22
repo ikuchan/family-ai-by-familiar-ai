@@ -45,7 +45,7 @@ PERSON = st.one_of(
         spread=st.one_of(st.just(0.0), st.floats(min_value=0.001, max_value=0.5)),
     ),
 )
-DRIVES = st.builds(AiDrivers, seeking=U, rest=U, bond=U, safety=U, esteem=U)
+DRIVES = st.builds(AiDrivers, seeking=U, rest=U, bond=U, safety=U)
 SCENE = st.builds(Scene, asked=st.booleans(), learned=st.booleans(), spoken=st.booleans())
 CASE = st.fixed_dictionaries(
     {
