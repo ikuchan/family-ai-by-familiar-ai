@@ -309,12 +309,17 @@ def nudge_current_mood(
     return new_mood
 
 
+#: 自尊を読めない状態が続いているか。T が 0.5 秒ごとに読むので、警告は読めなくなった最初の 1 回だけにする。
+_esteem_unreadable = False
+
+
 def load_current_esteem() -> float:
     """自己接続で、いまの自尊の値を読むだけ（書かない・記-al 決定 153）。
 
     無い、読めない、値がおかしいときは上限（「高い」・今のパジュと同じ・決定 118）で続ける。自尊を書くのは休む
     （`loop/rest_gaps`）だけ。
     """
+    global _esteem_unreadable
     from .core import expectation
     from .db import get_db
 
@@ -335,9 +340,12 @@ def load_current_esteem() -> float:
         value = float(data["value"]) if isinstance(data, dict) else expectation.ESTEEM_TOP
         if value != value:  # NaN
             return expectation.ESTEEM_TOP
+        _esteem_unreadable = False
         return min(expectation.ESTEEM_TOP, max(0.0, value))
     except Exception:  # noqa: BLE001  読めなければ今のパジュのまま
-        logger.warning("自尊を読めなかったので、高いとして続ける", exc_info=True)
+        if not _esteem_unreadable:
+            logger.warning("自尊を読めなかったので、高いとして続ける", exc_info=True)
+        _esteem_unreadable = True
         return expectation.ESTEEM_TOP
 
 

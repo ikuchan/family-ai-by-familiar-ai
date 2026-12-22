@@ -29,6 +29,7 @@ $$g_{D,i}(M) = \mathrm{logistic}\Big(\mathrm{logit}(b_i) + \sum_j C_{ij}\cdot \m
 - $x_j$＝各 PAD 軸の生の感情値（0〜1・全軸中立0.5）。logit で畳み込み前へ戻す（**引き算不要・中立0.5→0**）。
 - **ロジット合成で 0/1 端に漸近**＝崖なし・低頻度欲求の mood 過敏も緩和。
 - 中立 mood（全軸0.5）では $\sum_j C_{ij}\,\mathrm{logit}(x_j)=0$ となり $g_{D,i}=b_i$。
+- **自尊の項（BOND だけ・記-al 決定 159・2026-12-22）**：ロジットの和に $-0.7\cdot(\mathrm{logit}(e)-\mathrm{logit}(0.7))$ を足す（$e$＝自尊、0.2 より下は 0.2 として扱う）。自尊が低いほど BOND が速く溜まる。平静の気分で、自尊 0.85 なら 11.1 時間、0.7 なら 6 時間、0.3 なら 1.8 時間（`DriveConfig.c_bond_esteem`）。
 ### 2.3 神経科学の leaky integrator との対応
 - 膜電位＝$drive_i$／静止電位＝drive=0（中立の感情＝0.5）／閾値で all-or-none＝$\Theta_{fire}$ 超えで発火／発火後リセット＝放電 $q_i$。
 - **リーク（自然減衰）は drive に独立項として持たず、M→D 変調 $g_{D,i}(M)$ が吸収**（mood が充足方向なら入力が細る＝実質リーク）。

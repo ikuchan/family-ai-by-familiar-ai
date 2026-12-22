@@ -43,18 +43,35 @@ def _gain(
     coeffs: tuple[float, float, float, float],
     pad: tuple[float, ...],
     rest: tuple[float, ...],
+    extra: float = 0.0,
 ) -> float:
     z = _logit(bias) + sum(c * (_logit(x) - _logit(r)) for c, x, r in zip(coeffs, pad, rest))
+    z += extra
     return _logistic(z)
 
 
-def g_d(mood: MoodPAD, cfg: DriveConfig | None = None, *, rest: MoodPAD = REST_PAD) -> AiDrivers:
+def _esteem_term(esteem: float | None, cfg: DriveConfig) -> float:
+    """BOND の式に足す自尊の項（記-al 決定 159）。低いほど正。None なら 0（平静の速さ）。"""
+    if esteem is None:
+        return 0.0
+    return cfg.c_bond_esteem * (_logit(max(cfg.esteem_floor, esteem)) - _logit(cfg.esteem_calm))
+
+
+def g_d(
+    mood: MoodPAD,
+    cfg: DriveConfig | None = None,
+    *,
+    rest: MoodPAD = REST_PAD,
+    esteem: float | None = None,
+) -> AiDrivers:
     """各欲求の気分変調ゲイン g_{D,i}(M)（平静 mood で b_i に一致）。
 
     各項は**平静からのずれ**である。ロジットを絶対値で足すと項が消えるのは 0.5 の
     ときだけで、案A で快と不快の平静が 0.10 へ動いたあとは、何も起きていなくても
     蓄積速度がずれてしまう。差にしておけば、平静をどこに置いても
     「平静では g = b_i」（`感情ループ全体像`）が成り立つ。
+
+    `esteem`（自尊）は BOND だけに効く（`_esteem_term`）。
     """
     cfg = cfg or DriveConfig()
     pad = (mood.p, mood.pn, mood.a, mood.dom)
@@ -62,7 +79,7 @@ def g_d(mood: MoodPAD, cfg: DriveConfig | None = None, *, rest: MoodPAD = REST_P
     return AiDrivers(
         seeking=_gain(cfg.bias_seeking, cfg.c_seeking, pad, rest_t),
         rest=_gain(cfg.bias_rest, cfg.c_rest, pad, rest_t),
-        bond=_gain(cfg.bias_bond, cfg.c_bond, pad, rest_t),
+        bond=_gain(cfg.bias_bond, cfg.c_bond, pad, rest_t, _esteem_term(esteem, cfg)),
         safety=_gain(cfg.bias_safety, cfg.c_safety, pad, rest_t),
     )
 
@@ -87,6 +104,7 @@ def accumulate(
     cfg: DriveConfig | None = None,
     solitude: Solitude | None = None,
     occupied: bool = True,
+    esteem: float | None = None,
 ) -> AiDrivers:
     """1 tick 蓄積：`drive_i += rate·mult_i(t)·learn·2^(−n_i)·g_{D,i}(M)·dt`、clip[0,1]。
 
@@ -99,10 +117,12 @@ def accumulate(
     `occupied`（カメラに人が映っているか・出-as §2.1・2026-09-26）：人に話しかけたくなる BOND は、
     **映っているあいだだけ溜まり、映っていなければ溜まる速さの 1/3 で減る**（本人の決定）。
     ほかの 3 軸は映っているかに関わらない。
+
+    `esteem`（いまの自尊・記-al 決定 159）：低いほど BOND が速く動く。None なら平静の速さ。
     """
     cfg = cfg or DriveConfig()
     dt = cfg.p_t if dt is None else dt
-    g = g_d(mood, cfg)
+    g = g_d(mood, cfg, esteem=esteem)
     base = cfg.rate * cfg.learn * dt
     lonely = solitude or Solitude()
 

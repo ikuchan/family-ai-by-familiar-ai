@@ -23,8 +23,10 @@ def test_only_four_drives_accumulate_and_fire():
     assert {f.name for f in fields(DriveFiring)} == FOUR
     assert {f.name for f in fields(DriveP70)} == FOUR
     assert {axis for axis, _l, _v in DRIVE_AXES} == FOUR
+    # 残ってよいのは、自尊（`self_esteem`）が BOND の速さに効く設定だけ（決定 159）。ESTEEM の軸の設定ではない。
+    bond_speed = {"c_bond_esteem", "esteem_calm", "esteem_floor"}
     for cfg in (DriveConfig, InnerStateConfig):
-        assert not [f.name for f in fields(cfg) if "esteem" in f.name]
+        assert not {f.name for f in fields(cfg) if "esteem" in f.name} - bond_speed
     assert not [s.field for s in settings.REGISTRY if "esteem" in s.field]
 
 

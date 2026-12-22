@@ -26,7 +26,7 @@ from ..io.aif import AIF, Firing
 from ..core.drive_autonomy import inner_voice_for, select_fired_axis
 from ..core.solitude import AXES, next_interval_minutes
 from ..drive_register import AiDrivers, load_drives, load_solitude, save_drives, save_solitude
-from ..mood_register import load_current_mood
+from ..mood_register import load_current_esteem, load_current_mood
 from . import (
     alarm_watch,
     music_watch,
@@ -73,6 +73,7 @@ async def step_drives(
 
         cfg = effective_drive_cfg(DriveConfig())  # 深夜は蓄積が遅くなる（#13）
         mood = load_current_mood()  # 自己接続でロックを取り、抜ける
+        esteem = load_current_esteem()  # 同じく。低いほど BOND が速く溜まる（記-al 決定 159）
         database = get_db()
         with database.lock:
             conn = database.conn()
@@ -83,7 +84,13 @@ async def step_drives(
             ):
                 lonely = lonely.reset(at=last_human_at)
             accumulated = dd.accumulate(
-                drives, mood, dt=dt, cfg=cfg, solitude=lonely, occupied=occupied
+                drives,
+                mood,
+                dt=dt,
+                cfg=cfg,
+                solitude=lonely,
+                occupied=occupied,
+                esteem=esteem,
             )
             firing = dd.fired(accumulated, cfg)
             persisted = dd.discharge(accumulated, firing, cfg) if firing.any else accumulated

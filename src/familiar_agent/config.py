@@ -1272,6 +1272,11 @@ class DriveConfig:
     # 嬉しいほど話しかけたくなり、嫌なことがあるとためらう（記-al 決定 8・113・160）。前は逆の向きだった。
     c_bond: tuple[float, float, float, float] = (1.0, -0.5, 0.0, 0.25)
     c_rest: tuple[float, float, float, float] = (-0.68, -0.68, -0.68, 0.0)
+    # 自尊が低いほど、つながりを求めて BOND が速く溜まる（記-al 決定 18・159・2026-12-22 本人「強い」）。自尊が `esteem_calm`
+    # のとき平静の 6 時間になる。`esteem_floor` より下では、それ以上速くしない（0 に近づくと際限なく速くなるため・仮）。
+    c_bond_esteem: float = -0.7
+    esteem_calm: float = 0.7
+    esteem_floor: float = 0.2
 
     def mult_for(self, axis: str) -> float:
         """その軸に掛ける時間帯倍率を返す。
