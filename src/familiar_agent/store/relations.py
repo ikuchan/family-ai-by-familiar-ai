@@ -621,6 +621,41 @@ class RelationStore:
             )
             return [str(_first(r)) for r in cur.fetchall()]
 
+    def experience_neighbors(self, obs_ids: "list[str]", *, limit: int, conn) -> list[str]:
+        """渡した記録と経験繋がりで結ばれた、残りの記録の id を返す（出-bq・関連想起の出どころ）。
+
+        項が畳まれたり改訂されたりしていれば、いま生きている先の記録に読み替える。REST は発話を毎日 1 つの記憶に
+        畳むので、読み替えないとほとんどの関係が何も返さない。渡した id 自身と内省は除く（内省は `cooccurring` と同じ）。
+        まとめの記憶には多くの関係が集まるので、新しい関係から `limit` 件まで返す。錠は `conn` を渡す呼び手が持つ。
+        """
+        ids = [str(o) for o in obs_ids if o]
+        if not ids:
+            return []
+        with conn.cursor() as cur:
+            cur.execute(
+                # `UNION` が同じ行を捨てるので、旧 → 新 の辺が輪になっていても止まる
+                "WITH RECURSIVE walk AS ("
+                "  SELECT r.id AS rid, m.obs_id FROM relations r"
+                "    JOIN relation_members m ON m.relation_id = r.id"
+                "    WHERE r.kind = %s"
+                "  UNION"
+                "  SELECT w.rid, n.obs_id FROM walk w"
+                "    JOIN relation_members p ON p.obs_id = w.obs_id AND p.role = '旧'"
+                "    JOIN relation_members n ON n.relation_id = p.relation_id AND n.role = '新'"
+                "), live AS ("
+                "  SELECT w.rid, w.obs_id, o.direction FROM walk w"
+                "    JOIN observations o ON o.id::text = w.obs_id"
+                f"    WHERE {not_hidden('o')}"
+                ") "
+                "SELECT other.obs_id FROM live me "
+                "JOIN live other ON other.rid = me.rid "
+                "WHERE me.obs_id = ANY(%s) AND NOT (other.obs_id = ANY(%s)) "
+                " AND other.direction <> '内省' "
+                "GROUP BY other.obs_id ORDER BY max(other.rid) DESC, other.obs_id LIMIT %s",
+                (KIND_EXPERIENCE, ids, ids, limit),
+            )
+            return [str(_first(r)) for r in cur.fetchall()]
+
     def recent_exchanges(
         self, origin_id: str, *, roles: "tuple[str, ...]" = ("起点", "添え", "つなぎ", "答え")
     ) -> list[dict]:

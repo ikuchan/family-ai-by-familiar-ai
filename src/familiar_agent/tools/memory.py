@@ -1001,6 +1001,14 @@ class ObservationMemory:
                     if neighbors:
                         logger.info("関連想起：継起の前後 %d 件を候補に", len(neighbors))
                     cands += neighbors
+                    # 経験繋がりの残りの項（出-bq・2026-12-22・本人の決定）。会話の流れで生まれた、意味の似ていない
+                    # 記憶へ話を広げる。継起と同じく、上限は増やさない。
+                    linked = RelationStore(self._ctx).experience_neighbors(
+                        known, limit=cap, conn=conn
+                    )
+                    if linked:
+                        logger.info("関連想起：経験繋がりの %d 件を候補に", len(linked))
+                    cands += linked
                     # **2 つの並びから交互に取る**（記-a-ろ-い・2026-09-14）：seed から遠い順
                     # （分類上の新規性・4b）と、思い出していない順（`last_recalled_at` が古い・
                     # 掘り起こし）。配分は `diffuse_far_share`（層 3 の設定値）。
