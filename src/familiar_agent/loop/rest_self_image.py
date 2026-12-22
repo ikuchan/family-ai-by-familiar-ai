@@ -53,6 +53,7 @@ _PROMPT = """\
 出来事を踏まえて、自己像を見直す。守ること：
 - 変えるのは合わせて {max_changes} 行まで。変えないほうがよければ、そのまま返す。
 - 各欄の行数と 1 行の字数：望み {hopes_rows} 行×{hopes_chars} 字、気がかり {concerns_rows} 行×{concerns_chars} 字、価値 {values_rows} 行×{values_chars} 字。
+- いまある行は、同じ順に全部返す。行を消したり、まとめて減らしたりしない（合わなくなった行は書き直す）。
 - 変えた行には、根拠にした出来事の id を sources に書く（出来事に無いことは書けない）。
 - 具体の名前・場所・日付は書かない。構えとして抽象化する。
 {lean}
@@ -129,18 +130,20 @@ async def propose(
         rows = data.get(name)
         if not isinstance(rows, list):
             return Proposal(image=image, applied=False, changed=0, reason=f"{name}が無い")
+        # 欠けた行は「変えた行」に数えないので、ここで断る（1 行の変更に紛れて、何行でも消えるため・出-eo 第 27 段）。
+        if len(rows) < len(image.field(name)):
+            return Proposal(
+                image=image,
+                applied=False,
+                changed=0,
+                reason=f"{name}の行が減っていた（{len(image.field(name))}→{len(rows)}）",
+            )
         lines: list[si.Line] = []
         for i, item in enumerate(rows):
-            text = (
-                str((item or {}).get("text", "")).strip()
-                if isinstance(item, dict)
-                else str(item).strip()
-            )
-            sources = (
-                tuple(str(s) for s in ((item or {}).get("sources") or []))
-                if isinstance(item, dict)
-                else ()
-            )
+            row = item if isinstance(item, dict) else {"text": item}
+            text = str(row.get("text") or "").strip()
+            cited = row.get("sources")
+            sources = tuple(str(s) for s in cited) if isinstance(cited, list) else ()
             old = image.field(name)[i] if i < len(image.field(name)) else None
             if old is not None and text == old.text:
                 lines.append(old)  # 変えなかった行は since も出典もそのまま
@@ -182,8 +185,9 @@ async def update_self_image(agent, materials: list) -> Proposal:
         return Proposal(image=image, applied=False, changed=0, reason="材料なし")
     esteem = expectation.esteem_band(await asyncio.to_thread(load_current_esteem))
     out = await propose(agent, image, materials, esteem=esteem)
+    if out.applied and not si.store(out.image):
+        out = Proposal(image=image, applied=False, changed=0, reason="保存できなかった")
     if out.applied:
-        si.store(out.image)
         content = "自己像を見直した：" + "／".join(out.diffs)
         # 書く口は OIF（記-u 段 3）。向き「内省」は REST が回った印でもある（`fresh_since_last_rest`）。
         await agent._oif.write(
