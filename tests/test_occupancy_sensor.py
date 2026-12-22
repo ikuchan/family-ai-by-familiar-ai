@@ -426,3 +426,106 @@ def test_a_slow_memory_write_does_not_stop_later_comparisons(tmp_path, monkeypat
     asyncio.run(_check_and_settle(s))
     assert _time.monotonic() - began < 0.8
     assert s._view_task is not None and s._view_task.done()
+
+
+def test_the_view_records_are_read_and_written_off_the_loop(tmp_path):
+    """見えの普通と前の見えの DB の読み書きは、ループのスレッドでしない（環-be・2026-12-22）。
+
+    12/21 朝、DB が遅いあいだ、ここの書き込みがループごと止めていた（4〜23 秒が 6 回）。
+    """
+    import threading
+
+    for earlier, verdict, expected in (
+        (None, None, {"norms.load", "norms.save", "views.load", "views.save"}),
+        (_OLD, None, {"norms.load", "norms.save", "views.load", "views.mark_checked"}),
+        (_OLD, ("明るさ", ""), {"norms.load", "norms.save", "views.load", "views.save"}),
+    ):
+        s, views, _judge = _sensor_with_views(earlier=earlier, verdict=verdict, tmp_path=tmp_path)
+        on_loop: dict[str, bool] = {}
+
+        def watch(store, label, names, seen=on_loop):
+            for name in names:
+                mock = getattr(store, name)
+                mock.side_effect = lambda *a, _k=f"{label}.{name}", _r=mock.return_value, **kw: (
+                    seen.__setitem__(_k, threading.current_thread() is threading.main_thread())
+                    or _r
+                )
+
+        watch(s._norm_store, "norms", ("load", "save"))
+        watch(views, "views", ("load", "save", "mark_checked"))
+        asyncio.run(_check_and_settle(s))
+        assert on_loop == dict.fromkeys(expected, False)
+
+
+def _sensor_with_slow_db(monkeypatch, *, people):
+    """見えの普通を読む DB が、離すまで返らない見張り。"""
+    import threading
+
+    from familiar_agent import occupancy_sensor as occ
+
+    monkeypatch.setattr(occ, "_SCENE_WAIT_SEC", 0.05, raising=False)
+    s, _encoder, store = _sensor_with_norm(people=people)
+    release = threading.Event()
+    store.load.side_effect = lambda _pose: release.wait(1.0) and (None, 0) or (None, 0)
+    return s, store, release
+
+
+def test_a_person_is_marked_before_the_view_records_are_touched(monkeypatch):
+    """DB が遅いあいだも、映っている人は「居る」（待つあいだに在席が切れて、退室と入室が残らない・見直しの指摘）。"""
+    s, store, release = _sensor_with_slow_db(monkeypatch, people=1)
+
+    async def go():
+        check = asyncio.create_task(s.check_once())
+        while not store.load.called:
+            await asyncio.sleep(0.005)
+        seen = s.room_occupied()
+        release.set()
+        await check
+        assert seen is True
+
+    asyncio.run(go())
+
+
+def test_a_stuck_db_does_not_stop_the_patrol_and_is_told_once(monkeypatch, caplog):
+    """DB が返らなくても見回りは続き、WARNING が 1 回残る。待っている読み書きの後ろに、次を積まない。
+    **反証の側**：DB が返れば、次の見回りからまた見えの普通を育てる。"""
+    import logging
+
+    s, store, release = _sensor_with_slow_db(monkeypatch, people=0)
+
+    async def go():
+        for _ in range(3):
+            assert await asyncio.wait_for(s.check_once(), 0.6) == "出入り口"
+        assert store.load.call_count == 1
+        release.set()
+        await s._scene_task
+        await s.check_once()
+        assert store.load.call_count == 2
+
+    with caplog.at_level(logging.WARNING, logger="familiar_agent.occupancy_sensor"):
+        asyncio.run(go())
+    assert sum("見えの記録" in r.getMessage() for r in caplog.records) == 1
+
+
+def test_motion_during_a_check_starts_another_one():
+    """確かめているあいだの動体を捨てない。終わりしだい、間隔を待たずにもう 1 回見る（見直しの指摘）。"""
+    s, camera, _ = _sensor(people=0)
+    s._min_gap = 0.0
+
+    async def capture(**_kw):
+        if camera.capture.await_count == 1:
+            s._wake.set()  # 撮っている最中に動体が来た
+        return ("BASE64", "/tmp/f.jpg")
+
+    camera.capture = AsyncMock(side_effect=capture)
+
+    async def go():
+        await s.start()
+        for _ in range(100):
+            await asyncio.sleep(0.005)
+            if camera.capture.await_count >= 2:
+                break
+        await s.stop()
+        assert camera.capture.await_count == 2  # 動体は 1 回ぶんだけ（回り続けない）
+
+    asyncio.run(go())

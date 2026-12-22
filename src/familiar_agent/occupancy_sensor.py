@@ -19,6 +19,7 @@ import contextlib
 import logging
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .poses import nearest_pose
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 _VIEW_JUDGE_SEC = 30.0
 # 見えの変化を記憶に書くのを待つ上限（秒）。止まると見比べの仕事が終わらず、以後の見回りが見比べを始めない（知-i 段 2b）。
 _VIEW_REMEMBER_SEC = 30.0
+#: 見えの記録の DB の読み書きを、見回りが待つ上限（秒）。過ぎたら裏で続け、見回りは次へ進む（環-be）。
+_SCENE_WAIT_SEC = 3.0
 
 
 #: 人を見なかった読みの種類（知-bg 段 1）。居なくなった行に、この順で回数を並べる。
@@ -104,6 +107,8 @@ class OccupancySensor:
         self._view_cooldown_sec = 0.0
         #: 走っている見比べ（同時に 1 つだけ・見回りは待たない）。
         self._view_task: asyncio.Task | None = None
+        #: 走っている見えの記録（同時に 1 つだけ・DB が遅いあいだは次を積まない）。
+        self._scene_task: asyncio.Task | None = None
         self._scene_surprise: float | None = None
         self._frame_b64: str | None = None
         self._task: asyncio.Task | None = None
@@ -272,7 +277,6 @@ class OccupancySensor:
             logger.exception("在席の確認に失敗した（記録しない）: %s", e)
             self._count("確認に失敗")
             return None
-        seen = await self._update_scene_norm(pose.name, path)
         now = time.time()
         # 動かない枠は物（知-v）。数える前に落とす。
         people, self._static[pose.name] = count_moving(
@@ -283,15 +287,6 @@ class OccupancySensor:
             min_iou=self._static_iou,
             grace_sec=self._static_grace,
         )
-        if self._scene_surprise is not None:
-            # 知-i 段 1 の測り（2026-11-22〜24 に 41,331 回集めて段 2 の足切りを決めた）。毎回なので debug
-            logger.debug(
-                "見えの隔たり：%s は %.3f（枠 %d 個・動く人 %d 人）",
-                pose.name,
-                self._scene_surprise,
-                len(boxes),
-                people,
-            )
         if len(boxes) > people:
             logger.debug(
                 "在席：%s の枠 %d 個のうち %d 個は %.0f 秒以上動かないので数えない",
@@ -300,8 +295,6 @@ class OccupancySensor:
                 len(boxes) - people,
                 self._static_sec,
             )
-        if seen is not None:
-            await self._watch_view(pose.name, seen, path, len(boxes), now)
         self._last_reading = (pose.name, int(people), now)
         if people > 0:
             pmap.mark_seen(pose.name, now)
@@ -312,35 +305,83 @@ class OccupancySensor:
             pmap.mark_checked(pose.name, now)
             logger.debug("在席：%s に誰も居ない", pose.name)
             self._count("動かないので数えない" if boxes else "枠なし")
+        # 在席を確定してから見えを記録する。DB を待つあいだに在席が切れないように（環-be）。
+        await self._record_scene(pose.name, path, len(boxes), int(people), now)
         return pose.name
 
-    async def _update_scene_norm(self, pose_name: str, path: str) -> list[float] | None:
-        """見えの「普通」を1枚ぶん育て、そこからの隔たりを控える。
+    async def _record_scene(
+        self, pose_name: str, path: str, boxes: int, people: int, now: float
+    ) -> None:
+        """この 1 枚で見えの「普通」を育て、前の見えと比べる。DB は `_SCENE_WAIT_SEC` まで待ち、過ぎたら裏で続ける。
 
-        見えが取れなくても在席の判定は続ける（人が居るかは YOLO が別に見ている）。
-        1回抜けても EMA は次で追いつく。見えが取れなかった回は隔たりを無しにする（前の定点の値を残さない）。
+        見えが取れなくても在席の判定は続ける（人が居るかは YOLO が別に見ている）。1 回抜けても EMA は次で追いつく。
+        見えが取れなかった回は隔たりを無しにする（前の定点の値を残さない）。
         """
         self._scene_surprise = None
         if self._encoder is None or self._norm_store is None:
-            return None
+            return
+        if self._scene_task is not None and not self._scene_task.done():
+            return
         try:
+            # 見回りの画像は次の回に書き直されるので、画像を読むのは裏へ回す前に済ませる。
             seen = await self._encoder.embed(path)
             if seen is None:
-                return None
-            norm, observations = self._norm_store.load(pose_name)
-            self._scene_surprise = (
-                cosine_distance(norm, seen) if norm is not None and is_ready(observations) else None
+                return
+            image = await asyncio.to_thread(Path(path).read_bytes) if self._view_store else b""
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("見えを取れなかった（在席の判定は続ける）")
+            return
+        self._scene_task = asyncio.create_task(
+            self._store_scene(pose_name, list(seen), image, boxes, people, now), name="scene-record"
+        )
+        done, _ = await asyncio.wait({self._scene_task}, timeout=_SCENE_WAIT_SEC)
+        if not done:
+            logger.warning(
+                "見えの記録が %.0f 秒で終わらないので、見回りは先へ進む（終わるまで次の見えは記録しない）",
+                _SCENE_WAIT_SEC,
             )
-            self._norm_store.save(pose_name, update_ema(norm, seen), observations=observations + 1)
-            return list(seen)
+
+    async def _store_scene(
+        self, pose_name: str, seen: list[float], image: bytes, boxes: int, people: int, now: float
+    ) -> None:
+        """見えの「普通」からの隔たりを控えて 1 枚ぶん育て、前の見えと比べる。DB はスレッドで読み書きする
+        （ループの上で待つと、DB が遅いあいだ耳も口も止まる・環-be）。"""
+        try:
+            norm, observations = await asyncio.to_thread(self._norm_store.load, pose_name)
+            if norm is not None and is_ready(observations):
+                self._scene_surprise = cosine_distance(norm, seen)
+                # 知-i 段 1 の測り（2026-11-22〜24 に 41,331 回集めて段 2 の足切りを決めた）。毎回なので debug
+                logger.debug(
+                    "見えの隔たり：%s は %.3f（枠 %d 個・動く人 %d 人）",
+                    pose_name,
+                    self._scene_surprise,
+                    boxes,
+                    people,
+                )
+            surprise = self._scene_surprise
+            await asyncio.to_thread(
+                self._norm_store.save,
+                pose_name,
+                update_ema(norm, seen),
+                observations=observations + 1,
+            )
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
             logger.exception("見えの普通を更新できなかった（在席の判定は続ける）: %s", e)
-            return None
+            return
+        await self._watch_view(pose_name, seen, image, boxes, now, surprise)
 
     async def _watch_view(
-        self, pose_name: str, seen: list[float], path: str, boxes: int, now: float
+        self,
+        pose_name: str,
+        seen: list[float],
+        image: bytes,
+        boxes: int,
+        now: float,
+        surprise: float | None,
     ) -> None:
         """前の見えと比べ、変わった候補なら前と今の見比べを別の仕事で始める（知-i 段 2・`知覚在席` §4）。
 
@@ -350,16 +391,14 @@ class OccupancySensor:
         """
         if self._view_store is None or self._view_judge is None:
             return
-        surprise = self._scene_surprise
         if boxes > 0 or surprise is None or surprise > self._view_settled:
             return
         if self._view_task is not None and not self._view_task.done():
             return
         try:
-            earlier = self._view_store.load(pose_name)
+            earlier = await asyncio.to_thread(self._view_store.load, pose_name)
             if earlier is None:
-                with open(path, "rb") as f:
-                    self._view_store.save(pose_name, seen, f.read())
+                await asyncio.to_thread(self._view_store.save, pose_name, seen, image)
                 logger.info("前の見えを残した：%s", pose_name)
                 return
             if not view_change.is_candidate(
@@ -374,8 +413,6 @@ class OccupancySensor:
                 cooldown_sec=self._view_cooldown_sec,
             ):
                 return
-            with open(path, "rb") as f:
-                image = f.read()  # 見回りの画像は次の回に書き直されるので、いま読んでおく
         except Exception:  # noqa: BLE001
             logger.exception("前の見えを読めなかった（在席の判定は続ける）")
             return
@@ -398,12 +435,12 @@ class OccupancySensor:
             logger.warning("前の見えと見比べられなかった：%s", pose_name, exc_info=True)
         try:
             if verdict is None:
-                self._view_store.mark_checked(pose_name)
+                await asyncio.to_thread(self._view_store.mark_checked, pose_name)
                 logger.info(
                     "見比べた：%s は 読めなかった（前の見えから %.3f）", pose_name, distance
                 )
                 return
-            self._view_store.save(pose_name, seen, image)
+            await asyncio.to_thread(self._view_store.save, pose_name, seen, image)
             if verdict[0] == "物":
                 # 何が変わったかの文は家の中の様子なので、info には字数だけ（ログの決まり）。文は debug。
                 logger.info(
@@ -450,15 +487,19 @@ class OccupancySensor:
         with contextlib.suppress(asyncio.CancelledError):
             await self._task
         self._task = None
+        if self._scene_task is not None and not self._scene_task.done():
+            self._scene_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._scene_task
         if self._view_task is not None and not self._view_task.done():
             self._view_task.cancel()
             await self.settle_view()
 
     async def _run(self) -> None:
         while True:
+            self._wake.clear()  # 見る前に下ろす。見ているあいだの動体は、もう 1 回見る合図として残す
             await self.check_once()
             self._last_check = time.monotonic()
-            self._wake.clear()
             try:
                 # 動体で起こされたら間隔を待たずに次を見る。
                 # 止めるときのキャンセルを消さない待ち方（環-aa・3.11 の `wait_for` は消すことがある）。
