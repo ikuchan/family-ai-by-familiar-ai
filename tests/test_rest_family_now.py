@@ -3,8 +3,8 @@
 材料は日々の蒸留（日次の畳み込み）が書いた**関係のまとめ（向き `人物`）だけ**。家族ひとりずつ、まだ読んで
 いない関係のまとめを**古い順に 10 本ずつ**読み、そのたびに前の版へ重ねて書き直す（10 本＝その人と関わった
 10 日ぶん）。読み終えた位置は最後に読んだ関係のまとめの時刻として控え、次はその先から読む。1 晩のうちに 10 本
-そろうかぎり繰り返し、届かない残りは次の晩へ。書き手はフルLLM、300 字以内。返りが空・読めない・超過なら
-書かず、位置も進めない（次の晩にもう一度試す）。
+そろうかぎり繰り返し、届かない残りは次の晩へ。書き手はフルLLM、300 字以内。超過は 1 度だけ頼み直し、それでも
+超えるか、返りが空・読めないなら書かず、位置も進めない（次の晩にもう一度試す）。
 """
 
 from __future__ import annotations
@@ -119,13 +119,48 @@ def test_the_persons_own_section_is_given(state):
     assert "三郎" not in prompt  # ほかの人の節は渡さない
 
 
-@pytest.mark.parametrize("reply", ["", "書けない", '{"now": ""}', '{"now": "' + "あ" * 301 + '"}'])
+@pytest.mark.parametrize("reply", ["", "書けない", '{"now": ""}'])
 def test_a_bad_reply_keeps_the_old_and_does_not_move(state, reply):
     a = _agent({"pid-papa": _notes(20, T0)}, replies=[reply, '{"now": "使われない"}'])
     r = asyncio.run(rfn.update_family_now(a))
     assert r.rewrites == {} and r.skipped == 1
     assert "パパ" not in state
     assert a.backend.complete.await_count == 1  # 落ちたらその人はその晩やめる
+
+
+def _long(n: int) -> str:
+    return '{"now": "' + "あ" * n + '"}'
+
+
+def test_a_text_over_the_limit_is_asked_again_once_the_same_night(state):
+    """超えたら、字数と前の文を添えてその場で 1 度だけ頼み直す（2026-12-17〜23 は 6 晩見送った・記-aj と同じ形）。"""
+    a = _agent({"pid-papa": _notes(10, T0)}, replies=[_long(301), '{"now": "短くした"}'])
+    r = asyncio.run(rfn.update_family_now(a))
+    assert r.rewrites == {"パパ": 1} and r.skipped == 0
+    assert state["パパ"].text == "短くした"
+    assert state["パパ"].counted_from == T0 + timedelta(days=9)
+    first, second = (c.args[0] for c in a.backend.complete.await_args_list)
+    assert second.startswith(first)  # 材料は同じ
+    assert "301 字" in second and "あ" * 301 in second
+    # 途中で切れると字数を数えられず頼み直せないので、返りの枠は日ごとのまとめと同じだけ取る
+    assert all(c.kwargs["max_tokens"] >= 1200 for c in a.backend.complete.await_args_list)
+
+
+def test_a_text_still_over_the_limit_waits_for_the_next_night(state, caplog):
+    a = _agent({"pid-papa": _notes(20, T0)}, replies=[_long(340), _long(305), '{"now": "x"}'])
+    with caplog.at_level(logging.INFO, logger="familiar_agent.loop.rest_family_now"):
+        r = asyncio.run(rfn.update_family_now(a))
+    assert r.rewrites == {} and r.skipped == 1 and "パパ" not in state
+    assert a.backend.complete.await_count == 2  # 頼み直すのは 1 度だけ
+    said = "\n".join(x.getMessage() for x in caplog.records)
+    assert "340 字" in said and "305 字" in said  # 見送った理由が分かる
+    assert "あああ" not in said and "パパ" not in said
+
+
+def test_exactly_the_limit_is_written_without_asking_again(state):
+    a = _agent({"pid-papa": _notes(10, T0)}, replies=[_long(300)])
+    r = asyncio.run(rfn.update_family_now(a))
+    assert r.rewrites == {"パパ": 1} and a.backend.complete.await_count == 1
 
 
 def test_each_person_is_read_separately(state):

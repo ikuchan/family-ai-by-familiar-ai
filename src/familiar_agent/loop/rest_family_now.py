@@ -6,8 +6,9 @@
 の数え始め）、次はその先から読む。1 晩のうちに 10 本そろうかぎり繰り返し、届かない残りは次の晩へ回す。
 
 書き手はフルLLM（日々の蒸留と同じ担い手）。人が書いた `FAMILY.md` のその人の節も渡すが、書き換えるのは DB の
-いまの様子だけで、`FAMILY.md` には書かない（開発ルール・本人の決定イ）。返りが空・読めない・300 字の超過なら
-書かず、位置も進めない（その人はその晩やめ、次の晩にもう一度試す）。
+いまの様子だけで、`FAMILY.md` には書かない（開発ルール・本人の決定イ）。300 字を超えたら、字数と前の文を添えて
+その場で 1 度だけ頼み直す（記-aj と同じ形）。それでも超えるか、返りが空・読めないなら書かず、位置も進めない
+（その人はその晩やめ、次の晩にもう一度試す）。
 """
 
 from __future__ import annotations
@@ -52,6 +53,14 @@ _PROMPT = """\
 {notes}
 """
 
+#: 字数を超えた返りを頼み直すときに、同じ依頼の後ろへ足す文。
+_RETRY = """
+[前の返り（{n} 字。{limit} 字を超えたので使えない）]
+{text}
+
+前の返りを {limit} 字以内に縮めて、同じ JSON で返す。古くなったことと細かいことから削る。
+"""
+
 
 @dataclass
 class FamilyNowResult:
@@ -81,12 +90,33 @@ def _members(agent) -> "list[tuple[str, str, str]]":
     return out
 
 
-def _parse(raw: str) -> "str | None":
+def _parse(raw: str) -> str:
+    """返りの本文。読めないか空なら空文字（字数は見ない）。"""
     data = read_json_merged(raw)  # 2 つに分けた・書き直した返りも読む（記-p）
-    text = str(data.get("now", "") if data else "").strip()
-    if not text or len(text) > PERSON_MAX_CHARS:
+    return str(data.get("now", "") if data else "").strip()
+
+
+async def _ask(agent, who: str, prompt: str) -> "str | None":
+    """頼んで本文を返す。使えなければ None。字数の超過だけは、その場で 1 度頼み直す。
+
+    空・読めない・LLM が落ちたときは頼み直さない（添える前の文が無く、すぐ頼んでも通りにくい）。
+    """
+    try:
+        text = _parse(str(await agent.backend.complete(prompt, max_tokens=1200) or ""))
+        if len(text) > PERSON_MAX_CHARS:
+            logger.info(
+                "rest いまの様子：%d 字で上限を超えたので頼み直す（%s）", len(text), tag(who)
+            )
+            retry = _RETRY.format(n=len(text), limit=PERSON_MAX_CHARS, text=text)
+            text = _parse(str(await agent.backend.complete(prompt + retry, max_tokens=1200) or ""))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("rest いまの様子の依頼に失敗（%s・次の晩に持ち越す）: %s", tag(who), e)
         return None
-    return text
+    if text and len(text) <= PERSON_MAX_CHARS:
+        return text
+    why = f"{len(text)} 字で上限を超えた" if text else "返りが空か読めない"
+    logger.warning("rest いまの様子を見送った（%s・%s・位置は進めない）", tag(who), why)
+    return None
 
 
 async def update_family_now(agent) -> FamilyNowResult:
@@ -114,16 +144,8 @@ async def update_family_now(agent) -> FamilyNowResult:
                 before=before or "（まだ書いていない）",
                 notes=lines,
             )
-            try:
-                raw = await agent.backend.complete(prompt, max_tokens=800)
-            except Exception as e:  # noqa: BLE001
-                logger.warning(
-                    "rest いまの様子の依頼に失敗（%s・次の晩に持ち越す）: %s", tag(who), e
-                )
-                raw = ""
-            text = _parse(str(raw or ""))
+            text = await _ask(agent, who, prompt)
             if text is None:
-                logger.warning("rest いまの様子を見送った（%s・位置は進めない）", tag(who))
                 result.skipped += 1
                 break
             family_now.update(who, text, counted_from=chunk[-1]["timestamp"])
