@@ -7057,7 +7057,7 @@ class InformationProcessing:
             )
             return False
         # 窓の会話かは、門で受けたときの番号で見る。判定するまでに窓が切れても、窓の会話で判定する。
-        # モデルごとの線（Gemini 0.10・Jev 1.16 0.5）は、ここ（窓の中の名前の無い声）でだけ測った（環-bi）。
+        # モデルごとの線（Gemini 0.10・Jev 1.16 0.4）は、ここ（窓の中の名前の無い声）でだけ測った（環-bi）。
         verdict = await self._ask_addressee(
             trigger,
             recent=self._recent_for_judges(trigger.window_session),

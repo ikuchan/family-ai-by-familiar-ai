@@ -153,8 +153,8 @@ def _entrance_answer(robot: float, model: str) -> JevAnswer:
 
 
 def test_the_addressee_line_follows_the_model_that_answered():
-    """窓の中の名前の無い声の線は、答えたモデルで選ぶ（環-bi）。Gemini は 0.10、Jev 1.16 は 0.5（作った 44 場面で口をはさむ
-    8→2・2026-12-18）、それ以外（Jev 1.14 など）は 0.3。**反証の側**：線を渡さない道は、どのモデルでも 0.3。"""
+    """窓の中の名前の無い声の線は、答えたモデルで選ぶ（環-bi）。Gemini は 0.10、Jev 1.16 は 0.4（2026-12-22 本人
+    「0.4で」・作った 44 場面で口をはさむ 8→5）、それ以外（Jev 1.14 など）は 0.3。**反証の側**：線を渡さない道は、どのモデルでも 0.3。"""
     from familiar_agent.core.jev_judges import NOT_TO_PAJU, TO_PAJU, WINDOW_LINES, _to_paju
 
     def read(robot: float, model: str, **kw) -> str:
@@ -163,8 +163,8 @@ def test_the_addressee_line_follows_the_model_that_answered():
     g = {"window_lines": WINDOW_LINES}
     assert read(0.15, "gemini-decision-2", **g) == TO_PAJU
     assert read(0.05, "gemini-decision-2", **g) == NOT_TO_PAJU
-    assert read(0.40, "jev-1.16.0", **g) == NOT_TO_PAJU
-    assert read(0.55, "jev-1.16.0", **g) == TO_PAJU
+    assert read(0.39, "jev-1.16.0", **g) == NOT_TO_PAJU
+    assert read(0.40, "jev-1.16.0", **g) == TO_PAJU
     assert read(0.40, "jev-1.14.0", **g) == TO_PAJU
     assert read(0.15, "jev-1.14.0", **g) == NOT_TO_PAJU
     # 線を渡さない道（1 字違いの名前・仮の呼びかけの続き・窓の中の操作の言葉）は、どのモデルでも 0.3（見直しの指摘）
