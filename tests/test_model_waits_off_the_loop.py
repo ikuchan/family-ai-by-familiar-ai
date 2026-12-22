@@ -92,3 +92,80 @@ def test_two_threads_asking_for_whisper_build_one_model(monkeypatch):
     for t in threads:
         t.join(2.0)
     assert len(made) == 1
+
+
+def test_the_transcription_model_is_read_one_at_a_time_with_the_others(monkeypatch):
+    """書き起こしのモデルも、ほかのモデルと同じ錠の中で読む（環-be・2026-12-22）。
+
+    書き起こしと埋め込みの語彙を同時に読むと、どちらも遅くなり Python 全体が 7.8 秒止まった（別々なら 0.35 秒まで）。
+    **反証の側**：ほかのモデルが錠を持っているあいだは読み始めず、離せば読む。
+    """
+    from familiar_agent.core import model_resource
+
+    held: list[bool] = []
+    monkeypatch.setattr(
+        stt,
+        "_build_whisper_model",
+        lambda _cfg, _place: held.append(model_resource._HF_LOAD_LOCK.locked()) or object(),
+    )
+    monkeypatch.setattr(stt, "_whisper_place", lambda name: name)
+    cfg = SimpleNamespace(whisper_model="m", whisper_device="cpu", whisper_compute_type="int8")
+    with model_resource._HF_LOAD_LOCK:
+        th = threading.Thread(target=stt._WhisperModel(cfg).ensure)
+        th.start()
+        th.join(0.2)
+        assert held == []
+    th.join(2.0)
+    assert held == [True]
+    assert not model_resource._HF_LOAD_LOCK.locked()
+
+
+def test_the_transcription_model_is_found_before_waiting_in_line(monkeypatch):
+    """控えの場所を決める（無ければ外から取る）のは錠の外。ネットの待ちで、ほかのモデルを止めない（環-be の見直し）。"""
+    from familiar_agent.core import model_resource
+
+    seen: list = []
+    monkeypatch.setattr(
+        stt,
+        "_whisper_place",
+        lambda name: seen.append(model_resource._HF_LOAD_LOCK.locked()) or f"/place/{name}",
+    )
+    monkeypatch.setattr(stt, "_build_whisper_model", lambda _cfg, place: seen.append(place))
+    cfg = SimpleNamespace(whisper_model="m", whisper_device="cpu", whisper_compute_type="int8")
+    stt._WhisperModel(cfg)._load()
+    assert seen == [False, "/place/m"]
+
+
+def test_the_transcription_model_does_not_wait_in_line_forever(monkeypatch, caplog):
+    """ほかのモデルが読み終えなくても、上限を過ぎたら読む（耳が止まったままにならない・環-be の見直し）。"""
+    from familiar_agent.core import model_resource
+
+    model = object()
+    monkeypatch.setattr(stt, "_whisper_place", lambda name: name)
+    monkeypatch.setattr(stt, "_build_whisper_model", lambda _cfg, _place: model)
+    monkeypatch.setattr(stt, "_LOAD_TURN_SEC", 0.05)
+    cfg = SimpleNamespace(whisper_model="m", whisper_device="cpu", whisper_compute_type="int8")
+    with model_resource._HF_LOAD_LOCK:
+        assert stt._WhisperModel(cfg)._load() is model
+        assert model_resource._HF_LOAD_LOCK.locked()  # 取れていない錠は離さない
+    assert any("待たずに" in r.getMessage() for r in caplog.records)
+
+
+def test_a_half_downloaded_transcription_model_is_fetched_again(monkeypatch, tmp_path):
+    """取る途中で止まった控え（重みの無いフォルダ）は、そのまま使わず取り足す。そろっていれば外へ聞かない。"""
+    import faster_whisper.utils
+
+    asked: list[bool] = []
+
+    def download(_name, local_files_only=False):
+        asked.append(local_files_only)
+        if not local_files_only:
+            (tmp_path / "model.bin").write_bytes(b"x")
+        return str(tmp_path)
+
+    monkeypatch.setattr(faster_whisper.utils, "download_model", download)
+    assert stt._whisper_place("large-v3") == str(tmp_path)
+    assert asked == [True, False]
+    asked.clear()
+    assert stt._whisper_place("large-v3") == str(tmp_path)
+    assert asked == [True]

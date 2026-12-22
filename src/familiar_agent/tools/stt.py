@@ -16,7 +16,7 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
-from ..core.model_resource import ModelResource
+from ..core.model_resource import _HF_LOAD_LOCK, ModelResource
 
 import contextlib
 import ctypes
@@ -80,12 +80,33 @@ def _suppress_alsa_errors():
                 pass
 
 
-def _build_whisper_model(cfg):
-    """`faster-whisper` のモデルを組む（差し替え点）。"""
+#: ほかのモデルが読み終えるのを待つ上限（秒）。過ぎたら待たずに読む（耳が止まったままになるより、同時に読むほうがよい）。
+_LOAD_TURN_SEC = 60.0
+
+
+def _whisper_place(name: str) -> str:
+    """モデルの置き場所。手元の控えを先に引き（通信しない）、無ければ外から取る。"""
+    from faster_whisper.utils import download_model
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    if os.path.isdir(name):
+        return name
+    try:
+        place = str(download_model(name, local_files_only=True))
+        if os.path.isfile(os.path.join(place, "model.bin")):  # 取る途中で止まった控えは使わない
+            return place
+    except LocalEntryNotFoundError:
+        pass
+    logger.info("書き起こしのモデル %s は手元にそろっていないので、外から取る", name)
+    return str(download_model(name))
+
+
+def _build_whisper_model(cfg, place: str):
+    """`faster-whisper` のモデルを、置き場所から組む（差し替え点）。"""
     from faster_whisper import WhisperModel
 
     return WhisperModel(
-        cfg.whisper_model,
+        place,
         device=cfg.whisper_device,
         compute_type=cfg.whisper_compute_type,
     )
@@ -106,14 +127,29 @@ class _WhisperModel(ModelResource):
         self._cfg = cfg
 
     def _load(self):
-        started = time.monotonic()
-        model = _build_whisper_model(self._cfg)
+        place = _whisper_place(
+            self._cfg.whisper_model
+        )  # 外から取ることがあるので、錠の外で済ませる
+        # ほかのモデルと同時に読むと、Python 全体が止まるので、順番を待つ（環-be）。
+        my_turn = _HF_LOAD_LOCK.acquire(timeout=_LOAD_TURN_SEC)
+        if not my_turn:
+            logger.warning(
+                "ほかのモデルが %.0f 秒読み終えないので、待たずに書き起こしのモデルを読む",
+                _LOAD_TURN_SEC,
+            )
+        try:
+            started = time.monotonic()
+            model = _build_whisper_model(self._cfg, place)
+            took = time.monotonic() - started
+        finally:
+            if my_turn:
+                _HF_LOAD_LOCK.release()
         logger.info(
             "STT: モデルを読んだ（%s・%s・%s・%.1f 秒）",
             self._cfg.whisper_model,
             self._cfg.whisper_device,
             self._cfg.whisper_compute_type,
-            time.monotonic() - started,
+            took,
         )
         return model
 

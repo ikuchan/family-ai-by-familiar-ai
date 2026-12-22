@@ -69,7 +69,8 @@ def local_place(name: str) -> str:
 #: Hugging Face のモデルを 1 つずつ読むための錠（出-dr）。`transformers` は読み込みのあいだ torch の既定の型を
 #: 変えて戻す（`torch.set_default_dtype`）。既定の型はプロセスに 1 つなので、別のスレッドで同時に読むと出入りが重なり、
 #: 既定が bf16 のまま残ることがある。2026-11-14 21:26 の起動では、Ruri（bf16）と並んで読んだあと、見えのエンコーダが
-#: 「expected scalar type Float but found BFloat16」で 17 分落ち続けた。
+#: 「expected scalar type Float but found BFloat16」で 17 分落ち続けた。書き起こしのモデル（faster-whisper）も同じ錠で読む。
+#: 埋め込みの語彙と同時に読むと、どちらも遅くなり Python 全体が 7.8 秒止まった（別々なら 0.35 秒まで・環-be）。
 _HF_LOAD_LOCK = threading.Lock()
 
 

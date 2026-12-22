@@ -18,6 +18,8 @@ import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
+import pytest
+
 from familiar_agent.config import STTConfig
 from familiar_agent.tools.stt import STTTool
 
@@ -92,6 +94,12 @@ def test_empty_audio_never_reaches_the_model():
 
 
 # ── モデルの読み込み ────────────────────────────────────────────────────────
+
+
+@pytest.fixture(autouse=True)
+def _no_download(monkeypatch):
+    """控えの場所は探さない（控えの無い機械で、試験が重みを取りに行かない）。"""
+    monkeypatch.setattr("familiar_agent.tools.stt._whisper_place", lambda name: name, raising=False)
 
 
 def test_the_model_is_loaded_once_and_reused():
