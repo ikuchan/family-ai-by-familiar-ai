@@ -55,6 +55,10 @@ def _insert_obs_at(conn, person_id: str, content: str, direction: str, ts: datet
 # ── A: 書き込み側 dedup ──────────────────────────────────────
 
 
+#: 窓の内かどうかを機械の速さに任せない。途中で埋め込みのモデルを読み込むと 30 秒を超える回があり、既定の窓では落ちた。
+WINDOW = "600"
+
+
 def test_dedup_skips_same_content_direction_within_window() -> None:
     """同じ書き手・内容・向きが窓の内に来たら 1 行だけ書く（記-u 段 2：種類でなく向きで見る）。"""
 
@@ -64,7 +68,7 @@ def test_dedup_skips_same_content_direction_within_window() -> None:
 
     # 窓の値は呼び出し時に MemoryConfig から読む（層は設定を持たない）。
     original_window = os.environ.get("MEMORY_DEDUP_WINDOW_SECS")
-    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = "30"
+    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = WINDOW
     try:
         ok1, _ = mem.save_with_id(content, direction="発話", writer_id=pid, subject_id=pid)
         ok2, _ = mem.save_with_id(content, direction="発話", writer_id=pid, subject_id=pid)
@@ -92,7 +96,7 @@ def test_dedup_returns_existing_row_id() -> None:
     content = f"重複id テスト_{uuid.uuid4()}"
 
     original_window = os.environ.get("MEMORY_DEDUP_WINDOW_SECS")
-    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = "30"
+    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = WINDOW
     try:
         id1, ok1 = mem.save_with_id(content, direction="発話", writer_id=pid, subject_id=pid)
         id2, ok2 = mem.save_with_id(content, direction="発話", writer_id=pid, subject_id=pid)
@@ -146,7 +150,7 @@ def test_dedup_allows_different_content() -> None:
 
     # 窓の値は呼び出し時に MemoryConfig から読む（層は設定を持たない）。
     original_window = os.environ.get("MEMORY_DEDUP_WINDOW_SECS")
-    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = "30"
+    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = WINDOW
     try:
         mem.save_with_id(c1, direction="発話", writer_id=pid, subject_id=pid)
         mem.save_with_id(c2, direction="発話", writer_id=pid, subject_id=pid)
@@ -172,7 +176,7 @@ def test_dedup_allows_different_direction() -> None:
 
     # 窓の値は呼び出し時に MemoryConfig から読む（層は設定を持たない）。
     original_window = os.environ.get("MEMORY_DEDUP_WINDOW_SECS")
-    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = "30"
+    os.environ["MEMORY_DEDUP_WINDOW_SECS"] = WINDOW
     try:
         mem.save_with_id(content, direction="発話", writer_id=pid, subject_id=pid)
         mem.save_with_id(content, direction="会話", writer_id=pid, subject_id=pid)

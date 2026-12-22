@@ -147,12 +147,13 @@ def turn_emotion(
         d["pn"] += k.dist * z * safety
     if not talked:  # 会話ではない回は、情動の表を引かない（ベースと文の読みと距離だけ）
         scene = Scene()
-    if seeking >= 0.5 and (scene.asked or scene.learned):  # 決定 (5)
-        v = k.seek * (seeking - 0.5) * 2 * known
+    line = k.seek_line
+    if seeking >= line and (scene.asked or scene.learned):  # 決定 (5)
+        v = k.seek * (seeking - line) / (1 - line) * known
         d["p"] += v
         d["dom"] += v
-    if seeking < 0.5 and scene.asked:
-        v = k.seek * (0.5 - seeking) * 2 * known
+    if seeking < line and scene.asked:
+        v = k.seek * (line - seeking) / line * known
         d["pn"] += v
         d["dom"] -= v
     rest = _clip(drives.rest)

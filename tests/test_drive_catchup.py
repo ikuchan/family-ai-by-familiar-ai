@@ -60,8 +60,8 @@ def test_offtime_catchup_accumulates():
     conn = psycopg2.connect(os.environ["DATABASE_URL"])
     conn.autocommit = True
     save_drives(conn, AiDrivers())  # 全0
-    # updated_at を10分前へ倒す
-    past = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()
+    # updated_at を40分前へ倒す
+    past = (datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat()
     with conn.cursor() as cur:
         cur.execute(
             "UPDATE agent_state SET updated_at = %s WHERE state_key = %s",
@@ -71,7 +71,7 @@ def test_offtime_catchup_accumulates():
     conn.close()
 
     dt = catchup_dt(updated, datetime.now(timezone.utc).timestamp())
-    assert dt == pytest.approx(600.0, abs=5.0)  # ≈10分
+    assert dt == pytest.approx(2400.0, abs=5.0)  # ≈40分
     d1, firing = tick(drives, MoodPAD(), dt=dt)  # 中立 mood で経過分を積む
-    # 10分・中立 SEEKING（b=0.20）は閾値到達→発火（accumulate が 1.0 にクリップ）
+    # 40分・中立 SEEKING（平静で 30 分）は閾値到達→発火（accumulate が 1.0 にクリップ）
     assert firing.seeking is True

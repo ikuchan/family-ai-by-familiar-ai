@@ -56,11 +56,11 @@ $$drive_i \leftarrow \mathrm{clip}\big(drive_i + rate\cdot mult_i(t)\cdot learn\
 - 発火で $n_i \leftarrow \min(20, n_i+1)$。人の発話（`_last_human_at`）が最後に会話を見た時刻
   `reset_at` より新しければ全軸 $n_i \leftarrow 0$（会話で基準へ戻る）。入退室は会話でない。
 - REST は持たない（夜に募らせる別の規則がある）。
-- 不在 22 時間の見込み：SEEKING 5→10→20→40→80→160→320→640 分で 8 回、SAFETY 60→120→240→480 分で 4 回、BOND 2 回（平静の気分・昼の速さで数えた見込み）。
+- 不在 22 時間の見込み：SEEKING 30→60→120→240→480 分で 5 回、SAFETY 60→120→240→480 分で 4 回、BOND 2 回（平静の気分・昼の速さで数えた見込み）。
 - 実装：`core/solitude.py`（純関数）・`core/drive_dynamics.accumulate(solitude=)`・T の tick
   （`loop/tonic.step_drives(last_human_at=)`）が更新・`agent_state` の鍵 `drive5_solitude` に永続化。
   発火のログに「ひとり n 回目・次は約 X 分後」を添える。
-- 由来：実機（2026-09-12）で中立の SEEKING が 5 分ごとに 1 時間 16 回起き、費用の大半になった。
+- 由来：実機（2026-09-12）で、当時は平静で 5 分だった SEEKING が 1 時間 16 回起き、費用の大半になった。
 
 ### 2-c. 出来事による押し上げ（案ア・2026-09-17）
 
@@ -109,7 +109,7 @@ QA に積まず、REST の内省へも回さずに終える。
  
 | 欲求 | 中立発火間隔 | バイアス $b_i$ |
 |---|---|---|
-| SEEKING | 5分 | 0.20 |
+| SEEKING | 30分 | 0.0333 |
 | SAFETY | 1時間 | 0.0167 |
 | BOND | 6時間 | 0.0028 |
 | REST | 18時間 | 0.0009 |
@@ -144,7 +144,7 @@ QA に積まず、REST の内省へも回さずに終える。
  
 | 欲求 | 募る最大 | 中立 | 鎮む最大 |
 |---|---|---|---|
-| SEEKING | 1分 | 5分 | 17.9時間 |
+| SEEKING | 1分 | 30分 | 5.4日 |
 | SAFETY | 5分 | 1時間 | 14時間 |
 | BOND | 2分 | 6時間 | 14.3日 |
 | REST | 4分 | 18.5時間 | 313日 |

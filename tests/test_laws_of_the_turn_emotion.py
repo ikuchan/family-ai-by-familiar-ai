@@ -29,8 +29,8 @@ LAWFUL = settings(
 )
 K = TurnEmotionConfig()
 EPS = 1e-9
-#: 文書の境：Seeking は 0.5 を境に向きが変わる、Rest は一定（既定 0.5）を超えると不快。
-DOC_SEEK_LINE = 0.5
+#: 文書の境：Seeking は 1/12（平静で 2.5 分ぶん）を境に向きが変わる、Rest は一定（既定 0.5）を超えると不快。
+DOC_SEEK_LINE = 1 / 12
 
 U = st.floats(min_value=0.0, max_value=1.0)
 PAD = st.builds(MoodPAD, p=U, pn=U, a=U, dom=U)
@@ -288,7 +288,7 @@ def _plain(**drives) -> dict:
 
 def test_high_seeking_moves_for_a_question_and_for_learning_each():
     """決定 (5)：Seeking が境より上なら、質問だけでも、新しいことを知るだけでも、快と掌握が確かに上がる。"""
-    for seeking in (0.51, 0.7, 1.0):
+    for seeking in (0.09, 0.51, 0.7, 1.0):
         c = _plain(seeking=seeking)
         plain = _run(c)
         for kw in ({"asked": True}, {"learned": True}):
@@ -339,7 +339,7 @@ def test_bond_distance_and_low_seeking_each_really_move():
         near = _run(c)
         far = _run({**c, "person": replace(c["person"], closeness=0.2)})
         assert (far.dom > near.dom) is up and (far.dom < near.dom) is not up, (seeking, safety)
-    for seeking in (0.49, 0.3, 0.0):
+    for seeking in (0.08, 0.04, 0.0):
         c = _plain(seeking=seeking)
         asked = _run({**c, "scene": Scene(asked=True)})
         assert asked.pn > _run(c).pn and asked.dom < _run(c).dom, seeking

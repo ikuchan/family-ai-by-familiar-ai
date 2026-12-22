@@ -56,9 +56,9 @@ def test_the_count_is_capped() -> None:
 
 def test_next_interval_is_the_base_times_two_to_the_n() -> None:
     cfg = DriveConfig()
-    assert next_interval_minutes("seeking", Solitude(), cfg) == pytest.approx(5.0, rel=0.05)
+    assert next_interval_minutes("seeking", Solitude(), cfg) == pytest.approx(30.0, rel=0.05)
     assert next_interval_minutes("seeking", Solitude(seeking=3), cfg) == pytest.approx(
-        40.0, rel=0.05
+        240.0, rel=0.05
     )
 
 
