@@ -2760,11 +2760,6 @@ class InformationProcessing:
                 continue
             # 届いた結果を器へ入れる。**これで飛行中でなくなる**（数は導出）。
             query, result_text = c.query, c.result
-            if c.kind == "決定":
-                decided = c.decision
-                # 版には返りの中身を載せない（`see` と同じ）。求めの状態としては
-                # 「何番が返ったか」だけあればよい。
-                result_text = "（返りを実行した）"
             lk = self._lookup_for(c)
             if lk is None:
                 # 対応する開いた意図が無い完了（打ち切り後・閉じた後に遅れて届いた等）。駆動体が先に捨てるので
@@ -2774,6 +2769,13 @@ class InformationProcessing:
                 )
                 self._ledger.late(c.intent_id)
                 continue
+            if c.kind == "決定":
+                # 器を確かめてから拾う。先に拾うと、閉じた求めの返りが次の求めの言葉と同時に届いたとき、次の求めを
+                # 考えずに前の答えを言った（出-eo 第 31 段）。
+                decided = c.decision
+                # 版には返りの中身を載せない（`see` と同じ）。求めの状態としては
+                # 「何番が返ったか」だけあればよい。
+                result_text = "（返りを実行した）"
             taken += 1
             action = lk.action
             if action in _CAMERA_ACTIONS:
@@ -3453,8 +3455,15 @@ class InformationProcessing:
         軽量LLM に、聞かれたことと止めた理由だけを渡して書かせる。止められた答えは運ばない（`Decision` に欄が無く、時間切れの下書きにも入らない）。
         書けなければ決まった一言（`CHECK_FAILED_WORDS`）。この説明は検査しない（往復を閉じる）。端末の求めなら、`_speak` が
         その端末へ返す。
+
+        話すのは、答えを待っている人が居るときだけ。情動から始まった求めと、声にできない求めでは、謝らずに静かに閉じる
+        （謝りの文を「言いたかったこと」として記憶に残さない・出-eo 第 31 段）。
         """
         agent, req = self._agent, self._req
+        if req.trigger_kind == "情動" or self._delivery_block_reason():
+            logger.info("event-loop 答えを待っている人が居ないので、説明せずに閉じる")
+            await self._finish("", decision.memories, "沈黙", gen=gen, timed_out=timed_out)
+            return ""
         prompt = CHECK_FAILED_PROMPT.format(
             asked=req.request_text or req.cue or "（分からない）",
             why=(
@@ -5311,20 +5320,21 @@ class InformationProcessing:
             )
 
         # 返しようがないと主LLM が決めた（出-db 段 F）。say の中に書いても、文だけでも、考え直しや写真の見立てより先に見て、
-        # Jev に聞かず、差し戻さず、声にも画面にも出さずに閉じる。言い直しの返りには指示を渡していないので見ない。
+        # Jev に聞かず、差し戻さず、声にも画面にも出さずに閉じる。「say で言って」と差し戻した返りの印も同じ（出-eo 第 31 段）。
         mark_text = (
             str(say_tc.input.get("text", "")) if say_tc is not None else decision.result.text
         )
-        if (
-            lookup_tc is None
-            and not decision.retries
-            and not decision.say_asked
-            and _is_silence_mark(mark_text or "")
-        ):
+        if lookup_tc is None and not decision.retries and _is_silence_mark(mark_text or ""):
             logger.info("event-loop 主LLM が返しようがないと決めたので黙る")
             self._play_silent_cue("主LLM の印")  # 合図（えっと など）の後で黙った（出-dc）
             await self._finish("", decision.memories, "沈黙", gen=gen)
             return ""
+
+        if decision.retries and say_tc is not None and lookup_tc is None:
+            # 止められた答えの言い直しが空か黙る印なら、say を返さなかったのと同じに扱い、うまくいかなかったことを話す（下）。
+            # 前は、空なら黙って閉じ、印ならその文字を声に出した（出-eo 第 31 段）。
+            if not (mark_text or "").strip() or _is_silence_mark(mark_text or ""):
+                say_tc = None
 
         # 主LLM が考えているあいだに言い足されたことがあれば（名前があっても・環-aw 決定ホ）、考え直すかを Jev が決める
         # （出-au 段 5-1）。情動・機器の求めでは考え直さない（`_rethink_or_speak`・2026-11-10 本人の決定ア）。
@@ -5447,7 +5457,8 @@ class InformationProcessing:
 
         if decision.retries:
             # 言い直しが say を返さなかった。止められた元の答えは話さず、何がうまくいかなかったかを話す（2026-12-21・
-            # 本人の決定。それまでは元の答えを出していた）。
+            # 本人の決定。それまでは元の答えを出していた）。待つあいだの言い足しは、説明のあとで次の求めになる（ここで
+            # 考え直すと、調停が黙ると決めたときに説明も無く終わる・出-eo 第 31 段の見直し）。
             logger.info(
                 "event-loop 言い直しが say を返さなかったので、うまくいかなかったことを話す"
             )

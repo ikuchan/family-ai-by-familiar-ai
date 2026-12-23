@@ -23,7 +23,7 @@ from unittest.mock import AsyncMock, MagicMock
 from familiar_agent.backends import ToolCall
 from familiar_agent.loop.iteration import Iteration  # 1 反復の本体（環-ab E）
 from familiar_agent.backends.types import TurnResult
-from familiar_agent.loop.event_loop import Trigger, Decision, InformationProcessing
+from familiar_agent.loop.event_loop import Decision, InformationProcessing, Lookup, Trigger
 from familiar_agent.loop.request import Request
 
 
@@ -150,8 +150,8 @@ def test_the_return_lands_in_the_queue_with_what_it_saw():
 
 def test_intake_hands_the_decision_back():
     ip, _a = _ip()
-    ip._req.lookups = []
-    ip._drained_completions = [Trigger(kind="決定", decision=_decision())]
+    ip._req.lookups = [Lookup(index=1, action="主LLM", query="主LLM1", generation=0)]
+    ip._drained_completions = [Trigger(kind="決定", query="主LLM1", decision=_decision())]
     drained, decided = asyncio.run(ip._intake())
     assert decided is not None
     assert decided.result.stop_reason == "tool_use"
@@ -159,8 +159,6 @@ def test_intake_hands_the_decision_back():
 
 def test_the_version_does_not_carry_the_返り():
     """版には結果を載せない（`see` と同じ。中身は `_finish` の「自分が答えた」が持つ）。"""
-    from familiar_agent.loop.event_loop import Lookup
-
     ip, _a = _ip()
     ip._req.lookups = [Lookup(index=1, action="主LLM", query="主LLM1", generation=0)]
     ip._drained_completions = [
