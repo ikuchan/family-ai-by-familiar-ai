@@ -221,7 +221,7 @@ flowchart TD
   CORE -->|8| W
   DIF -->|2| BOOT
   DIF -->|10| C
-  DIF -->|38| CORE
+  DIF -->|39| CORE
   DIF -->|11| O
   DIF -->|7| RES
   DIF -->|1| SS
@@ -242,7 +242,7 @@ flowchart TD
   RES -->|1| W
   REST -->|2| BOOT
   REST -->|9| C
-  REST -->|37| CORE
+  REST -->|40| CORE
   REST -->|3| GMD
   REST -->|25| O
   REST -->|14| RES

@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .core.redact import chars
 from .core.structured_ask import read_json
 
 
@@ -144,17 +145,18 @@ async def extract_entities(
     return [e for e in entities if isinstance(e, dict) and "label" in e]
 
 
-# 記録に載せる返答の長さ。情景の説明は長く、全文を warning で出すとログが埋まる。
+# debug に載せる返答の長さ。情景の説明は長く、全文を出すとログが埋まる。
 _REPLY_HEAD_CHARS = 200
 
 
 def _log_unusable(raw: Any, reason: str) -> None:
-    """意味づけに使えない返答を、先頭を添えて残す。
+    """意味づけに使えない返答を残す。warning には字数だけ、先頭は debug に出す（LLM の文を info 以上に出さない）。
 
     実機で `see` が「意味づけは何も返さなかった」を出し続けたとき、失敗が debug で
     例外の型しか出ておらず、**VLM が何を返したのかが分からなかった**。空文字なのか、
     説明文なのか、JSON もどきなのかで対応が変わる。
     """
     text = "" if raw is None else str(raw)
-    head = text[:_REPLY_HEAD_CHARS] if text.strip() else "（空）"
-    logger.warning("情景の意味づけに使えない返答（%s）：%s", reason, head)
+    shown = chars(text) if text.strip() else "（空）"
+    logger.warning("情景の意味づけに使えない返答（%s）：%s", reason, shown)
+    logger.debug("情景の返答の先頭：%s", text[:_REPLY_HEAD_CHARS])

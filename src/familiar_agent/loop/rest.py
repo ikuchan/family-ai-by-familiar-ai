@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 
+from ..core.redact import tag_quoted
 from ..io.oif import MI
 from ..store import clock
 from .rest_capabilities import redefine_capabilities
@@ -189,9 +190,11 @@ async def run_rest_pass(agent) -> str:
     # 層の番号は振り直さず名前で呼ぶ（層 2〜4 の番号・ログ・計測の種別はそのまま）。
     try:
         s = await update_season(agent, list(records))
-        parts.append(
+        season = (
             "季節とまわりを書いた" if s.applied else f"季節とまわりは書かなかった（{s.reason}）"
         )
+        parts.append(season)
+        for_log[season] = tag_quoted(season)  # 理由の出典には LLM の返した言葉が入りうる
     except Exception as e:  # noqa: BLE001
         logger.exception("rest 季節の層に失敗: %s", e)
         parts.append("季節とまわりを書けなかった")

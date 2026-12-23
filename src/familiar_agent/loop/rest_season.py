@@ -26,6 +26,7 @@ from ..core.structured_ask import read_json_merged
 from ..core import jev_judges, measure
 from ..core import season_env as se
 from ..core import season_sources as ss
+from ..core.redact import tag_quoted
 from ..store import clock
 
 logger = logging.getLogger(__name__)
@@ -201,6 +202,7 @@ async def update_season(agent, records: list, *, today: "date | None" = None) ->
 
 
 def _skip(reason: str) -> Outcome:
-    logger.info("rest 季節の層：書かなかった（%s）", reason)
-    measure.record("季節", 書いた=0, 見送り=reason)
+    shown = tag_quoted(reason)  # 出典には LLM の返した言葉が入りうる
+    logger.info("rest 季節の層：書かなかった（%s）", shown)
+    measure.record("季節", 書いた=0, 見送り=shown)
     return Outcome(False, reason)

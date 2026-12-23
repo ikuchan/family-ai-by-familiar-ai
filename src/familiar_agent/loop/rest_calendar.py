@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 from ..core.structured_ask import read_json_merged
 from ..core import measure, parsing
 from ..core.memory_tree import directions_for, parse_node
+from ..core.redact import tag
 from ..io.oif import MI
 from ..store import clock
 from .rest_fold import EPISODE_MAX_CHARS, PERSON_MAX_CHARS, Written
@@ -134,7 +135,7 @@ def _prompt(task: Task, rows: "list[dict]") -> str:
         source="日ごとの記録" if month else "月のまとめ",
         span="月" if month else "年",
         limit=PERSON_MAX_CHARS if task.person_id else EPISODE_MAX_CHARS,
-        records=records or "（なし）",
+        records=records,
     )
 
 
@@ -149,6 +150,10 @@ def _parse(raw: str, limit: int) -> "str | None":
 async def _write_one(agent, task: Task) -> "str | None":
     """1 本書く。書けたら記録の id、検査に通らないか保存できなければ None。"""
     rows = agent._oif.tree_children(task.period, person_id=task.person_id) or []
+    # 材料のある節だけを頼むので、無いのは読めなかったとき。材料の無いまとめを書かせない
+    if not rows:
+        logger.warning("rest 暦のまとめの材料を読めない（%s・次の晩に持ち越す）", task.period)
+        return None
     limit = PERSON_MAX_CHARS if task.person_id else EPISODE_MAX_CHARS
     try:
         raw = await agent.backend.complete(_prompt(task, rows), max_tokens=1200)
@@ -158,7 +163,9 @@ async def _write_one(agent, task: Task) -> "str | None":
     text = _parse(str(raw or ""), limit)
     if text is None:
         logger.warning(
-            "rest 暦のまとめを見送った（%s・%s）", task.period, task.person_name or "家族"
+            "rest 暦のまとめを見送った（%s・%s）",
+            task.period,
+            tag(task.person_name) if task.person_name else "家族",
         )
         return None
     mi = MI(

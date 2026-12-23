@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -529,3 +530,25 @@ def test_a_failing_experience_link_does_not_break_the_pass():
     agent, content = _pass_with_links(AsyncMock(side_effect=RuntimeError("DB が落ちた")))
     assert "経験繋がりを張れなかった" in content
     assert agent._oif.write.await_count == 1  # 内省の記録は残る
+
+
+def test_the_closing_line_does_not_show_a_source_the_model_wrote(caplog):
+    """季節の層を書かなかった理由は、記録（内省）には残し、ログには印で出す（出-eo 第 37 段の見直し）。"""
+    from familiar_agent.loop.rest import run_rest_pass
+    from familiar_agent.loop.rest_season import Outcome
+
+    agent = MagicMock()
+    agent._oif.write = AsyncMock(return_value="obs1")
+    agent._observation_perspective = MagicMock(return_value={})
+    why = "家の話題の出典「ひみつの言葉」が今夜の出来事に無い"
+    with (
+        patch("familiar_agent.loop.rest.fold_since_last_rest", new=AsyncMock(side_effect=OSError)),
+        patch(
+            "familiar_agent.loop.rest.update_season",
+            new=AsyncMock(return_value=Outcome(False, why)),
+        ),
+        caplog.at_level(logging.INFO, logger="familiar_agent.loop.rest"),
+    ):
+        content = asyncio.run(run_rest_pass(agent))
+    [line] = [r.getMessage() for r in caplog.records if "内省パス" in r.getMessage()]
+    assert why in content and "季節とまわりは書かなかった" in line and "ひみつ" not in line

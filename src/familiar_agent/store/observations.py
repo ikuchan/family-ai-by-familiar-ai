@@ -1181,7 +1181,8 @@ class ObservationStore:
     def tree_months(self, direction: str, *, person_id: "str | None" = None) -> list[str]:
         """その向きの要約がある月（YYYY-MM・ローカルの暦）の一覧（記-m・暦のまとめが何を書くかを決める）。
 
-        畳まれた記録も数える（木は暦で決まる索引）。人を指せばその人の面のものだけ。失敗時は空リスト。
+        畳まれた記録も数える（木は暦で決まる索引）。人を指せばその人の面のものだけ。
+        **読めなければ例外のまま上げる**。空で返すと「まだ書いていない」と読まれ、同じ月をもう一度書く（出-eo 第 37 段）。
         """
         # 月はセッションの TimeZone（ローカル・`db.py`）で切る。記憶の木の節と同じ暦（記-aa）。
         month = "to_char(o.timestamp, 'YYYY-MM')"
@@ -1195,15 +1196,11 @@ class ObservationStore:
                 "WHERE o.direction = %s AND s.person_id = %s ORDER BY m"
             )
             params = (direction, viewpoint_of(person_id))
-        try:
-            with self._ctx.lock:
-                conn = self._ctx.conn()
-                with conn.cursor() as cur:
-                    cur.execute(sql, params)
-                    return [str(r["m"]) for r in cur.fetchall()]
-        except Exception as e:
-            logger.warning("tree_months failed: %s", e)
-            return []
+        with self._ctx.lock:
+            conn = self._ctx.conn()
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                return [str(r["m"]) for r in cur.fetchall()]
 
     def core_records(self) -> list[dict]:
         """②核の固めの材料：核の**出来事**ごとに 1 行（記-a-ろ-に）。

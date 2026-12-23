@@ -7,7 +7,7 @@
 
 空文字なのか、説明文なのか、JSON もどきなのかで、対応が変わる。まずそれを残す。
 
-記録に載せるのは**返答の先頭だけ**にする。情景の説明は長く、`warning` で全文を出すと
+記録に載せるのは、`warning` に字数、`debug` に**返答の先頭だけ**にする。情景の説明は長く、全文を出すと
 ログが埋まる。会話・記憶の内容を INFO 以上に出さない方針とも揃える。
 """
 
@@ -34,15 +34,16 @@ class _Backend:
 
 @pytest.mark.asyncio
 async def test_a_non_json_reply_is_logged_with_its_head(caplog) -> None:
-    """JSON でない返答は、先頭を添えて warning に残す。"""
+    """JSON でない返答は、warning に字数、debug に先頭を残す（LLM の文を info 以上に出さない・2026-12-23）。"""
     reply = "This image shows a living room with a sofa and a window." * 10
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=_LOGGER):
         got = await extract_entities("説明", _Backend(reply))
 
     assert got == [], "解釈できないのに何か返している"
-    msgs = [r.getMessage() for r in caplog.records]
-    assert msgs, "失敗が warning に残っていない"
-    assert "This image shows" in msgs[0], f"返答の先頭が残っていない: {msgs[0]}"
+    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warned) == 1 and "560 字" in warned[0] and "This image" not in warned[0]
+    traced = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert any("This image shows" in m for m in traced), "先頭が debug に残っていない"
 
 
 @pytest.mark.asyncio
@@ -61,12 +62,12 @@ async def test_an_empty_reply_is_logged_as_empty(caplog) -> None:
 async def test_the_logged_head_is_bounded(caplog) -> None:
     """残すのは先頭だけ（長い説明でログを埋めない）。"""
     reply = "あ" * 5000
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=_LOGGER):
         await extract_entities("説明", _Backend(reply))
 
     msgs = [r.getMessage() for r in caplog.records]
     assert msgs
-    assert len(msgs[0]) < 500, f"ログが長すぎる: {len(msgs[0])}字"
+    assert max(map(len, msgs)) < 500, "ログが長すぎる"
 
 
 @pytest.mark.asyncio

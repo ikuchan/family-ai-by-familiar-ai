@@ -478,7 +478,7 @@ class AnthropicBackend:
                 logger.warning(
                     "complete() empty response from %s: content=%s, stop=%s",
                     self.model,
-                    resp.content,
+                    [b.type for b in resp.content],  # 種類だけ（中身は LLM の文なので出さない）
                     resp.stop_reason,
                 )
             return result
