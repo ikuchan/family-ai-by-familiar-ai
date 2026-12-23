@@ -26,7 +26,7 @@ from ..io.oif import MI
 from ..store import clock
 from ..store.relations import KIND_FOLD
 from ..core.heard import HEARD_DIRECTION
-from ..core.redact import tag
+from ..core.redact import tag, tag_quoted
 from ..core.speaker_claim import call_name_of
 from ..person_memory_manager import AGENT_SELF_ID
 
@@ -49,7 +49,7 @@ class Batch:
 
     day: str
     rows: list = field(default_factory=list)
-    # a0（取込の新規性）が下限未満の記録＝「繰り返し」。依頼には載せず、その日の要約で畳む（2026-09-16）。
+    # a0（取込の新規性）が下限未満の記録＝「繰り返し」。依頼には載せず、この束の要約で畳む（2026-09-16）。前の日の分も入る。
     dropped: list = field(default_factory=list)
     # 発話・聞こえた話の行の、話した人（記録の id → 呼び方の一覧・`OIF.actors`）。無い行は話した人が分からない（12/06・本人の決定ア）。
     speakers: dict = field(default_factory=dict)
@@ -94,27 +94,27 @@ def split_batches(
     a0（取込の新規性）が `min_a0` 未満の記録は**繰り返し**（既にある記憶と似ている・同じ部屋の観察が
     50 件続く等）として依頼に載せず、その日の 1 本目の要約で畳む（`Batch.dropped`・2026-09-16）。
     材料の量が減り、長い日が 3 本に割れることも減る。`min_a0`＝`distill_min_a0`（層 3 の設定値）。
+
+    **繰り返ししか残っていない日の分は、次に書く日の 1 本目に付けて畳む**（出-eo 第 36 段）。自分の日の要約を待つと、
+    いつまでも畳めない（8 月の 55 件が 4 か月残っていた）。後の日の束が無ければ待つ。
     """
     by_day: dict[str, list] = {}
     for r in rows:
         day = clock.ts_to_date(r.timestamp) if r.timestamp else "?"
         by_day.setdefault(day, []).append(r)
     out: list[Batch] = []
+    waiting: list = []  # 自分の日に束が無い繰り返し
     for day in sorted(by_day):
         items = sorted(by_day[day], key=lambda r: r.timestamp.timestamp() if r.timestamp else 0.0)
         shown = [r for r in items if float(getattr(r, "groundedness_g0", 1.0) or 0.0) >= min_a0]
-        dropped = [r for r in items if r not in shown]
+        waiting += [r for r in items if r not in shown]
         parts = max(1, -(-len(shown) // max(1, max_items)))  # 切り上げ
         size = -(-len(shown) // parts) if shown else 1
-        first = True
         for i in range(parts):
             chunk = shown[i * size : (i + 1) * size]
             if chunk:
-                out.append(Batch(day=day, rows=chunk, dropped=dropped if first else []))
-                first = False
-        if first and dropped:
-            # その日が繰り返しだけなら、依頼せずに畳めない（要約が無い）。翌晩へ持ち越す。
-            pass
+                out.append(Batch(day=day, rows=chunk, dropped=waiting))
+                waiting = []
     return out
 
 
@@ -338,7 +338,10 @@ async def fold_since_last_rest(
             reason = f"{first} → 頼み直しても {second}" if second else None
         if reason:
             logger.warning(
-                "rest 畳み込みを見送った（%s・%d 件）：%s", batch.day, len(batch.rows), reason
+                "rest 畳み込みを見送った（%s・%d 件）：%s",
+                batch.day,
+                len(batch.rows),
+                tag_quoted(reason),
             )
             skipped += 1
             continue

@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 
 #: 起動ごとに変わる値（印から名前を戻されないため）。
 _SALT = os.urandom(16)
@@ -27,3 +28,11 @@ def tag(value: object) -> str:
     if not s:
         return "-"
     return "#" + hmac.new(_SALT, s.encode("utf-8"), hashlib.sha256).hexdigest()[:4]
+
+
+def tag_quoted(text: object) -> str:
+    """決まった文が「」で挟んで持つ名前や言葉を印にする（検査の理由など）。
+
+    最初の「 から最後の 」 までをまとめて 1 つの印にする。LLM が返した名前の中に 」 があっても、残りが出ない。
+    """
+    return re.sub("「(.*)」", lambda m: f"「{tag(m[1])}」", str(text or ""), flags=re.DOTALL)

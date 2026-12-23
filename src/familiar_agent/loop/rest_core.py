@@ -28,6 +28,7 @@ import numpy as np
 
 from ..core.structured_ask import read_json_merged
 from ..core import bundling, measure
+from ..core.redact import tag_quoted
 from ..core import info_measure as im
 from ..io.oif import MI
 from ..store import clock
@@ -87,7 +88,7 @@ def check(
         return "出典が無い"
     bad = [s for s in sources if s not in bundle_ids]
     if bad:
-        return f"出典が束の外（{bad[0]}）"
+        return f"出典が束の外「{bad[0]}」"
     for name in people:
         if name and name not in family:
             return f"家族に無い名前「{name}」"
@@ -235,7 +236,7 @@ async def fold_core(agent, *, now: "datetime | None" = None) -> CoreResult:
         text, sources, people = parsed
         reason = check(text, sources, people, bundle_ids=ids, family=family)
         if reason:
-            logger.info("rest 核の固め：見送り（%s）", reason)
+            logger.info("rest 核の固め：見送り（%s）", tag_quoted(reason))
             skipped += 1
             continue
         used = [r for r in rows if str(r["obs_id"]) in set(sources)]

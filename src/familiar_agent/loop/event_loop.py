@@ -7834,7 +7834,7 @@ class InformationProcessing:
             return
         name = resolve_claim(raw, family)
         if name is None:
-            logger.info("否定された「%s」は家族に無いので何もしない", raw)
+            logger.info("否定された「%s」は家族に無いので何もしない", tag(raw))
             return
         pid = agent._pmm.find_person_id_by_name(name)
         if pid is None:
