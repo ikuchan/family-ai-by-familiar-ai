@@ -19,7 +19,7 @@ from tests.test_event_loop import _agent
 ASKED = "まだ掛けていない。本人に一度聞く：「3 分のタイマーね。その間は黙って聞かないよ、いい？」"
 
 
-def _second_try(first_result: "str | None") -> str:
+def _second_try(first_result: str) -> str:
     """同じ語を 2 回投げ、2 回目に積まれた完了の文を返す。"""
 
     async def scenario():
@@ -31,7 +31,7 @@ def _second_try(first_result: "str | None") -> str:
         a._memory_tool.call = _never_returns
         ip = InformationProcessing(a)
         ip._dispatch_lookup("recall", {"query": "タイマー"}, "タイマー", None)
-        ip._req.lookups[0].result = first_result  # None なら、まだ返っていない
+        ip._req.lookups[0].result = first_result
         while not ip._triggers.empty():
             ip._triggers.get_nowait()
         ip._dispatch_lookup("recall", {"query": "タイマー"}, "タイマー", None)
@@ -53,9 +53,3 @@ def test_the_earlier_result_comes_back():
 def test_it_does_not_point_at_a_w_that_may_not_hold_it():
     """「結果は W にある」と言わない。タイマーの返りの反復は想起をせず、W に載らない。"""
     assert "W にある" not in _second_try(ASKED)
-
-
-def test_a_query_still_in_flight_says_so():
-    got = _second_try(None)
-    assert "まだ返っていない" in got, got
-    assert "W にある" not in got

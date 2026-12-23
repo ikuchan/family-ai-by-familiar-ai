@@ -56,6 +56,8 @@ class Lookup:
     intent_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     #: 投げた時刻（`time.time()`・出-ds）。LLM に渡す行に「（3 分前に投げた）」と添えるのに使う。
     sent_at: float = field(default_factory=time.time)
+    #: ネットの調べものとして頼まれたか（出-eo 第 29 段）。`action` は、記憶の答えで済ませると `recall` に変わる。
+    net: bool = False
 
     @property
     def in_flight(self) -> bool:

@@ -322,7 +322,9 @@ def test_an_answer_from_memory_is_not_counted_as_a_search(monkeypatch):
     from familiar_agent.loop.request import Lookup
 
     ip, _ = _loop(monkeypatch, answer=_FINAL)
-    ip._req.lookups = [Lookup(index=1, action="search_deferred", query="明日の天気", generation=0)]
+    lk = Lookup(1, "search_deferred", "明日の天気", generation=0, intent_id="i-1")
+    ip._req.lookups = [lk]
+    ip._ledger.open(lk, request_id="", origin="発話")  # 完了と同じく、意図の uuid で引く
     got = _run(ip)
     assert ip._req.lookups[0].action == "recall"
     assert got[0].result.startswith(finals.REUSED_MARK)

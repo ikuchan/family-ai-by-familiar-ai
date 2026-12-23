@@ -8,12 +8,9 @@
 `recall` は指定した語で自分と顔ぶれの記憶を横断して探すツールで、DB を引くだけである。
 同じ語で引き直しても結果は変わらないので、取り直しに意味がない。
 
-止めた調査は「すでに調べた」旨を完了として積み、反復を続ける（deferred と同じ形）。
-投げずに黙って帰ると、完了も時間切れも来ないまま飛行中の数だけが残り、駆動体が待ち
-続ける。
-
-これで「1つの求めのあいだ、語は重複しない」が全動作で成り立ち、届いた完了を語から
-通し番号へ引き当てられる。
+もう返っている調査を止めたときは、「すでに調べた」旨を完了として積み、反復を続ける。投げずに
+黙って帰ると、完了も時間切れも来ないまま駆動体が待ち続ける。まだ返っていなければ何も積まない
+（積むと済んだ扱いになり、あとから届く本物の結果が捨てられる・出-eo 第 29 段）。
 """
 
 from __future__ import annotations
@@ -52,12 +49,29 @@ def test_the_same_query_is_not_dispatched_twice() -> None:
     assert len(asyncio.run(scenario())) == 1, "同じ語で2件飛んでいる"
 
 
+def test_a_lookup_still_in_flight_pushes_nothing() -> None:
+    """まだ返っていなければ、完了を積まずに本物を待つ。"""
+
+    async def scenario():
+        a, ip = _ip_with_slow_recall()
+        for _ in range(2):
+            ip._dispatch_lookup("recall", {"query": "同じ語"}, "同じ語", None)
+        got = ip._triggers.empty(), ip._in_flight_count
+        for t in list(ip._background_tasks):
+            t.cancel()
+        await ip.close()
+        return got
+
+    assert asyncio.run(scenario()) == (True, 1)
+
+
 def test_a_blocked_lookup_is_pushed_as_a_completion() -> None:
-    """止めた調査は完了として積む（駆動体が待ち続けないため）。"""
+    """もう返っている調査を止めたら、完了として積む（駆動体が待ち続けないため）。"""
 
     async def scenario():
         a, ip = _ip_with_slow_recall()
         ip._dispatch_lookup("recall", {"query": "同じ語"}, "同じ語", None)
+        ip._req.lookups[0].result = "前の返り"
         while not ip._triggers.empty():
             ip._triggers.get_nowait()
         ip._dispatch_lookup("recall", {"query": "同じ語"}, "同じ語", None)

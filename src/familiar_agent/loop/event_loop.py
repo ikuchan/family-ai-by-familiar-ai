@@ -1281,6 +1281,7 @@ class InformationProcessing:
             action=action,
             query=query,
             generation=self._request_generation,
+            net=action == "search_deferred",
         )
         self._req.lookups.append(lk)
         self._ledger.open(
@@ -1309,7 +1310,7 @@ class InformationProcessing:
         return dropped and not kept
 
     def _lookup_of(self, query: str) -> "Lookup | None":
-        """語で1件を引く。同じ語は二度投げないので、引き当ては一意になる。"""
+        """語で1件を引く。同じ語を記憶でもネットでも調べていれば、先に投げたほう（本番の完了は uuid で引く）。"""
         return next((lk for lk in self._req.lookups if lk.query == query), None)
 
     def _next_lookup_index(self) -> int:
@@ -1357,13 +1358,20 @@ class InformationProcessing:
                 )
             )
             return
-        seen = self._lookup_of(query)
+        # 記憶を引いた語でも、ネットなら返るものが違うので止めない（出-eo 第 29 段）。ほかは見出しだけで比べる
+        # （同じ道具に、調停と主LLM で違う名前が付いていることがある）。
+        net = action == "search_deferred"
+        seen = next((lk for lk in self._req.lookups if lk.query == query and lk.net == net), None)
+        if seen is not None and seen.in_flight:
+            # まだ返っていない。本物が届いた反復で答えるので、何も積まない（調べものの 2 回と同じ扱い）。ここで完了を
+            # 積むと、済んだ扱いになって意図が閉じ、あとから届く本物の結果が捨てられる（出-eo 第 29 段）。
+            logger.info("event-loop まだ返っていない調べものなので投げない：%s", chars(query))
+            return
         if seen is not None:
             logger.info("event-loop すでに調べた語なので投げない：%s", chars(query))
-            # **器は増やさない。** 同じ語の器が2つできると、語で引いたときどちらが返るか
-            # 決まらない。飛行中の数は器から導くので、以前のように数だけ増やして釣り合いを
-            # 取る必要もない（環-g・段は で挙動が変わったところ）。完了だけを積む——投げずに
-            # 黙って帰ると、完了も時間切れも来ないまま駆動体が待ち続ける。
+            # **器は増やさない。** 飛行中の数は器から導くので、数だけ増やして釣り合いを取る必要も
+            # ない（環-g・段は）。完了だけを積む——もう返っているので、投げずに黙って帰ると、完了も
+            # 時間切れも来ないまま駆動体が待ち続ける。
             #
             # **前に返ったものをそのまま返す**（出-ag-ろ 穴 3）。以前は「結果は W にある」と
             # 返していたが、タイマーの返りの反復は想起をしないので W に無かった。材料の無い W を
@@ -1372,8 +1380,12 @@ class InformationProcessing:
 
             # 前の結果は改行のあとから始める（出-ds）。記憶の道具の行が行の頭に来るので、O に書く文で
             # `workspace.strip_ago` が距離を外せる（前置きのあとに続けると、1 行目の距離が残った）。
-            earlier = (
-                f"前の結果：\n{seen.result}" if seen.result is not None else "（まだ返っていない）"
+            # 前にも返し直していれば、その文をそのまま使う（重ねると、頼むたびに前置きが増える）。
+            before = str(seen.result)
+            again = (
+                before
+                if ALREADY_TRIED in before
+                else f"「{query}」は{ALREADY_TRIED}。前の結果：\n{before}"
             )
             self._ledger.reopen(
                 seen
@@ -1382,7 +1394,7 @@ class InformationProcessing:
                 Trigger(
                     kind="完了",
                     query=query,
-                    result=f"「{query}」は{ALREADY_TRIED}。{earlier}",  # 完了の表が見る印
+                    result=again,  # 完了の表が見る印（`ALREADY_TRIED`）が入る
                     intent_id=seen.intent_id,
                     index=seen.index,
                     # 前の失敗の印を引き継ぐ（出-be）。無いと届いた側が「失敗していない」で上書きし、
@@ -2405,7 +2417,7 @@ class InformationProcessing:
             )
             if known is not None:
                 # 調べていないので、検索の回数（1 つの求めで 2 回まで）にも「調べた求め」にも数えない。
-                seen = self._lookup_of(query)
+                seen = self._ledger.get(intent_id) if intent_id else self._lookup_of(query)
                 if seen is not None:
                     seen.action = "recall"
                 self._triggers.put_nowait(
