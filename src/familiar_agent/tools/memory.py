@@ -814,7 +814,8 @@ class ObservationMemory:
             event_id, created_new = self.append_memory_event(
                 "memory.save",
                 payload,
-                queue_job=True,
+                # 呼び手が自分で書き直すなら列に残さない。残すと、背景のやり直しと 2 件になる（出-eo 第 34 段）。
+                queue_job=kwargs.get("retry_later", True),
                 job_type="materialize_observation",
             )
             if not kwargs.get("materialize_now", True) and event_id:

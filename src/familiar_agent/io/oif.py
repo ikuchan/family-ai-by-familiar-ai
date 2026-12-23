@@ -246,8 +246,12 @@ class OIF:
         participants: "list[str] | None" = None,
         arousal: "float | None" = None,
         at: "datetime | None" = None,
+        retry_later: bool = True,
     ) -> str:
         """記憶を1件書き、**出来事の** id を返す。空欄は書き込み側が埋める。
+
+        書けなければ空文字を返し、あとで背景（`MemoryJobWorker`）が書き直す。次の晩に自分で書き直すまとめは
+        `retry_later=False` を渡す（両方が書くと、同じ日のまとめが 2 件になる）。
 
         `at` は記録の時刻（tz 付き）。渡さなければ書いた時刻。最終版を閉じた時刻で書くのに使う（記-t）。
         `mi.timestamp` は日付だけを使い「その日の終わり」に置き換えるので、時刻そのものはこちらで渡す。
@@ -287,6 +291,7 @@ class OIF:
             # そのとき外からどれだけ揺さぶられたか（a0／A の源）。測っていなければ渡さない。
             arousal=arousal,
             at=at,
+            retry_later=retry_later,
         )
         logger.debug("OIF write → %s", obs_id)
         return str(obs_id or "")

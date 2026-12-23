@@ -134,6 +134,14 @@ def test_a_bad_reply_is_not_written_and_carried_over():
         a._oif.write.assert_not_awaited()
 
 
+def test_a_summary_that_could_not_be_saved_is_not_counted_as_written():
+    """保存できなければ id は空で返る。書いた数に入れず、空の id を後の仕事へ渡さない（出-eo 第 34 段）。"""
+    a = _agent({("記憶", None): ["2026-09"]})
+    a._oif.write = AsyncMock(return_value="")
+    r = asyncio.run(rest_calendar.write_calendar(a, now=NOW))
+    assert (r.written, r.skipped, r.records) == (0, 1, ())
+
+
 def test_the_rest_pass_runs_it_after_the_daily_fold():
     from unittest.mock import patch
 

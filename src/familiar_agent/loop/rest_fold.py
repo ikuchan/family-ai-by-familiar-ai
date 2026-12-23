@@ -344,6 +344,15 @@ async def fold_since_last_rest(
             continue
         assert summaries is not None
         episode_id = await _write_episode(agent, batch, summaries.episode)
+        # 書けなかった：畳まずに次の晩へ回す（畳むと、まとめの無いままその日が隠れる）
+        if not episode_id:
+            logger.warning(
+                "rest 畳み込みを見送った（%s・%d 件）：まとめを保存できなかった",
+                batch.day,
+                len(batch.rows),
+            )
+            skipped += 1
+            continue
         written += 1
         records.append(Written(episode_id, "記憶", summaries.episode))
         for name, text in summaries.persons.items():
@@ -423,7 +432,8 @@ async def _write_episode(agent, batch: Batch, episode: str) -> str:
     kw = dict(agent._observation_perspective())
     kw["participants"] = _participants(agent, batch)
     # すぐに実体化する（`now=True`）。畳む先の id が観測に無いまま関係だけ先に書かないため。
-    return await agent._oif.write(mi, now=True, arousal=arousal, **kw)
+    # 書けなければ次の晩に畳み直すので、背景のやり直しには預けない。
+    return await agent._oif.write(mi, now=True, arousal=arousal, retry_later=False, **kw)
 
 
 async def _write_person_summary(agent, batch: Batch, name: str, text: str) -> str:

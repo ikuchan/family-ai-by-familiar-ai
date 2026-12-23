@@ -147,7 +147,7 @@ def _parse(raw: str, limit: int) -> "str | None":
 
 
 async def _write_one(agent, task: Task) -> "str | None":
-    """1 本書く。書けたら記録の id、検査に通らなければ None。"""
+    """1 本書く。書けたら記録の id、検査に通らないか保存できなければ None。"""
     rows = agent._oif.tree_children(task.period, person_id=task.person_id) or []
     limit = PERSON_MAX_CHARS if task.person_id else EPISODE_MAX_CHARS
     try:
@@ -170,7 +170,7 @@ async def _write_one(agent, task: Task) -> "str | None":
     kw = dict(agent._observation_perspective())
     if task.person_id:
         kw["participants"] = [task.person_id]  # その人の面に立てる（人ごとのまとめと同じ）
-    return str(await agent._oif.write(mi, now=True, **kw) or "")
+    return str(await agent._oif.write(mi, now=True, retry_later=False, **kw) or "") or None
 
 
 async def write_calendar(agent, *, now: "datetime | None" = None) -> CalendarResult:

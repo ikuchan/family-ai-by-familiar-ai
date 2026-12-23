@@ -167,7 +167,7 @@ async def _write_summary(agent, text: str, rows: list[dict]) -> str:
             if pid and pid != self_id and pid not in people:
                 people.append(str(pid))
     kw["participants"] = people
-    return str(await agent._oif.write(mi, now=True, arousal=arousal, **kw) or "")
+    return str(await agent._oif.write(mi, now=True, arousal=arousal, retry_later=False, **kw) or "")
 
 
 async def fold_core(agent, *, now: "datetime | None" = None) -> CoreResult:

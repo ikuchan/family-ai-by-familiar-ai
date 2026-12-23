@@ -410,14 +410,42 @@ class RelationStore:
         **先着が勝つ。** 既に `旧` になっている観測は、部分一意索引
         （`idx_relation_members_old`）が二本目を落とす。張り替えると「どの記録が解決
         したか」のつながりが失われるので、二度目は何もせず `False` を返す。
+
+        **行き先が生きているときだけ隠す**（出-eo 第 34 段）。新しい側が書けていない（id が空、記録が無い）とき、
+        たどると `old_id` へ戻る（自分自身、輪）ときは、隠すと想起のどこからも見えなくなるので、断って `False` を返す。
         """
         from psycopg2.errors import UniqueViolation
 
+        if not old_id or not self._leads_elsewhere(new_id, old_id):
+            logger.warning(
+                "記録の行き先が無いので隠さない（%s・%s → %s）", kind, old_id, new_id or "空"
+            )
+            return False
         try:
             rid = self.add(kind, [(old_id, ROLE_OLD, 0), (new_id, "新", 1)])
         except UniqueViolation:
             return False
         return rid is not None
+
+    def _leads_elsewhere(self, new_id: str, old_id: str) -> bool:
+        """`new_id` の記録があり、新しい側をたどっても `old_id` に着かないか。"""
+        if not new_id:
+            return False
+        with self._ctx.lock:
+            conn = self._ctx.conn()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "WITH RECURSIVE ahead(id) AS (SELECT %s::text UNION "
+                    "SELECT n.obs_id FROM ahead a "
+                    "JOIN relation_members o ON o.obs_id = a.id AND o.role = %s "
+                    "JOIN relation_members n ON n.relation_id = o.relation_id AND n.role = '新') "
+                    "SELECT EXISTS (SELECT 1 FROM observations WHERE id = %s) "
+                    "AND NOT EXISTS (SELECT 1 FROM ahead WHERE id = %s) AS ok",
+                    (new_id, ROLE_OLD, new_id, old_id),
+                )
+                ok = bool(cur.fetchone()["ok"])
+            conn.commit()
+        return ok
 
     def latest_origins(
         self, n: int, kind: str = KIND_EXCHANGE, *, before: "datetime | None" = None
