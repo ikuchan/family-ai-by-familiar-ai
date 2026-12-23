@@ -54,16 +54,20 @@ def duplicate_groups(V: np.ndarray, tau_same: float) -> list[list[int]]:
 
 
 def _seeds(U: np.ndarray, tau: float) -> list[int]:
-    """farthest-first。全記録がどれかの種から τ 以内に入るまで種を足す。"""
-    n = U.shape[0]
-    if n == 0:
+    """farthest-first。全記録がどれかの種から τ 以内に入るまで種を足す。
+
+    埋め込みに失敗した 0 の点は、自分とも近くならず覆えないので、数に入れない（出-eo 第 28 段）。
+    """
+    live = np.flatnonzero(U.any(axis=1))
+    if live.size == 0:
         return []
+    U = U[live]
     center = U.mean(axis=0)
     seeds = [int(np.argmax(np.linalg.norm(U - center, axis=1)))]
     while True:
         best = (U @ U[seeds].T).max(axis=1)
         if bool((best >= tau).all()):
-            return seeds
+            return [int(live[i]) for i in seeds]
         seeds.append(int(np.argmin(best)))
 
 
@@ -125,11 +129,11 @@ def bundle(V: np.ndarray, *, tau: float, k_max: int, min_size: int, rounds: int 
     """
     U = _unit_rows(V)
     n = U.shape[0]
-    if n == 0:
-        return Bundles([], [], [], 0, 0, 0)
     seeds = _seeds(U, tau)
     cover = len(seeds)
-    k = max(1, min(int(k_max), -(-n // cover)))
+    if cover == 0:
+        return Bundles([], [], list(range(n)), 0, 0, 0)
+    k = max(1, min(int(k_max), -(-int(U.any(axis=1).sum()) // cover)))
     # 自然な群：最も近い種へ。中心を更新して数回。
     cent = U[seeds].copy()
     assign = np.zeros(n, dtype=int)
