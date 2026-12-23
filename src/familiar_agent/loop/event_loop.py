@@ -49,10 +49,11 @@ from ..core import (
     unsaid,
 )
 from ..core.aio import spawn_outside, wait_within
-from ..core.completion_kind import REPLACED_BY_REACTION, is_spent
+from ..core.completion_kind import NOT_OPENED, REPLACED_BY_REACTION, not_run
 from ..core.drive_autonomy import PATROL_AXES, TALKING_AXES
 from ..core.reaction_cue import TIMEOUT_RECORDING, TIMEOUT_WORDS
 from ..core.silence_hold import Heard
+from ..core.speaker_claim import aliases_of
 from ..core.tool_gate import gate_personal_tools
 from ..core.tool_text import tool_calls_from_text
 from ..core.heard import HEARD_DIRECTION
@@ -265,9 +266,9 @@ def _not_a_lookup_row(lk: "Lookup") -> bool:
 
 def _has_result(lk: "Lookup") -> bool:
     """調べものの器が、答えの根拠になる結果を持っているか（知-bn・2026-12-09 に判定を 1 か所にまとめた）。
-    上の器に加えて、起動中・失敗・使い切って投げなかった器も数えない。"""
+    上の器に加えて、起動中・失敗・投げなかった器（使い切った・開けなかった）も数えない。"""
     return (
-        not _not_a_lookup_row(lk) and bool(lk.result) and not lk.failed and not is_spent(lk.result)
+        not _not_a_lookup_row(lk) and bool(lk.result) and not lk.failed and not not_run(lk.result)
     )
 
 
@@ -433,6 +434,8 @@ class Trigger:
     source: str = ""
     #: `会話入力` だけが使う。届いた口（端-b 段 1-ろ）。家は空、端末はその端末の名前。窓の持ち主と比べる。
     device: str = ""
+    #: `会話入力` だけが使う。言葉が届いたときの家の話者（分からなければ空・端末の言葉は None・出-eo 第 32 段）。
+    asker: "str | None" = None
     #: `会話入力` だけが使う。端末で押した話者の名前（端-b 段 1-ろ-3）。家は空。
     speaker: str = ""
     #: `会話入力` だけが使う。端末が添えた居場所（`core/device_place.Where`・2026-12-13）。家は None。ログに出さない。
@@ -1312,12 +1315,14 @@ class InformationProcessing:
         return next((lk for lk in self._req.lookups if lk.query == query), None)
 
     def _asked_before(self, query: str, *, net: bool) -> "Lookup | None":
-        """この求めで、同じ見出しをもう頼んだ器。言い直されて置き換えたものは調べていないので除く（出-eo 第 30 段）。"""
+        """この求めで、同じ見出しをもう頼んだ器。言い直されて置き換えたものと、開けなかった個人の記録は、調べていないので除く（出-eo 第 30・32 段）。"""
         return next(
             (
                 lk
                 for lk in self._req.lookups
-                if lk.query == query and lk.net == net and lk.result != REPLACED_BY_REACTION
+                if lk.query == query
+                and lk.net == net
+                and lk.result not in (REPLACED_BY_REACTION, NOT_OPENED)
             ),
             None,
         )
@@ -2278,6 +2283,13 @@ class InformationProcessing:
             elif self._req.trigger_kind != "発話":
                 # 家族が話しかけた回だけ。自分から話す回に、直前の話し手の名前で頼まない（cl は頼んだ人で書き込みを決める）。
                 out, failed = "cl に頼めるのは、家族に頼まれた回だけ", True
+            elif not self._one_speaker():
+                # 子どもの頼みの途中で本人が話すと、本人の名前で頼んでしまう（出-eo 第 32 段）。
+                logger.info("event-loop この求めで話した人が 1 人でないので、cl に頼まない")
+                out, failed = (
+                    "話した人が途中で変わったので、頼んだ人が自分で頼み直す必要がある",
+                    True,
+                )
             else:
                 out, ok = await tool.call(tool_input)
                 failed = not ok
@@ -2360,32 +2372,37 @@ class InformationProcessing:
             return
         if action in _MCP_LOOKUPS or _personal_action(action):
             # MCP の同期の道具。結果はその場で返るので、完了として積む（`recall` と同じ）。
-            # `vault`・`journal` は話者の英字で道具名が決まる（知-g-い・知-az）。主LLM が道具名で呼んだときはそのまま。
+            # `vault`・`journal` は話者の英字で道具名が決まる（知-g-い・知-az）。主LLM が道具名で呼んだときも、投げるいま
+            # 話者ゲートを通った名前に引き直す（考えているあいだに話している人が変わりうる・出-eo 第 32 段）。
+            personal = _personal_action(action) or action
             tool_name = (
-                action
-                if _personal_action(action)
-                else (
-                    self._personal_tool_name(action)
-                    if action in _PERSONAL_PREFIXES.values()
-                    else _MCP_LOOKUPS[action][0]
-                )
+                self._personal_tool_name(personal)
+                if personal in _PERSONAL_PREFIXES.values()
+                else _MCP_LOOKUPS[action][0]
             )
+            if _personal_action(action) and tool_name != action:
+                tool_name = ""  # 頼まれたのは別の人の記録。いま話している人の記録で代えない
             failed = False
             try:
-                if not tool_name:
-                    raise RuntimeError("いま話している人の記録の道具が無い")
-                out, ok = await self._dif.call_tool(tool_name, tool_input)
+                if tool_name:
+                    out, ok = await self._dif.call_tool(tool_name, tool_input)
+                elif not self._ACTIONS[personal](self):
+                    out, ok = "記録の道具が繋がっていない", False
+                else:
+                    # 道具の故障ではないので、失敗にしない（失敗にすると、この求めのあいだ本人が話し直しても使えない）。
+                    logger.info("event-loop %s は、この求めでは開けない", _action_family(action))
+                    out, ok = NOT_OPENED, True
                 if not ok:
                     # 生の文（`TypeError …`）は対処できる情報ではない。ログにだけ残し、
                     # 人へは「道具が使えなかった」だけを運ぶ（出-o）。
                     logger.warning(
-                        "event-loop %s が使えなかった：%s", _action_family(tool_name), chars(out)
+                        "event-loop %s が使えなかった：%s", _action_family(action), chars(out)
                     )
                     out, failed = f"「{query}」は道具が使えず失敗した", True
             except asyncio.CancelledError:
                 raise
             except Exception as e:  # noqa: BLE001
-                logger.exception("event-loop %s の実行に失敗: %s", _action_family(tool_name), e)
+                logger.exception("event-loop %s の実行に失敗: %s", _action_family(action), e)
                 out, failed = f"「{query}」は道具が使えず失敗した", True
             self._triggers.put_nowait(
                 Trigger(
@@ -2802,15 +2819,15 @@ class InformationProcessing:
                     and action not in _CAMERA_ACTIONS
                     # 直近を広げる道具の返りは窓の会話そのもので、書けば重なる（出-el）。ほかの思い出し直しは `recall` と同じく書く。
                     and action != "recall_recent"
-                    # 使い切って投げなかった器は、調べていないので窓の会話に「調べた」と書かない（出-dh）。
-                    and not is_spent(result_text)
+                    # 投げなかった器は、調べていないので窓の会話に「調べた」と書かない（出-dh・出-eo 第 32 段）。
+                    and not not_run(result_text)
                 ):
                     # 調べた結果は、窓の会話に短い 1 行で足す（環-ar 段 A・全文は W の作業状態）。
                     # 窓の会話の行は窓の最終版として O に書かれるので、記憶の道具が付けた距離を外す（出-ds）。
                     self._talk_line(
                         self._me(), _talk_result(query, workspace.strip_ago(result_text))
                     )
-                sent = not is_spent(c.result) and finals.REUSED_MARK not in (c.result or "")
+                sent = not not_run(c.result) and finals.REUSED_MARK not in (c.result or "")
                 self._ledger.close(
                     lk.intent_id,
                     state=_intents.RETURNED if sent else _intents.NOT_SENT,
@@ -2860,8 +2877,7 @@ class InformationProcessing:
         # 身体。カメラが無ければ空を返し、繋がっていない身体は渡さない。
         "see": lambda ip: _camera_tool_def(ip._dif.camera(), "see"),
         "look": lambda ip: _camera_tool_def(ip._dif.camera(), "look"),
-        # 家の決まり（`obsidian-memo`）。**家族ティアだけ**を載せる——個人ティア
-        # （`ask_vault_ichiro`）は話者ゲートができるまで載せない。
+        # 家の決まり（`obsidian-memo`・家族ティア）。
         "house_rules": lambda ip: ip._dif.tool_defs("get_house_rules"),
         # 家族の予定（`family-calendar`・知-j）。家族ティアなのでゲート無し。
         "family_schedule": lambda ip: ip._dif.tool_defs("get_family_schedule"),
@@ -2919,15 +2935,45 @@ class InformationProcessing:
     def _gated(self, defs: list[dict]) -> list[dict]:
         """話者ゲート（知-f）。主LLM の道具と調停の候補は**同じ出口**を通る。
 
-        端末の求めでは、本人の道具（vault・journal）を開けない（端末で押した話者は確かめていない・端-b 段 1-ろ-3・仮）。
+        本人の道具（vault・journal）を誰に開けるかは `_personal_speakers` が決める。
         """
-        return gate_personal_tools(
-            defs,
-            speaker="" if self._req_device() else self._current_speaker_name(),
-            members=parsing.parse_family_md(
-                md if isinstance(md := getattr(self._agent, "_family_md", ""), str) else ""
-            ),
+        md = getattr(self._agent, "_family_md", "")
+        members = parsing.parse_family_md(md if isinstance(md, str) else "")
+        for speaker in self._personal_speakers():
+            defs = gate_personal_tools(defs, speaker=speaker, members=members)
+        return defs
+
+    def _personal_speakers(self) -> tuple[str, ...]:
+        """本人の道具の持ち主でなければならない人たち（全員が持ち主のときだけ開く）。空の名前なら誰の道具も開かない。
+
+        端末の求めでは開けない（端末で押した話者は確かめていない・端-b 段 1-ろ-3・仮）。人に聞かれた求めでは、いま話している
+        人だけでなく、聞いた人と、途中で言い足した人も見る（出-eo 第 32 段）。黙っていたあいだに聞いた言葉をまとめて答える
+        求めでは、その言葉を言った人も見る（タイマーが鳴って始まった求めでも同じ）。いま話している人だけを見ていたので、子どもが聞いた求めの途中で本人が
+        話すと、その求めで本人の記録を引けた。
+        """
+        if self._req_device():
+            return ("",)
+        now = self._current_speaker_name()
+        req = self.__dict__.get("_req")
+        heard = [h.who for h in getattr(req, "heard_while_silent", ()) if h.kind == "会話入力"]
+        if getattr(req, "trigger_kind", "") != "発話":
+            return (now, *heard)
+        return (
+            now,
+            str(getattr(req, "asker", "") or ""),
+            *getattr(req, "added_askers", ()),
+            *heard,
         )
+
+    def _one_speaker(self) -> bool:
+        """この求めで話した人が 1 人だけか（名前と呼び方の違いは同じ人とみなす）。端末の求めは、端末で押した人だけなので真。"""
+        md = getattr(self._agent, "_family_md", "")
+        same = {
+            alias: m["name"]
+            for m in parsing.parse_family_md(md if isinstance(md, str) else "")
+            for alias in aliases_of(m)
+        }
+        return len({same.get(n, n) for n in self._personal_speakers()}) == 1
 
     def _extra_actions(self, exclude: frozenset[str] = frozenset()) -> tuple[str, ...]:
         """調停に載せる同期の道具（MCP とタイマー）。繋がっているものだけ、かつこの求めで失敗していないもの。
@@ -3156,8 +3202,18 @@ class InformationProcessing:
         # 端末が添えた居場所も求めが持つ（ログにも DB にも書かない・家の求めでは空）
         self._req.place = getattr(self, "_pending_place", None) if self._req.device else None
         self._pending_place: "Where | None" = None
-        # 言った人は、言葉が届いたいま 1 回だけ引く（出-ef・調べる間に別の家族が話しても変わらない）。
-        self._req.asker = self._current_speaker_name() if kind == "発話" else ""
+        # 言った人は、言葉が届いたときに 1 回だけ引く（出-ef・調べる間に別の家族が話しても変わらない）。待たせた言葉は、
+        # 届いたときの話者を持っている（待つあいだに別の人が話すと、いまの話者は言った人ではない・出-eo 第 32 段）。
+        heard_from = getattr(self, "_pending_asker", None)
+        self._pending_asker: "str | None" = None
+        self._req.asker = (
+            ""
+            if kind != "発話"
+            else self._current_speaker_name()
+            if heard_from is None
+            else heard_from
+        )
+        self._req.added_askers = set()
         self._req.waited = getattr(self, "_pending_waited", "") if kind == "発話" else ""
         self._req.rang = bool(getattr(self, "_pending_rang", False)) if kind == "発話" else False
         self._pending_waited, self._pending_rang = "", False
@@ -3313,6 +3369,8 @@ class InformationProcessing:
         # 門を通った声で、誰が話しているかを照らす（知-ae）。捨てた声は `_listen_swallowed_voice` が、はっきり分かるときだけ付け替える（知-as）。
         # 吹き出しの名前は知らせた時点の話者を読むので、先に声で話者を決める（10/13 18:56 にももこの名前で出て、返事はパパ宛てだった）。
         await self._match_voice(voice)
+        if not device:
+            trigger.asker = self._home_speaker_name()
         self._notify_heard(shown, True, device=trigger.device)
         # 届いたときのことを持たせる（環-aw 第 1 段 項目 9）。答えのあとまで待たせたら、それと鳴り終わった音を W に書く。
         trigger.rang = self._ringing()
@@ -3393,7 +3451,7 @@ class InformationProcessing:
                 c.result
                 and not c.failed
                 and lk.action not in _CAMERA_ACTIONS
-                and not is_spent(c.result)
+                and not not_run(c.result)
             ):
                 results.append(f"「{c.query}」の結果：{c.result}")
         drafts = [f"言おうとしていたこと：{t}" for t in said]
@@ -4735,9 +4793,11 @@ class InformationProcessing:
             self._req.added_rang.add(
                 len(self._req.added)
             )  # 届いたときに鳴っていた（環-aw 第 1 段 項目 9）
+        who = self._current_speaker_name() if trigger.asker is None else trigger.asker
         self._req.added.append((obs_id, text))
+        self._req.added_askers.add(who)
         self._talk_line(
-            self._current_speaker_name() or "相手",
+            who or "相手",
             text,
             obs_id,
             turn=Turn(paju=False, obs_id=obs_id, text=text),
@@ -4762,6 +4822,7 @@ class InformationProcessing:
         self._pending_source = trigger.source  # 声かキーボードか（出-bg：合図は声だけ）
         self._pending_device = trigger.device  # 届いた口（返事の行き先・端-b 段 1-ろ）
         self._pending_speaker = trigger.speaker  # 端末で押した話者（端-b 段 1-ろ-3）
+        self._pending_asker = trigger.asker  # 届いたときの家の話者（出-eo 第 32 段）
         self._pending_place = trigger.place  # 端末が添えた居場所（2026-12-13）
         # 名前で呼ばれたか（出-cx：返事の話し終わりから窓を開ける）
         self._pending_named = trigger.named
@@ -7820,6 +7881,8 @@ class InformationProcessing:
             )
             return
         await self._set_speaker(name, f"名乗り＋声 {score:.2f}")
+        # 確かめたのはこの求めを起こした言葉の声なので、聞いた人もこの人である（出-eo 第 32 段）。
+        self._req.asker = name
         self._learn_voice(name, voice)
 
     def _claim_score(self, pid: str, voice: Any) -> "float | None":

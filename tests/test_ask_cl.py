@@ -259,6 +259,8 @@ def test_ask_cl_runs_only_on_a_family_turn():
 
     async def run(kind):
         ip._req.trigger_kind = kind
+        ip._current_speaker_name = lambda: "パパ"
+        ip._req.asker = "パパ" if kind == "発話" else ""  # 頼んだ人が話している（出-eo 第 32 段）
         await ip._run_lookup_body("ask_cl", {"request": "x"}, "cl に頼む", None)
         return ip._triggers.get_nowait()
 

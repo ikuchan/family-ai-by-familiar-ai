@@ -88,16 +88,16 @@ def test_a_suffix_that_is_nobody_is_not_a_person() -> None:
     # 人の英字で終わらない名前は家族ティア（`get_family_schedule` の `_schedule` を人と見ない）。
     defs = _defs("get_family_schedule", "ask_vault_zzz")
     kept = [d["name"] for d in gate_personal_tools(defs, speaker="さぶろう", members=MEMBERS)]
-    assert kept == ["get_family_schedule", "ask_vault_zzz"]
+    assert kept == [
+        "get_family_schedule"
+    ]  # 持ち主を引けない個人の道具は誰にも出さない（出-eo 第 32 段）
 
 
 def test_the_gate_matches_a_whole_suffix_not_a_substring() -> None:
     # `_saburo` が `_ki` や `iki` に釣られない。区切りは `_` で、末尾まで一致したときだけ。
     members = parse_family_md("## き\n- **名前**：き\n- **英字**：Ki X\n")
     defs = _defs("ask_vault_saburo")
-    assert [d["name"] for d in gate_personal_tools(defs, speaker="き", members=members)] == [
-        "ask_vault_saburo"
-    ]
+    assert gate_personal_tools(defs, speaker="き", members=members) == []
 
 
 # ---- ループの出口で効く ---------------------------------------------------------
@@ -111,6 +111,7 @@ def _ip_with(tool_names: list[str], speaker: str):
     a._family_md = FAMILY
     ip = InformationProcessing(a)
     ip._current_speaker_name = lambda: speaker  # type: ignore[method-assign]
+    ip._req.asker = speaker  # 聞いた人が話している（出-eo 第 32 段）
     ip._ACTIONS = dict(ip._ACTIONS)
     ip._ACTIONS["vault"] = lambda _ip: _defs(*tool_names)
     ip._dif = MagicMock(camera=lambda: None, sensor=lambda: None)
@@ -130,4 +131,5 @@ def test_the_arbiter_candidates_pass_through_the_same_gate() -> None:
     ip._ACTIONS["house_rules"] = lambda _ip: _defs("ask_vault_ichiro")  # 個人ティアを装う
     assert "house_rules" not in ip._extra_actions()
     ip._current_speaker_name = lambda: "いちろう"  # type: ignore[method-assign]
+    ip._req.asker = "いちろう"
     assert "house_rules" in ip._extra_actions()

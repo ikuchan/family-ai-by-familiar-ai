@@ -29,6 +29,16 @@ def is_spent(result: "str | None") -> bool:
     return SEARCH_SPENT in (result or "")
 
 
+#: 話者ゲートで開かず、投げなかった個人の記録に付ける結果（出-eo 第 32 段）。道具の失敗ではなく、調べた結果でもない。
+#: 失敗にも、すでに調べた語にも数えないので、本人が聞き直せば引ける。
+NOT_OPENED = "この求めでは開けない個人の記録なので見ていない（持ち主が自分で聞き直せば見られる）"
+
+
+def not_run(result: "str | None") -> bool:
+    """投げなかった調べものの完了か（使い切った・開けなかった）。調べた結果として数えない。"""
+    return is_spent(result) or NOT_OPENED in (result or "")
+
+
 #: 調べものの道具（頼まれたら答えを返す・自分からなら覚えておく）。`ask_vault_` で始まる本人の記録も含む。
 _RESEARCH = frozenset(
     {
@@ -129,6 +139,11 @@ def kind_of(
         if origin == "情動":
             return "自分から調べに行ったが使い切った", ("silent", "talk_light")
         return "調べものを使い切った", ("reply_full",)
+    if NOT_OPENED in text:
+        # 話者ゲートで開かなかった（出-eo 第 32 段）。見ていないので、軽量LLM に「できた」と渡さず、ネットでも調べない。
+        if origin == "情動":
+            return "開けない個人の記録だったので見ていない", ("silent",)
+        return "開けない個人の記録だったので見ていない", ("reply_full",)
     if failed and spent_with_results and action == "search_deferred":
         # 使い切ったあとに、まだ届いていなかった調べものが失敗して届いた（出-dh）。いまやることは使い切ったときと
         # 同じで、届いた結果から答える。軽く伝えると、1 回目の結果が軽く触れるだけで終わる。

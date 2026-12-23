@@ -27,7 +27,7 @@ from datetime import datetime
 
 from ..core import dates_from_now, fact_replace, final_version, measure, recall_kind, schedule_now
 from . import schedule_watch
-from ..core.completion_kind import is_spent
+from ..core.completion_kind import NOT_OPENED, is_spent
 from ..io.oif import Cue, Recalled, View
 from ..person_memory_manager import AGENT_SELF_ID
 from ..store import clock
@@ -97,6 +97,9 @@ def lookup_lines(
             # 使い切って投げなかった（出-dh）。器は完了の行き先なので残るが、調べていないので「届いた」と書かない
             # （書くと、話す前の検査や主LLM が調べた結果の 1 件として読む）。
             parts.append(f"{lk.index}番：{lk.action}「{lk.query}」は使い切ったので投げなかった")
+        elif NOT_OPENED in (lk.result or ""):
+            # 話者ゲートで開かなかった（出-eo 第 32 段）。見ていないので「届いた」と書かない。
+            parts.append(f"{lk.index}番：{lk.action}「{lk.query}」は{NOT_OPENED}")
         else:
             sent = f"（{clock.ago(now - lk.sent_at)}に投げた）" if now is not None else ""
             if lk.index in omit:

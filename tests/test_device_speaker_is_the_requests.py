@@ -273,10 +273,11 @@ def test_personal_tools_do_not_open_for_a_device_speaker():
         _device(ip)
         ip._gated([])
         ip._req.device = ""
+        ip._req.asker = "パパ"  # 家の求めは、聞いた人も持つ（出-eo 第 32 段）
         ip._gated([])
     finally:
         ev.gate_personal_tools = real
-    assert seen == ["", "パパ"]
+    assert seen == ["", "パパ", "パパ"]  # 家では、いま話している人と聞いた人の両方を見る
 
 
 def test_home_words_heard_while_silent_are_the_home_speakers_during_a_device_request():

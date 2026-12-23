@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import Counter
 from datetime import datetime, timezone
 
 import psycopg2.extras
@@ -39,22 +40,17 @@ def body_of(text: str) -> str:
 
 
 def _load_state() -> "str | None":
-    try:
-        db = get_db()
-        with db.lock:
-            conn = db.conn()
-            with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-                cur.execute(
-                    "SELECT value_json FROM agent_state WHERE state_key = %s", (_STATE_KEY,)
-                )
-                row = cur.fetchone()
-        if row is None:
-            return None
-        data = json.loads(row["value_json"])
-        return str(data.get("body", "")) if isinstance(data, dict) else str(data)
-    except Exception as e:  # noqa: BLE001
-        logger.warning("パジュへのメモの前回値を読めない: %s", e)
+    """前回の本文。まだ無ければ None。**読めなければ例外のまま**（「まだ無い」と取り違えると差分を失う）。"""
+    db = get_db()
+    with db.lock:
+        conn = db.conn()
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("SELECT value_json FROM agent_state WHERE state_key = %s", (_STATE_KEY,))
+            row = cur.fetchone()
+    if row is None:
         return None
+    data = json.loads(row["value_json"])
+    return str(data.get("body", "")) if isinstance(data, dict) else str(data)
 
 
 def last_added() -> "list[str]":
@@ -101,9 +97,16 @@ def _save_state(body: "str | None", *, added: "list[str] | None" = None) -> None
         conn.commit()
 
 
-def _added_lines(before: str, after: str) -> list[str]:
-    old = set(before.splitlines())
-    return [ln for ln in after.splitlines() if ln.strip() and ln not in old]
+def _extra_lines(base: str, other: str) -> list[str]:
+    """`other` にだけある行（空行は数えない・同じ行が増えたぶんも含む）。"""
+    left = Counter(base.splitlines())
+    out: list[str] = []
+    for ln in other.splitlines():
+        if left[ln] > 0:
+            left[ln] -= 1
+        elif ln.strip():
+            out.append(ln)
+    return out
 
 
 async def check_notes(ip) -> bool:
@@ -120,14 +123,23 @@ async def check_notes(ip) -> bool:
         logger.warning("パジュへのメモを読めなかった：%s", chars(text))
         return False
     body = body_of(text)
-    before = _load_state()
+    try:
+        before = _load_state()
+    except Exception as e:  # noqa: BLE001
+        # 初回と取り違えて覚えると、変わった中身が二度と記録されない。次の回に読み直す（出-eo 第 32 段）。
+        logger.warning("パジュへのメモの前回値を読めない（今回は比べない）: %s", e)
+        return False
     if before is None:
         _save_state(body)  # 初回は覚えるだけ（起動のたびに「変わった」と言わない）
         logger.info("パジュへのメモを初めて読んだ（%d 字）", len(body))
         return False
     if body == before:
         return False
-    added = _added_lines(before, body)
+    added = _extra_lines(before, body)
+    if not added and not _extra_lines(body, before):
+        # 並べ替えと空行だけ。何も足されも消えもしていないので、記録しない。前に足された行の控えも残す。
+        _save_state(body, added=last_added())
+        return False
     content = "パジュへのメモが変わった。" + (
         "新しく書かれたこと：\n" + "\n".join(added) if added else "書かれていたことが消えた"
     )

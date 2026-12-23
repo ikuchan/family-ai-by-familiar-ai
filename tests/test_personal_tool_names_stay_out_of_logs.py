@@ -30,6 +30,11 @@ def _ip():
 
 def test_a_personal_lookup_logs_the_action_not_the_owner(caplog):
     ip = _ip()
+    # 持ち主が聞いて話している（投げる直前にも話者ゲートを通る・出-eo 第 32 段）
+    ip._agent._family_md = "## 人\n- **名前**：人\n- **英字**：Aaa B\n"
+    ip._current_speaker_name = lambda: "人"  # type: ignore[method-assign]
+    ip._req.asker = "人"
+    ip._dif.tool_defs_with_prefix = lambda prefix: [{"name": "ask_vault_aaa"}]
 
     async def scenario():
         await ip._run_lookup("ask_vault_aaa", {"question": "q"}, "記録に聞く", None, 1)

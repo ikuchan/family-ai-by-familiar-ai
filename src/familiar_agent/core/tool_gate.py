@@ -4,12 +4,15 @@
 こちらが掛ける。規則は名前で決まる：道具名が `_<誰かの英字>` で終わればその人の個人ティア
 （`ask_vault_ichiro`）。英字は FAMILY.md の `- **英字**：Ichiro Yamada`（`parse_family_md` の
 `latin`）。**description で頼むのではなく、定義の一覧から落とす**——存在しない道具は呼べない。
-話者が分からなければ個人ティアは全部落とす（安全側）。
+話者が分からなければ個人ティアは全部落とす（安全側）。持ち主を FAMILY.md から引けない個人の道具（`PERSONAL_PREFIXES` で
+始まる名前）も、誰にも出さない（出-eo 第 32 段）。
 """
 
 from __future__ import annotations
 
 import logging
+
+from .speaker_claim import aliases_of
 
 logger = logging.getLogger(__name__)
 
@@ -31,18 +34,13 @@ def gate_personal_tools(defs: list[dict], *, speaker: str, members: list[dict]) 
     """個人ティアの道具を、その人が話しているときだけ残す。家族ティアはそのまま。"""
     # 本人の名は `名前` と `呼び方` のどちらでも通す。顔ぶれ表が返すのは呼び方（パパ）で、
     # 名前（いちろう）と比べると本人のターンでも落ちる（2026-09-15 実機）。
-    owners = {
-        m["latin"]: {str(m.get("name") or ""), str(m.get("display_name") or "")} - {""}
-        for m in members
-        if m.get("latin")
-    }
-    if not owners:
-        return list(defs)
+    # 呼び方は「パパ、いっちゃん」のように並べて書けるので、分けて比べる（出-eo 第 32 段）。
+    owners = {m["latin"]: set(aliases_of(m)) - {""} for m in members if m.get("latin")}
     out: list[dict] = []
     for d in defs:
         name = str(d.get("name", ""))
         owner = next((who for latin, who in owners.items() if name.endswith(f"_{latin}")), None)
-        if owner is None or speaker in owner:
+        if speaker in owner if owner is not None else not personal_action(name):
             out.append(d)
         else:
             logger.debug("話者ゲート：%s を落とした（話者=%s）", name, speaker or "不明")
