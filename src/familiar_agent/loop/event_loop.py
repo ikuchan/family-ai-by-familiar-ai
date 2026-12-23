@@ -8366,7 +8366,7 @@ class InformationProcessing:
         # 別スレッドへ逃がす（同期呼び出しでイベントループを止めない）。
         if request_id:
             with contextlib.suppress(Exception):
-                await self._agent._oif.append(request_id, self._agent._memory.LOOKUP_STARTED_NOTE)
+                await self._agent._oif.append(request_id)
 
     async def _write_said(
         self, content: str, direction: str, perspective: dict, *, aborted: bool

@@ -110,15 +110,11 @@ class Said:
 class Cue:
     """何を手がかりに探すか。
 
-    別メソッドだったもの（同じ月日・その日の記録）を、欄の違いで表す。`recall_on_this_day` は
-    `Cue(on_month_day=(8, 1))`、`get_observations_for_date` は `Cue(on_date=...)` になる。
-    向きで絞る欄（`direction`）は、渡す呼び手が無かったので、種類の列と一緒に外した（記-u 段 4）。
+    欄は、渡す呼び手のあるものだけを持つ。向き（記-u 段 4）と、日付・同じ月日・除く id（出-eo）は、渡す呼び手が
+    無かったので外した。
     """
 
     text: str = ""
-    on_date: date | None = None
-    on_month_day: tuple[int, int] | None = None
-    exclude: tuple[str, ...] = ()
     open_ids: tuple[str, ...] = ()
 
 
@@ -296,9 +292,9 @@ class OIF:
         logger.debug("OIF write → %s", obs_id)
         return str(obs_id or "")
 
-    async def append(self, mi_id: str, note: str) -> bool:
-        """既存の記録へ足し、埋め込みを作り直す。足したときだけ True。"""
-        logger.debug("OIF append ← %s／%s", mi_id, _head(note))
+    async def append(self, mi_id: str) -> bool:
+        """既存の記録へ「検索を始めた」を足し、埋め込みを作り直す。足したときだけ True。"""
+        logger.debug("OIF append ← %s", mi_id)
         got = bool(self._memory.note_lookup_started(mi_id))
         logger.debug("OIF append → %s", got)
         return got
@@ -313,13 +309,7 @@ class OIF:
             view.viewpoint or "既定",
         )
         mem = self._through(view.viewpoint)
-        # **手がかりの欄が、どう探すかを言う**（`Cue` の docstring）。以前は別メソッドに
-        # 分かれていたものを、欄の違いで表す。
-        if cue.on_month_day:
-            month, day = cue.on_month_day
-            rows = await mem.recall_on_this_day_async(month, day, view.k)
-        else:
-            rows = await self._recall_by_cue(mem, cue, view)
+        rows = await self._recall_by_cue(mem, cue, view)
         out = [_to_recalled(r) for r in (rows or [])]
         logger.debug("OIF recall → %d件", len(out))
         return out
@@ -331,7 +321,6 @@ class OIF:
             n=view.k,
             min_score=view.floor,
             present_others=list(view.present) or None,
-            exclude_ids=list(cue.exclude) or None,
             time_ref=view.time_ref,
             time_span_days=view.time_span_days,
             weights=view.weights,

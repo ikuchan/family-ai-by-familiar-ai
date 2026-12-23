@@ -78,8 +78,8 @@ class OIF:
         """記憶を1件書き、その id を返す。空欄は OIF が埋める。
         now=False なら実体化（埋め込みの計算）を背景へ回す。"""
 
-    async def append(self, mi_id: str, note: str) -> bool:
-        """既存の記録の content へ足し、埋め込みを作り直す。足したときだけ True。"""
+    async def append(self, mi_id: str) -> bool:
+        """既存の記録の content へ「検索を始めた」を足し、埋め込みを作り直す。足したときだけ True。"""
 
     async def recall(self, cue: Cue, view: View = View()) -> list[Recalled]:
         """手がかりで探し、適合度の高い順に返す。"""
@@ -110,9 +110,6 @@ class OIF:
 class Cue:
     """何を手がかりに探すか。"""
     text: str = ""
-    on_date: date | None = None
-    on_month_day: tuple[int, int] | None = None    # 同じ月日（記念日）
-    exclude: tuple[str, ...] = ()
     open_ids: tuple[str, ...] = ()                 # 開いた意図（根づきの下限が効く）
 
 @dataclass(frozen=True)
@@ -148,7 +145,7 @@ class Verdict(Enum):
 |---|---|
 | `write` | `save_async`・`save_async_with_id` |
 | `append` | `note_lookup_started` |
-| `recall` | `recall_async`・`recall_on_this_day_async`・`get_observations_for_date` |
+| `recall` | `recall_async`。日付や同じ月日で引く欄は、使う所が無く外した（出-eo） |
 | `novelty` | `content_novelty_async` |
 | `supersede` | `mark_superseded`・`delete_day_summaries_for_date` |
 | `feedback` | `apply_verdicts`・`adjust_semantic_fact_confidence_async`・`adjust_behavior_policy_confidence_async` |

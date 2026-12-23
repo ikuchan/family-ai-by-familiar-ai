@@ -738,14 +738,6 @@ class ObservationMemory:
             logger.exception("note_lookup_started failed: %.8s", obs_id)
             return False
 
-    def recall_on_this_day(self, month: "int", day: "int", n: "int" = 5) -> "list[dict]":
-        return self._observations.recall_on_this_day(month, day, n)
-
-    async def recall_on_this_day_async(
-        self, month: "int", day: "int", n: "int" = 5
-    ) -> "list[dict]":
-        return await self._observations.recall_on_this_day_async(month, day, n)
-
     async def get_earliest_date_async(self) -> "str | None":
         return await self._observations.get_earliest_date_async()
 

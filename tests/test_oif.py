@@ -128,7 +128,7 @@ class TestAppend:
     @pytest.mark.asyncio
     async def test_it_appends_to_an_existing_record(self) -> None:
         oif, mem = _oif()
-        assert await oif.append("ある-id", "検索を始めた") is True
+        assert await oif.append("ある-id") is True
         assert mem.appended == [("ある-id", "検索を始めた")]
 
 
@@ -169,12 +169,6 @@ class TestRecall:
         assert got[0].mi.id == "m1"
         assert got[0].mi.content == "本文", "summary が content へ移っていない"
         assert got[0].fit == pytest.approx(0.8)
-
-    @pytest.mark.asyncio
-    async def test_excluded_ids_are_passed_through(self) -> None:
-        oif, mem = _oif()
-        await oif.recall(Cue(text="x", exclude=("a", "b")))
-        assert mem.recall_args["kw"].get("exclude_ids") == ["a", "b"]
 
 
 class TestNovelty:

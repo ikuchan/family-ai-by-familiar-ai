@@ -106,9 +106,9 @@ class TestCue:
         assert Cue(text="昨日の天気").text == "昨日の天気"
 
     def test_the_ways_of_looking_are_separate_fields(self) -> None:
-        """日付・月日は別の欄（別メソッドだったものをまとめる）。向きの欄は記-u 段 4 で外した。"""
+        """渡す呼び手のある欄だけを持つ。向き（記-u 段 4）と、日付・月日・除く id（出-eo）は外した。"""
         got = {f.name for f in dataclasses.fields(Cue)}
-        assert got == {"text", "on_date", "on_month_day", "exclude", "open_ids"}, got
+        assert got == {"text", "open_ids"}, got
 
     def test_a_cue_is_frozen(self) -> None:
         cue = Cue(text="x")

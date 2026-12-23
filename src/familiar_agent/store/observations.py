@@ -5,7 +5,7 @@
 
 - **軸ごと**       面（situated）を、軸（関連・時間・感情・語）ごとの近い順に読む（`by_vector` など）
 - **向き**         向きで読む（記憶の木の要約・畳み込みの材料。記-u で種類の列を落とし、向きだけで見分ける）
-- **by_date**      日付・周期で読む（日ごとの一覧、その日の観測、記念日）
+- **by_date**      日付・周期で読む（日ごとの一覧、その日の観測）
 
 **層は採点も想起判断も持たない**（[D-データモデル]）。想起スコアは層の外（W の構築）
 で付ける。ここに `min_score` や5軸の採点を持ち込むと、ストアの実体が機構へ漏れる。
@@ -781,37 +781,6 @@ class ObservationStore:
         except Exception as e:
             logger.warning("_read_supersede_chain failed: %s", e)
             return []
-
-    def recall_on_this_day(self, month: int, day: int, n: int = 5) -> list[dict]:
-        """Return observations from past years on the same month/day (anniversary recall)."""
-        try:
-            today = clock.today_local()
-            with self._ctx.lock:
-                conn = self._ctx.conn()
-                with conn.cursor() as cur:
-                    cur.execute(
-                        "SELECT id, content, timestamp, direction, emotion FROM observations "
-                        "WHERE EXTRACT(MONTH FROM timestamp) = %s "
-                        "  AND EXTRACT(DAY FROM timestamp) = %s "
-                        "  AND timestamp::date < %s "
-                        f"  AND {not_hidden('observations')} "
-                        "ORDER BY timestamp DESC LIMIT %s",
-                        (month, day, today, n),
-                    )
-                    return [
-                        {
-                            **dict(r),
-                            "date": clock.ts_to_date(r["timestamp"]),
-                            "time": clock.ts_to_time(r["timestamp"]),
-                        }
-                        for r in cur.fetchall()
-                    ]
-        except Exception as e:
-            logger.warning("recall_on_this_day failed: %s", e)
-            return []
-
-    async def recall_on_this_day_async(self, month: int, day: int, n: int = 5) -> list[dict]:
-        return await asyncio.to_thread(self.recall_on_this_day, month, day, n)
 
     def get_earliest_date(self) -> str | None:
         """Return the earliest observation date string (YYYY-MM-DD), or None if no records."""

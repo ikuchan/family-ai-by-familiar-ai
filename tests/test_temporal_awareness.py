@@ -1,8 +1,4 @@
-"""Tests for temporal / anniversary awareness.
-
-Phase 4 of companion-likeness Round 2.
-The agent knows "on this day" events and milestones, surfacing them in morning reconstruction.
-"""
+"""記憶の広がり（いちばん古い日付）の試験。同じ月日で引く口は、呼び手が無く外した（出-eo）。"""
 
 from __future__ import annotations
 
@@ -64,87 +60,8 @@ def _memory_with_rows(rows: list[dict]) -> ObservationMemory:
     return mem
 
 
-def _today_str() -> str:
-    return date.today().strftime("%Y-%m-%d")
-
-
-def _last_year_same_day() -> str:
-    today = date.today()
-    try:
-        return today.replace(year=today.year - 1).strftime("%Y-%m-%d")
-    except ValueError:
-        # Feb 29 edge case
-        return (today - timedelta(days=365)).strftime("%Y-%m-%d")
-
-
-def _oif(mem):
-    """記憶の広がりは口が答える（環-e-い）。**口は本物・内側の記憶だけ偽物**にする。"""
-    from familiar_agent.io.oif import OIF
-
-    return OIF(mem)
-
-
 def _weeks_ago(n: int) -> str:
     return (date.today() - timedelta(weeks=n)).strftime("%Y-%m-%d")
-
-
-# ---------------------------------------------------------------------------
-# Tests: recall_on_this_day / recall_on_this_day_async
-# ---------------------------------------------------------------------------
-
-
-def test_recall_on_this_day_returns_matching_month_day() -> None:
-    anniversary_date = _last_year_same_day()
-    mem = _memory_with_rows(
-        [
-            {"content": "カメラを設置した日", "date": anniversary_date},
-            {"content": "全然関係ない日", "date": _weeks_ago(4)},
-        ]
-    )
-    today = date.today()
-    results = mem.recall_on_this_day(today.month, today.day)
-    assert len(results) == 1
-    assert "カメラを設置した日" in results[0]["content"]
-
-
-def test_recall_on_this_day_excludes_today() -> None:
-    """Today's memories should NOT appear — only past years."""
-    mem = _memory_with_rows(
-        [
-            {"content": "今日の記憶", "date": _today_str()},
-        ]
-    )
-    today = date.today()
-    results = mem.recall_on_this_day(today.month, today.day)
-    assert len(results) == 0
-
-
-def test_recall_on_this_day_empty_db_returns_empty() -> None:
-    mem = _memory_with_rows([])
-    today = date.today()
-    results = mem.recall_on_this_day(today.month, today.day)
-    assert results == []
-
-
-def test_recall_on_this_day_respects_n_limit() -> None:
-    anniversary_date = _last_year_same_day()
-    mem = _memory_with_rows([{"content": f"記憶{i}", "date": anniversary_date} for i in range(5)])
-    today = date.today()
-    results = mem.recall_on_this_day(today.month, today.day, n=2)
-    assert len(results) <= 2
-
-
-@pytest.mark.asyncio
-async def test_recall_on_this_day_async_works() -> None:
-    anniversary_date = _last_year_same_day()
-    mem = _memory_with_rows(
-        [
-            {"content": "去年の今日", "date": anniversary_date},
-        ]
-    )
-    today = date.today()
-    results = await mem.recall_on_this_day_async(today.month, today.day)
-    assert len(results) == 1
 
 
 # ---------------------------------------------------------------------------
