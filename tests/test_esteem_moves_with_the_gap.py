@@ -182,6 +182,18 @@ def _own_key(monkeypatch):
     return rest_gaps
 
 
+def _keeping(store):
+    """保存層の代わりに、閉じる書き込みが渡された自尊を残すようにする（本物は 1 つの確定で書く）。"""
+    from familiar_agent.loop import rest_gaps
+
+    def close(*_, state=None, **__):
+        if state is not None:
+            rest_gaps._put_state(*state)
+
+    store.set_short.side_effect = store.set_night.side_effect = close
+    return store
+
+
 def test_esteem_is_kept_and_starts_at_the_top(monkeypatch):
     rest_gaps = _own_key(monkeypatch)
 
@@ -243,7 +255,7 @@ def test_rest_moves_esteem_once_when_it_closes_a_row(monkeypatch):
     monkeypatch.setattr(rest_gaps, "night_client", lambda jev: jev)
     monkeypatch.setattr(rest_gaps, "_keep_todays_baseline", AsyncMock())
     at = datetime.now(timezone.utc)
-    store = MagicMock()
+    store = _keeping(MagicMock())
     store.unmeasured.return_value = [GapRow("s1", "満足", "[会話の終わり]", None, at)]
     store.facts.return_value = [
         ex.Fact(said_id="s1", at=at, kind="満足", origin=ex.ANSWER, question=False, person=None)
@@ -326,7 +338,7 @@ def test_a_row_closed_without_a_night_value_still_moves_esteem(monkeypatch):
     monkeypatch.setattr(rest_gaps, "night_client", lambda jev: jev)
     monkeypatch.setattr(rest_gaps, "_keep_todays_baseline", AsyncMock())
     at = datetime.now(timezone.utc)
-    store = MagicMock()
+    store = _keeping(MagicMock())
     store.unmeasured.return_value = [GapRow("s1", "返事なし", "文", None, at)]
     store.usual.return_value = (1.0, 3)  # 1 行が足りない
     store.facts.return_value = [
@@ -410,7 +422,7 @@ def _night(monkeypatch, rows, facts, esteem_at):
     rest_gaps = _own_key(monkeypatch)
     monkeypatch.setattr(rest_gaps, "night_client", lambda jev: jev)
     monkeypatch.setattr(rest_gaps, "_keep_todays_baseline", AsyncMock())
-    store = MagicMock()
+    store = _keeping(MagicMock())
     store.unmeasured.return_value = rows
     store.facts.return_value = facts
     store.expectation.return_value = ex.Expectation(reactions=20, replies=14)
@@ -450,7 +462,7 @@ def test_a_failed_esteem_read_closes_no_row(monkeypatch):
         raise RuntimeError("DB")
 
     monkeypatch.setattr(rest_gaps, "_load_esteem_since", boom)
-    store = MagicMock()
+    store = _keeping(MagicMock())
     store.unmeasured.return_value = [GapRow("s1", "満足", "文", None, datetime.now(timezone.utc))]
     store.facts.return_value = []
     agent = MagicMock()
@@ -487,7 +499,7 @@ def test_a_failed_compare_leaves_the_row_open(monkeypatch):
     monkeypatch.setattr(rest_gaps, "night_client", lambda jev: jev)
     monkeypatch.setattr(rest_gaps, "_keep_todays_baseline", AsyncMock())
     at = datetime.now(timezone.utc)
-    store = MagicMock()
+    store = _keeping(MagicMock())
     store.unmeasured.return_value = [
         GapRow("s1", "満足", "文", None, at),
         GapRow("s2", "満足", "文", None, at),
@@ -521,3 +533,26 @@ def test_an_answer_with_few_answers_is_still_counted_by_jev():
     assert (base, actual, source) == (0.7, 0.0, ex.OVERALL)
     talk = _fact("返事", origin=ex.TALK, unsat=0.9, at=_day(0))
     assert ex.terms(talk, [talk], fallback=0.7)[1] == 1.0
+
+
+def test_closing_a_row_and_keeping_esteem_are_one_commit(monkeypatch):
+    """行を閉じるのと自尊を残すのは 1 つの確定。どちらかが書けなければ、どちらも残らない（決定 153・出-eo 第 33 段）。"""
+    import pytest
+
+    rest_gaps = _own_key(monkeypatch)
+    rest_gaps._save_esteem(0.5)
+    s = _store()
+    for close in (
+        lambda sid, state: s.set_short(sid, num=0.0, den=0, state=state),
+        lambda sid, state: s.set_night(sid, num=1.0, den=2, night={"ni": 0.5}, state=state),
+    ):
+        sid = str(uuid.uuid4())
+        s.add(sid, kind="満足", state="文", judged=None, at=_day(0))
+        with pytest.raises(TypeError):  # 残せない値：閉じるのも取り消す
+            close(sid, (rest_gaps.ESTEEM_KEY, object()))
+        assert [r.said_id for r in s.unmeasured(only=[sid])] == [sid]
+        assert rest_gaps._load_esteem() == 0.5
+        close(sid, (rest_gaps.ESTEEM_KEY, {"value": 0.51}))
+        assert s.unmeasured(only=[sid]) == []
+        assert rest_gaps._load_esteem() == 0.51
+        rest_gaps._save_esteem(0.5)

@@ -6,8 +6,8 @@
 （畳みの見送りや持ち越しで、測り直しと測り漏れが出るため）。
 
 そのあと、今日の期待の基準値（返事の率と返事の温かさ・決定 141）を計算して `agent_state` に残し、この回に測った反応を、
-その反応の日の基準値と比べる（`core/expectation`）。閉じる行ごとに、閉じる前に 1 回だけ自尊を期待との差で動かして残す
-（決定 153）。比べた差と自尊は、まだパジュのふるまい（気分、選び方）を変えない。
+その反応の日の基準値と比べる（`core/expectation`）。閉じる行ごとに 1 回だけ自尊を期待との差で動かし、行を閉じるのと
+同じ確定で残す（決定 153）。比べた差と自尊は、まだパジュのふるまい（気分、選び方）を変えない。
 ログは件数と割合だけで、会話の文は出さない。
 """
 
@@ -77,15 +77,21 @@ async def measure_gaps(
         return GapsResult(failed=1)
     moved: "list[float]" = []
 
-    async def compare(row, ni) -> bool:
-        """閉じる行を、その日の基準と比べ、自尊を動かして残す。行を閉じるどの枝でも、閉じる前に 1 回だけ呼ぶ（決定 153）。
-        失敗（外の障害）なら False：呼び手はその行を閉じずに、その回をやめる（閉じると自尊に数えられないまま残る）。"""
+    def said_at(row):
+        """声を出した時刻。行は会話が閉じてから書くので、「その日の前の日まで」はどれもこの日で切る。"""
+        fact = by_id.get(row.said_id)
+        return row.created_at if fact is None else fact.at
+
+    async def close(row, ni, write, **values) -> bool:
+        """行を、その日の基準と比べて自尊を動かし、`write` で閉じる。動いた自尊は閉じるのと同じ確定で残す（決定 153）。
+        行を閉じるどの枝も、ここを 1 回だけ通る。失敗（外の障害）なら False：行は開いたままで自尊も動かないので、
+        呼び手はその回をやめ、次の休むで数える。"""
         nonlocal esteem
         try:
-            base = await asyncio.to_thread(
-                functools.partial(store.expectation, row.created_at, days=days)
-            )
             fact = by_id.get(row.said_id)
+            base = await asyncio.to_thread(
+                functools.partial(store.expectation, said_at(row), days=days)
+            )
             # 声ごとの期待は、ループの外（別のスレッド）で作る（材料が多いと、イベントループを止めるため）
             got = (
                 None
@@ -96,44 +102,45 @@ async def measure_gaps(
                     )
                 )
             )
-            gaps.append(
-                ex.compare(
-                    kind=row.kind,
-                    ni=ni,
-                    base=base,
-                    expected=None if got is None else got[0],
-                    actual=None if got is None else got[1],
-                )
+            gap = ex.compare(
+                kind=row.kind,
+                ni=ni,
+                base=base,
+                expected=None if got is None else got[0],
+                actual=None if got is None else got[1],
             )
+            # 自尊を始める前の行（埋める道具が書いた過去の反応）では動かさない（過去を数え直さない）
+            # 期待は基準＋見込みの差（決定 152）。実際は基準と同じ数え方（`ex.terms`）
+            after, diff, state = esteem, None, None
             if fact is not None and got is not None and fact.at >= since:
-                # 自尊を始める前の行（埋める道具が書いた過去の反応）では動かさない（過去を数え直さない）
-                # 期待は基準＋見込みの差（決定 152）。実際は基準と同じ数え方（`ex.terms`）
-                exp = got[2]
-                esteem = ex.esteem_step(esteem, actual=got[1], expected=exp)
-                moved.append(got[1] - exp)
-                await asyncio.to_thread(
-                    _save_esteem, esteem
-                )  # 行ごとに残す（途中で止まっても失わない）
+                after, diff = (
+                    ex.esteem_step(esteem, actual=got[1], expected=got[2]),
+                    got[1] - got[2],
+                )
+                state = (ESTEEM_KEY, _esteem_value(after, since))
+            await asyncio.to_thread(functools.partial(write, row.said_id, **values, state=state))
         except Exception:  # noqa: BLE001  行を閉じずに、この回をやめる。今日の基準値は続ける
-            logger.warning("rest 反応をその日の期待の基準値と比べられなかった", exc_info=True)
+            logger.warning("rest 反応を期待と比べて閉じられなかった", exc_info=True)
             return False
+        esteem = after
+        gaps.append(gap)
+        if diff is not None:
+            moved.append(diff)
         return True
 
     for row in rows:
         if row.kind == ex.SATISFIED:
             # 満足は返事の中身が無いので、Jev に聞かずに閉じる。有無の差だけ比べる（決定 150）
-            if not await compare(row, None):
+            if not await close(row, None, store.set_short, num=0.0, den=0):
                 failed += 1
                 break
-            await asyncio.to_thread(store.set_short, row.said_id, num=0.0, den=0)
             closed += 1
             continue
-        num, den = await asyncio.to_thread(store.usual, row.created_at, days=days)
+        num, den = await asyncio.to_thread(store.usual, said_at(row), days=days)
         if den < least:
-            if not await compare(row, None):
+            if not await close(row, None, store.set_short, num=num, den=den):
                 failed += 1
                 break
-            await asyncio.to_thread(store.set_short, row.said_id, num=num, den=den)
             waiting += 1
             continue
         night = await jev_judges.judge_night_gap(
@@ -144,14 +151,15 @@ async def measure_gaps(
         ):  # 答えが無い（使えない、時間切れ、残高切れ）：残りも聞かず、どの行も閉じない
             failed += 1
             break
-        if not await compare(row, night.get("ni") if night else None):
-            failed += 1
-            break
         if not night:  # 答えたが 3 つそろわない：聞き直しても同じになりやすいので閉じる
-            await asyncio.to_thread(store.set_short, row.said_id, num=num, den=den)
+            if not await close(row, None, store.set_short, num=num, den=den):
+                failed += 1
+                break
             closed += 1
             continue
-        await asyncio.to_thread(store.set_night, row.said_id, num=num, den=den, night=night)
+        if not await close(row, night.get("ni"), store.set_night, num=num, den=den, night=night):
+            failed += 1
+            break
         measured += 1
     logger.info(
         "rest 期待との差：測った %d・1 行が足りない %d・そろわず閉じた %d・答えなし %d",
@@ -197,21 +205,14 @@ def _terms(fact, facts, *, fallback, days) -> "tuple[float, float, float] | None
 
 
 def _put_state(key: str, value) -> None:
-    import json
-    from datetime import datetime, timezone
-
     from ..db import get_db
+    from ..store.expectation_gaps import put_state
 
     db = get_db()
     with db.lock:
         conn = db.conn()
         with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO agent_state (state_key, value_json, updated_at) VALUES (%s, %s, %s)"
-                " ON CONFLICT (state_key) DO UPDATE SET value_json = EXCLUDED.value_json,"
-                " updated_at = EXCLUDED.updated_at",
-                (key, json.dumps(value), datetime.now(timezone.utc).isoformat()),
-            )
+            put_state(cur, key, value)
         conn.commit()
 
 
@@ -260,6 +261,14 @@ def _load_esteem_since():
     return value, since
 
 
+def _esteem_value(value: float, since) -> dict:
+    """`agent_state` に残す形。"""
+    return {
+        "value": round(float(value), 4),
+        "since": since if isinstance(since, str) else since.isoformat(),
+    }
+
+
 def _save_esteem(value: "float | None", *, since=None) -> None:
     """自尊（と数え始めた時刻）を `agent_state` に残す（マイグレーションは要らない）。`since` を渡さなければ、残してある
     時刻を引き継ぐ。None は消す（試験で始めに戻すため）。"""
@@ -293,10 +302,7 @@ def _save_esteem(value: "float | None", *, since=None) -> None:
             from datetime import datetime, timezone
 
             since = datetime.now(timezone.utc)
-    out: "dict[str, object]" = {"value": round(float(value), 4)}
-    if since is not None:
-        out["since"] = since if isinstance(since, str) else since.isoformat()
-    _put_state(ESTEEM_KEY, out)
+    _put_state(ESTEEM_KEY, _esteem_value(value, since))
 
 
 def _save_bands(bands: "dict[str, list]") -> None:

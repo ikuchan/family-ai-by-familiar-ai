@@ -36,6 +36,16 @@ def day_start(at: datetime) -> datetime:
     return at.astimezone(clock.local_tz()).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+def put_state(cur, key: str, value) -> None:
+    """`agent_state` の 1 行を書く（確定は呼び手。ほかの書き込みと 1 つの確定にするため）。"""
+    cur.execute(
+        "INSERT INTO agent_state (state_key, value_json, updated_at) VALUES (%s, %s, %s)"
+        " ON CONFLICT (state_key) DO UPDATE SET value_json = EXCLUDED.value_json,"
+        " updated_at = EXCLUDED.updated_at",
+        (key, json.dumps(value), clock.now_utc().isoformat()),
+    )
+
+
 def _get(row, key: str, i: int):
     return row[i] if isinstance(row, tuple) else row[key]
 
@@ -118,20 +128,21 @@ class ExpectationGapStore:
         """反応ごとの、期待を作る材料（古い順・決定 143〜148）。
 
         声の種類は声の元の記録から、問いかけかは声の文から決める（`core/expectation`）。相手は、声の元になった家族の言葉の
-        話し手（`actor` の面）で、家族の言葉への答えにしか残らない。
+        話し手（`actor` の面）で、家族の言葉への答えにしか残らない。時刻は声を出した時刻（行は会話が閉じたときにまとめて
+        書くので、行の時刻を使うと、同じ会話の声が 1 つの時刻に固まり、時間帯の区切りが偏る）。
         """
         from ..core.expectation import Fact, is_question, origin_of
         from ..person_memory_manager import AGENT_SELF_ID
 
         with self._conn.cursor() as cur:
             cur.execute(
-                "SELECT g.said_id, g.created_at, g.kind, o.content, p.direction, p.content, "
+                "SELECT g.said_id, COALESCE(o.timestamp, g.created_at) AS at, g.kind, o.content, p.direction, p.content, "
                 "g.predicted, g.unsatisfied, "
                 "(SELECT s.person_id FROM situated_memories s WHERE p.direction = '発話' "
                 "AND s.obs_id = p.id AND s.relation_key = 'actor' AND s.person_id <> %s "
                 "ORDER BY s.person_id LIMIT 1) "
                 "FROM expectation_gaps g LEFT JOIN observations o ON o.id = g.said_id "
-                "LEFT JOIN observations p ON p.id = o.parent_id ORDER BY g.created_at",
+                "LEFT JOIN observations p ON p.id = o.parent_id ORDER BY at",
                 (AGENT_SELF_ID,),
             )
             rows = cur.fetchall()
@@ -182,15 +193,35 @@ class ExpectationGapStore:
             for r in rows
         ]
 
-    def set_night(self, said_id: str, *, num: float, den: int, night: dict) -> None:
-        """夜の差と、見せた 1 行の分子と分母を書く。"""
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "UPDATE expectation_gaps SET usual_num = %s, usual_den = %s, night = %s::jsonb, "
-                "night_at = now() WHERE said_id = %s",
-                (num, den, json.dumps(night), said_id),
-            )
-        self._conn.commit()
+    def _close(self, sql: str, args: tuple, state: "tuple[str, object] | None") -> None:
+        """行を閉じ、`state`（`agent_state` の鍵と値・自尊）があれば同じ確定で残す。別々に確定すると、あいだで止まった
+        ときに、次の休むが同じ反応をもう一度自尊に数える（決定 153 は反応ごとに 1 回だけ）。"""
+        try:
+            with self._conn.cursor() as cur:
+                cur.execute(sql, args)
+                if state is not None:
+                    put_state(cur, *state)
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
+
+    def set_night(
+        self,
+        said_id: str,
+        *,
+        num: float,
+        den: int,
+        night: dict,
+        state: "tuple[str, object] | None" = None,
+    ) -> None:
+        """夜の差と、見せた 1 行の分子と分母を書いて閉じる。`state` は `_close`。"""
+        self._close(
+            "UPDATE expectation_gaps SET usual_num = %s, usual_den = %s, night = %s::jsonb, "
+            "night_at = now() WHERE said_id = %s",
+            (num, den, json.dumps(night), said_id),
+            state,
+        )
 
     def set_unsatisfied(self, said_id: str, unsatisfied: float) -> None:
         """あとから Y だけを書く（埋める道具・夜の値や測った時刻には触らない）。"""
@@ -201,15 +232,16 @@ class ExpectationGapStore:
             )
         self._conn.commit()
 
-    def set_short(self, said_id: str, *, num: float, den: int) -> None:
-        """測らずに閉じる（1 行が足りない、または Jev の答えがそろわない・夜の差は空のまま・もう読み直さない）。"""
-        with self._conn.cursor() as cur:
-            cur.execute(
-                "UPDATE expectation_gaps SET usual_num = %s, usual_den = %s, night_at = now() "
-                "WHERE said_id = %s",
-                (num, den, said_id),
-            )
-        self._conn.commit()
+    def set_short(
+        self, said_id: str, *, num: float, den: int, state: "tuple[str, object] | None" = None
+    ) -> None:
+        """測らずに閉じる（1 行が足りない、または Jev の答えがそろわない・夜の差は空のまま・もう読み直さない）。`state` は `_close`。"""
+        self._close(
+            "UPDATE expectation_gaps SET usual_num = %s, usual_den = %s, night_at = now() "
+            "WHERE said_id = %s",
+            (num, den, said_id),
+            state,
+        )
 
     def night_of(self, said_id: str) -> "tuple[dict, float, int] | None":
         """測った夜の差と、見せた 1 行の分子と分母。測っていない・測らずに閉じたなら None。"""

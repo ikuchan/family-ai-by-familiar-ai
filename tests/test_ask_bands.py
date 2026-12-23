@@ -330,3 +330,24 @@ def test_the_origin_rate_counts_satisfaction_as_going_well():
     facts += [_f(day - timedelta(days=2, minutes=i), kind="満足") for i in range(4)]
     facts += [_f(day - timedelta(days=3, minutes=i), kind="途切れ") for i in range(5)]
     assert ex.expected_presence(_f(day), facts) == 10 / 15
+
+
+def test_the_time_of_a_question_is_when_paju_said_it():
+    """記録は会話が閉じたときにまとめて書くので、区切りには声を出した時刻を使う（決定 147、148・出-eo 第 33 段）。"""
+    import uuid
+
+    from familiar_agent.db import get_db
+    from familiar_agent.store.expectation_gaps import ExpectationGapStore
+
+    conn = get_db().conn()
+    s = ExpectationGapStore(conn)
+    said = datetime(2001, 3, 4, 23, 58, tzinfo=JST) + timedelta(days=uuid.uuid4().int % 3000)
+    voice = str(uuid.uuid4())
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO observations (id, content, timestamp, direction) VALUES (%s,%s,%s,'発話')",
+            (voice, "自分が答えた：明日はどうする？", said),
+        )
+    conn.commit()
+    s.add(voice, kind="返事", state="文", judged=0.5, at=said + timedelta(minutes=5))
+    assert next(f.at for f in s.facts() if f.said_id == voice) == said
