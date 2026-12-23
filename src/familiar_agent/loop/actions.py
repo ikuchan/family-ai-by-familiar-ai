@@ -14,7 +14,7 @@ import re
 from datetime import datetime
 from typing import Any
 
-from ..core.completion_kind import is_spent
+from ..core.completion_kind import REPLACED_BY_REACTION, is_spent
 from ..core.tool_gate import PERSONAL_PREFIXES, personal_action
 from .arbiter import CONFIRM_QUERY
 
@@ -271,12 +271,14 @@ SCHEDULE_DAYS_MAX = 14  # カレンダー MCP の `days` の上限（`mcp/calend
 
 
 def _searches(req, *, arrived: bool) -> int:
-    """この求めの調べものの数（失敗は数えない）。`arrived` なら結果が届いたものだけ、でなければ飛んでいるものも数える。"""
+    """この求めの調べものの数（失敗と、言い直されて置き換えたものは数えない）。`arrived` なら結果が届いたものだけ、
+    でなければ飛んでいるものも数える。"""
     return sum(
         1
         for lk in req.lookups
         if _action_family(lk.action) == "search_deferred"
         and not lk.failed
+        and lk.result != REPLACED_BY_REACTION
         and (lk.result is not None or not arrived)
     )
 

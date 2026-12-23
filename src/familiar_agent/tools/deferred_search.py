@@ -143,8 +143,9 @@ class DeferredSearchTool:
         # 完了の渡し先（RH → 完了キュー）。繋がっていれば溜めずにここへ渡す。
         # 繋がっていなければ従来どおり `_pending` に溜めてポーリングで拾われる（排他）。
         self._completion_sink = None
-        # 投げた語ごとの意図の uuid（出-cc）。完了と一緒に返し、ループは uuid で器を引く。
-        self._intent_of: dict[str, str] = {}
+        # 走っている検索の意図の uuid と問い、返りを待つのをやめた意図の uuid（`drop`・出-eo 第 30 段）。
+        self._live: dict[str, str] = {}
+        self._dropped: set[str] = set()
         self._running: int = 0
         self._running_queries: set[str] = set()
         self._user_turn: bool = False
@@ -153,16 +154,18 @@ class DeferredSearchTool:
         """完了の渡し先を繋ぐ（引数は (query, result, *, failed)）。"""
         self._completion_sink = sink
 
-    def _deliver(self, query: str, result: str, *, failed: bool = False) -> bool:
+    def _deliver(
+        self, query: str, result: str, *, failed: bool = False, intent_id: str = ""
+    ) -> bool:
         """完了を渡し先へ。渡せたら True（溜めない＝二重配信を避ける）。
 
-        `failed` は**道具が使えなかった**（出-o）。結果ではないので、受け手は候補から外す。
+        `failed` は**道具が使えなかった**（出-o）。結果ではないので、受け手は候補から外す。`intent_id` は意図の uuid（出-cc）で、
+        完了と一緒に返す。返りを待つのをやめた検索の結果も渡す（ループの台帳が「遅れて届いた」と記録して捨てる）。
         """
         if self._completion_sink is None:
             return False
         try:
-            intent_id = self._intent_of.pop(query, None)
-            if intent_id is None:
+            if not intent_id:
                 self._completion_sink(query, result, failed=failed)
             else:  # 意図の uuid を持つときだけ渡す（出-cc）
                 self._completion_sink(query, result, failed=failed, intent_id=intent_id)
@@ -291,6 +294,12 @@ class DeferredSearchTool:
                     False,
                 )
 
+        intent_id = str(tool_input.get("_intent_id") or "")  # 検索の相手には渡さない
+        if intent_id in self._dropped:
+            # 上で比べているあいだに、返りを待つのをやめた。投げると、次の似た問いを「進行中」と断ってしまう
+            self._dropped.discard(intent_id)
+            return "もう待っていない調べものなので、投げなかった。", False
+
         source = str(tool_input.get("source", "brave"))
         if "source" not in tool_input and _DAY.search(str(tool_input.get("when", "") or "")):
             # 担い手を書かずに期間を書いた：日で絞れるのは Tavily だけ（出-ef・仮）。Brave と書いたなら Brave のまま絞らない。
@@ -311,9 +320,11 @@ class DeferredSearchTool:
         # Increment synchronously before task starts to prevent race conditions.
         self._running += 1
         self._running_queries.add(query)
-        if tool_input.get("_intent_id"):
-            self._intent_of[query] = str(tool_input["_intent_id"])  # 検索の相手には渡さない
-        task = asyncio.create_task(self._run(query, mcp_tool, source, user_initiated, period, told))
+        if intent_id:
+            self._live[intent_id] = query
+        task = asyncio.create_task(
+            self._run(query, mcp_tool, source, user_initiated, period, told, intent_id)
+        )
         asyncio.create_task(_cancel_after(task, _SEARCH_TIMEOUT_SEC))
         return (
             f"「{query}」を {source} でバックグラウンド検索中… 次のターンで結果をお知らせします。",
@@ -340,6 +351,18 @@ class DeferredSearchTool:
         )
         return f"\n\n[読んだページ] {url}\n{page}"
 
+    def drop(self, intent_ids: "list[str]") -> None:
+        """返りを待つのをやめる。似た問いを「進行中」と断らず、同時に走れる数も空ける（出-eo 第 30 段）。
+
+        検索そのものは止めずに終わらせ（長くて 30 秒）、返りはループの台帳が捨てる。止めると、道具の起動やつなぎ直しを待っていたとき、それごと止まる。
+        """
+        for intent_id in intent_ids:
+            self._dropped.add(intent_id)
+            query = self._live.pop(intent_id, None)
+            if query is not None:
+                self._running -= 1
+                self._running_queries.discard(query)
+
     async def _run(
         self,
         query: str,
@@ -348,6 +371,7 @@ class DeferredSearchTool:
         user_initiated: bool = False,
         period: "tuple[date, date] | None" = None,
         told: "tuple[date, date] | None" = None,
+        intent_id: str = "",
     ) -> None:
         logger.debug("deferred search _run started (query=%r mcp_tool=%r)", query, mcp_tool)
         try:
@@ -387,7 +411,7 @@ class DeferredSearchTool:
                 if checked is None:
                     _msg = f"「{query}」は関係のある結果が見つからなかった"
                     if (
-                        not self._deliver(query, _msg, failed=True)
+                        not self._deliver(query, _msg, failed=True, intent_id=intent_id)
                         and len(self._pending) < _MAX_PENDING
                     ):
                         self._pending.append(
@@ -408,7 +432,7 @@ class DeferredSearchTool:
                 logger.warning("deferred search 両方の道具が使えなかった（%s）", chars(r.text))
                 _msg = f"「{query}」は検索の道具が使えず失敗した"
                 if (
-                    not self._deliver(query, _msg, failed=True)
+                    not self._deliver(query, _msg, failed=True, intent_id=intent_id)
                     and len(self._pending) < _MAX_PENDING
                 ):
                     self._pending.append(
@@ -424,7 +448,10 @@ class DeferredSearchTool:
             logger.debug(
                 "deferred search _run completed (query=%r result_len=%d)", query, len(result)
             )
-            if not self._deliver(query, result) and len(self._pending) < _MAX_PENDING:
+            if (
+                not self._deliver(query, result, intent_id=intent_id)
+                and len(self._pending) < _MAX_PENDING
+            ):
                 self._pending.append(
                     {
                         "query": query,
@@ -438,7 +465,10 @@ class DeferredSearchTool:
                 "deferred search timed out after %ds (query=%s)", _SEARCH_TIMEOUT_SEC, chars(query)
             )
             _msg = f"検索がタイムアウトしました（{_SEARCH_TIMEOUT_SEC}秒）: {query}"
-            if not self._deliver(query, _msg, failed=True) and len(self._pending) < _MAX_PENDING:
+            if (
+                not self._deliver(query, _msg, failed=True, intent_id=intent_id)
+                and len(self._pending) < _MAX_PENDING
+            ):
                 self._pending.append(
                     {
                         "query": query,
@@ -455,7 +485,10 @@ class DeferredSearchTool:
                 "deferred search failed (query=%s): %s", chars(query), type(exc).__name__
             )
             _msg = f"「{query}」は検索の道具が使えず失敗した"
-            if not self._deliver(query, _msg, failed=True) and len(self._pending) < _MAX_PENDING:
+            if (
+                not self._deliver(query, _msg, failed=True, intent_id=intent_id)
+                and len(self._pending) < _MAX_PENDING
+            ):
                 self._pending.append(
                     {
                         "query": query,
@@ -465,8 +498,12 @@ class DeferredSearchTool:
                     }
                 )
         finally:
-            self._running -= 1
-            self._running_queries.discard(query)
+            if intent_id in self._dropped:
+                self._dropped.discard(intent_id)  # 数と問いは `drop` が外してある
+            else:
+                self._live.pop(intent_id, None)
+                self._running -= 1
+                self._running_queries.discard(query)
 
     # ── Context injection ─────────────────────────────────────────────
 

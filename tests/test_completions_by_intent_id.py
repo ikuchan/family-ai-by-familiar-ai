@@ -110,7 +110,9 @@ def test_every_clear_closes_the_ledger_first():
     for i, line in enumerate(lines):
         if "self._req.lookups.clear()" in line:
             window = "\n".join(lines[max(0, i - 4) : i])
-            assert "self._ledger.close_request(" in window, f"台帳を閉じずに器を消している：{i}"
+            assert "self._close_open_lookups(" in window, f"台帳を閉じずに器を消している：{i}"
+    # 台帳を直に閉じると、検索の道具に告げ忘れて、似た問いが断られる（出-eo 第 30 段）
+    assert src.count("self._ledger.close_request(") == 1
 
 
 def test_asking_the_same_words_again_is_not_dropped():

@@ -41,8 +41,6 @@ class DeferredFetchTool:
         self._pending: list[dict] = []
         # 完了の渡し先（RH → 完了キュー）。繋がっていれば溜めずに渡す（二重配信を避ける）。
         self._completion_sink = None
-        # 投げた語ごとの意図の uuid（出-cc）。完了と一緒に返し、ループは uuid で器を引く。
-        self._intent_of: dict[str, str] = {}
         self._running: int = 0
         self._user_turn: bool = False
 
@@ -107,9 +105,8 @@ class DeferredFetchTool:
 
         user_initiated = self._user_turn
         self._running += 1  # increment synchronously before task starts to prevent race
-        if tool_input.get("_intent_id"):
-            self._intent_of[url] = str(tool_input["_intent_id"])  # 取得の相手には渡さない
-        task = asyncio.create_task(self._run(url, user_initiated))
+        intent_id = str(tool_input.get("_intent_id") or "")  # 取得の相手には渡さない
+        task = asyncio.create_task(self._run(url, user_initiated, intent_id))
         asyncio.create_task(_cancel_after(task, _FETCH_TIMEOUT_SEC))
         return (
             f"「{url}」をバックグラウンドで取得中… 次のターンで内容をお知らせします。",
@@ -120,12 +117,12 @@ class DeferredFetchTool:
         """完了の渡し先を繋ぐ（引数は (url, result, *, failed)）。"""
         self._completion_sink = sink
 
-    def _deliver(self, url: str, result: str, *, failed: bool = False) -> bool:
+    def _deliver(self, url: str, result: str, *, failed: bool = False, intent_id: str = "") -> bool:
+        """完了を渡し先へ。`intent_id` は意図の uuid（出-cc）で、完了と一緒に返す（同じページを 2 度読んでも取り違えない）。"""
         if self._completion_sink is None:
             return False
         try:
-            intent_id = self._intent_of.pop(url, None)
-            if intent_id is None:
+            if not intent_id:
                 self._completion_sink(url, result, failed=failed)
             else:  # 意図の uuid を持つときだけ渡す（出-cc）
                 self._completion_sink(url, result, failed=failed, intent_id=intent_id)
@@ -134,14 +131,17 @@ class DeferredFetchTool:
             logger.warning("完了キューへ渡せなかったので溜める: %s", e)
             return False
 
-    async def _run(self, url: str, user_initiated: bool = False) -> None:
+    async def _run(self, url: str, user_initiated: bool = False, intent_id: str = "") -> None:
         try:
             r = await self._fetch_fn("fetch", {"url": url, "max_length": FETCH_ALL})
             if not r.ok:
                 # 取得の道具に代わりは無い。生の文はログにだけ（出-o）。
                 logger.warning("deferred fetch の道具が使えなかった（%s）", chars(r.text))
                 _msg = f"「{url}」は取得の道具が使えず失敗した"
-                if not self._deliver(url, _msg, failed=True) and len(self._pending) < _MAX_PENDING:
+                if (
+                    not self._deliver(url, _msg, failed=True, intent_id=intent_id)
+                    and len(self._pending) < _MAX_PENDING
+                ):
                     self._pending.append(
                         {"url": url, "result": _msg, "user_initiated": user_initiated}
                     )
@@ -154,14 +154,20 @@ class DeferredFetchTool:
                 seen,
                 len(result),
             )
-            if not self._deliver(url, result) and len(self._pending) < _MAX_PENDING:
+            if (
+                not self._deliver(url, result, intent_id=intent_id)
+                and len(self._pending) < _MAX_PENDING
+            ):
                 self._pending.append(
                     {"url": url, "result": result, "user_initiated": user_initiated}
                 )
         except asyncio.CancelledError:
             logger.warning("deferred fetch timed out after %ds", _FETCH_TIMEOUT_SEC)
             _msg = f"取得がタイムアウトしました（{_FETCH_TIMEOUT_SEC}秒）: {url}"
-            if not self._deliver(url, _msg, failed=True) and len(self._pending) < _MAX_PENDING:
+            if (
+                not self._deliver(url, _msg, failed=True, intent_id=intent_id)
+                and len(self._pending) < _MAX_PENDING
+            ):
                 self._pending.append(
                     {
                         "url": url,
@@ -174,7 +180,10 @@ class DeferredFetchTool:
         except Exception as exc:
             logger.warning("deferred fetch failed: %s", exc, exc_info=True)
             _msg = f"取得中にエラーが発生しました: {exc}"
-            if not self._deliver(url, _msg, failed=True) and len(self._pending) < _MAX_PENDING:
+            if (
+                not self._deliver(url, _msg, failed=True, intent_id=intent_id)
+                and len(self._pending) < _MAX_PENDING
+            ):
                 self._pending.append(
                     {
                         "url": url,

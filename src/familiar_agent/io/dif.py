@@ -547,6 +547,11 @@ class DIF:
         logger.debug("DIF lookup → %s", kind)
         return await tool.dispatch(params)
 
+    def drop_lookups(self, intent_ids: "list[str]") -> None:
+        """返りを待つのをやめた検索を、道具の中でも終わらせる（出-eo 第 30 段）。ページを読む道具は問いを比べないので触らない。"""
+        if self._search is not None:
+            self._search.drop(intent_ids)
+
     # ── MCP の道具 ────────────────────────────────────────────────────────
 
     async def call_tool(self, name: str, params: dict) -> tuple[str, bool]:

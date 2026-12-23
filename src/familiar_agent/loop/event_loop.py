@@ -49,7 +49,7 @@ from ..core import (
     unsaid,
 )
 from ..core.aio import spawn_outside, wait_within
-from ..core.completion_kind import is_spent
+from ..core.completion_kind import REPLACED_BY_REACTION, is_spent
 from ..core.drive_autonomy import PATROL_AXES, TALKING_AXES
 from ..core.reaction_cue import TIMEOUT_RECORDING, TIMEOUT_WORDS
 from ..core.silence_hold import Heard
@@ -249,8 +249,6 @@ GAP_REPLY_PROMPT = """\
 {query_line}"""
 #: 自分から話しかけた直後として、パジュ宛てでないと外した声を記録する長さ（秒・出-eh・2026-12-06 本人の決定）。
 AFTER_TALK_RECORD_SEC = 15.0
-#: 合間の反応で調べ直したとき、置き換えた調べものに付ける結果（環-bd 段 2）。
-REPLACED_BY_REACTION = "（言い直されたので、この調べものはやめて調べ直した）"
 #: 時間切れの道で、中身の無い返りを受けたときの器の文。結果ではない。
 RECEIVED_EMPTY = "（返りを受けた）"
 
@@ -1313,6 +1311,30 @@ class InformationProcessing:
         """語で1件を引く。同じ語を記憶でもネットでも調べていれば、先に投げたほう（本番の完了は uuid で引く）。"""
         return next((lk for lk in self._req.lookups if lk.query == query), None)
 
+    def _asked_before(self, query: str, *, net: bool) -> "Lookup | None":
+        """この求めで、同じ見出しをもう頼んだ器。言い直されて置き換えたものは調べていないので除く（出-eo 第 30 段）。"""
+        return next(
+            (
+                lk
+                for lk in self._req.lookups
+                if lk.query == query and lk.net == net and lk.result != REPLACED_BY_REACTION
+            ),
+            None,
+        )
+
+    def _close_open_lookups(self, lookups: "list[Lookup]", *, state: str) -> None:
+        """返りを待つのをやめた調べものを、台帳と検索の道具の両方で終わらせる（出-eo 第 30 段）。
+
+        台帳だけを閉じると、検索は道具の中で走り続け、似た問いを「進行中」と断るのに、その返りは捨てられていた。
+        """
+        dropped = [
+            lk.intent_id for lk in lookups if lk.net and self._ledger.get(lk.intent_id) is not None
+        ]
+        self._ledger.close_request(lookups, state=state)
+        dif = self.__dict__.get("_dif")
+        if dropped and dif is not None:
+            dif.drop_lookups(dropped)
+
     def _next_lookup_index(self) -> int:
         """この求めの中での通し番号。**器の数から決まる**（別の変数で数えない）。"""
         return len(self._req.lookups) + 1
@@ -1361,7 +1383,7 @@ class InformationProcessing:
         # 記憶を引いた語でも、ネットなら返るものが違うので止めない（出-eo 第 29 段）。ほかは見出しだけで比べる
         # （同じ道具に、調停と主LLM で違う名前が付いていることがある）。
         net = action == "search_deferred"
-        seen = next((lk for lk in self._req.lookups if lk.query == query and lk.net == net), None)
+        seen = self._asked_before(query, net=net)
         if seen is not None and seen.in_flight:
             # まだ返っていない。本物が届いた反復で答えるので、何も積まない（調べものの 2 回と同じ扱い）。ここで完了を
             # 積むと、済んだ扱いになって意図が閉じ、あとから届く本物の結果が捨てられる（出-eo 第 29 段）。
@@ -3170,7 +3192,7 @@ class InformationProcessing:
         )
         self._req.request_text = text[:500]
         self._req.live_version_id = None
-        self._ledger.close_request(self._req.lookups, state=_intents.CLOSED)
+        self._close_open_lookups(self._req.lookups, state=_intents.CLOSED)
         self._req.lookups.clear()
         self._req.iterations = 0
         self._req.iterations_capped = False
@@ -3501,9 +3523,7 @@ class InformationProcessing:
             if lk is not None and lk.in_flight:
                 lk.result = c.result or RECEIVED_EMPTY
         # 止めた調べものは、打ち切りと同じく打ち切ったものとして台帳に残す（下書きを集めたあとで閉じる）。
-        self._ledger.close_request(
-            [lk for lk in req.lookups if lk.in_flight], state=_intents.ABORTED
-        )
+        self._close_open_lookups([lk for lk in req.lookups if lk.in_flight], state=_intents.ABORTED)
         self._drop_work()
         memories = decision.memories if decision is not None else []
         # 声にならない求め（話しかけない情動・聞く相手が居ない）なら、書かせず検査もしない（`_speak` が独り言にする）。
@@ -3588,7 +3608,7 @@ class InformationProcessing:
         await self._to_state("request_closed")  # 打ち切った求めも閉じる（環-aw）
         self._req.live_version_id = None
         self._recall_exclude_id = None  # 想起から除く印も求めと一緒に外す（出-es）
-        self._ledger.close_request(self._req.lookups, state=_intents.ABORTED)
+        self._close_open_lookups(self._req.lookups, state=_intents.ABORTED)
         self._req.lookups.clear()
         self._req.cue = ""
         self._req.told_unsaid = []
@@ -4603,17 +4623,28 @@ class InformationProcessing:
             in_flight = [
                 lk for lk in self._req.lookups if lk.in_flight and lk.action in _WEB_LOOKUPS
             ]
-            if not query or not in_flight:
+            asked = query and self._asked_before(
+                _query_label("search_deferred", {"query": query}), net=True
+            )
+            arrived = _searches(self._req, arrived=True)
+            if not query or not in_flight or asked or arrived >= SEARCH_LIMIT:
+                # 新しい検索が出ないのに、飛んでいるものを捨てて「調べ直す」と言わない（出-eo 第 30 段）
                 logger.info(
-                    "event-loop 調べ直せない（問い %d 字・飛んでいる調べもの %d 件）ので、そのまま待つ",
+                    "event-loop 調べ直せない（問い %d 字・飛んでいる調べもの %d 件・もう頼んだ問い %s・届いた検索 %d 件）"
+                    "ので、そのまま待つ",
                     len(query),
                     len(in_flight),
+                    bool(asked),
+                    arrived,
                 )
                 return
-            # 置き換える調べものは器を残して閉じる（数と番号を保つ・上限を超えない）。返りは届いても捨てる（台帳から外れる）。
+            # 置き換える調べものは器と番号を残して閉じる。新しい問いがその席に入るので、結果を受け取る検索は 2 回までのまま。
+            # 返りは届いても捨てる（台帳から外れる）。
             for lk in in_flight:
                 lk.result = REPLACED_BY_REACTION
-            self._ledger.close_request(in_flight, state=_intents.CLOSED)
+            self._close_open_lookups(in_flight, state=_intents.CLOSED)
+            # 言い直されたのは前の答えと違うことなので、聞き直しと同じく記憶の答えで済まさず、必ず調べる（出-eo 第 30 段）
+            self._req.re_asked = True
             self._start_lookup(
                 self._req.utterance or self._req.cue, {"query": query}, action="search_deferred"
             )
@@ -8504,7 +8535,7 @@ class InformationProcessing:
             await self._to_state("request_closed")  # 頭は何もしていない、耳は聞く（環-aw）
             self._req.live_version_id = None
             self._recall_exclude_id = None  # 想起から除く印も求めと一緒に外す（出-es）
-            self._ledger.close_request(self._req.lookups, state=_intents.CLOSED)
+            self._close_open_lookups(self._req.lookups, state=_intents.CLOSED)
             self._req.lookups.clear()
             self._req.told_unsaid = []
             self._req.said_on_the_way = []
