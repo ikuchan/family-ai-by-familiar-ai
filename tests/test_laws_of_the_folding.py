@@ -9,6 +9,7 @@ law は `設計方針_REST内省_出来事を畳む` の §3c（同一の群、�
 from __future__ import annotations
 
 import itertools
+from datetime import datetime, timedelta
 import math
 
 import numpy as np
@@ -17,6 +18,7 @@ from hypothesis import strategies as st
 
 from familiar_agent.core import bundling as bd
 from familiar_agent.core import experience_links as xl
+from familiar_agent.store import clock
 
 LAWFUL = settings(max_examples=300, deadline=None, derandomize=True, database=None)
 DIM = 6
@@ -202,3 +204,68 @@ def test_one_cluster_keeps_one_link_and_the_next_pass_changes_nothing(case):
                     best = min(xl.closest_pair(lk.ids, vecs) for lk in before)
                     assert mine and xl.closest_pair(mine[0].ids, vecs) <= best
     assert _plan(days, after, vecs) == []
+
+
+def test_the_same_three_are_not_written_twice():
+    """同じ 3 件の経験繋がりが別の日（窓の外）にあれば、2 本目を書かない（§3e・同じつながりを 2 つ作らない）。"""
+    vecs = _vecs(np.vstack([np.eye(DIM)[:3], np.eye(DIM)[[0, 0, 0]]]))
+    days = {"2026-12-02": [frozenset(vecs)]}
+    [add] = _plan(days, {}, vecs)
+    held = {1: xl.Link("2026-11-01", frozenset(add.ids))}
+    assert _plan(days, held, vecs) == []
+
+
+#: 日ごとの塊の材料。辺の種類は設計の言葉のまま書く（コードの定数を写さない）。
+TZ = clock.local_tz()
+NAMES = [f"m{i:02d}" for i in range(12)]
+TRAVERSED = ("共起", "継起")
+
+
+def _day(d: int) -> str:
+    return f"2026-12-{d:02d}"
+
+
+@st.composite
+def written_edges(draw):
+    """3 日ぶんの辺。ほどく種類、起点を示すやりとり、たどらない種類を混ぜる。"""
+    out = []
+    kinds = [*sorted(TRAVERSED)] * 3 + [xl.KIND_EXCHANGE] * 2 + ["改訂"]
+    for _ in range(draw(st.integers(0, 14))):
+        kind = draw(st.sampled_from(kinds))
+        ids = draw(st.lists(st.sampled_from(NAMES), min_size=2, max_size=4, unique=True))
+        at = datetime(2026, 12, 1, tzinfo=TZ) + timedelta(
+            days=draw(st.integers(0, 2)), minutes=draw(st.integers(0, 1439))
+        )
+        roles = [xl.ROLE_ORIGIN] + ["返り"] * 3 if kind == xl.KIND_EXCHANGE else ["項"] * 4
+        out.append(xl.Edge(kind, at, tuple(zip(ids, roles))))
+    parents = draw(st.dictionaries(st.sampled_from(NAMES), st.sampled_from(NAMES), max_size=3))
+    # 親は起点で、起点は最終版でないので、親がさらに親を持つことは無い（本番でも 0 件・2026-12-23）
+    return out, {c: p for c, p in parents.items() if p not in parents}
+
+
+@LAWFUL
+@given(written_edges())
+def test_a_cluster_is_everything_joined_that_day_to_an_origin_of_that_day(made):
+    es, parents = made
+    got = xl.day_clusters(es, parents, TZ)
+    for d in (1, 2, 3):
+        today = [e for e in es if e.created_at.astimezone(TZ).date().isoformat() == _day(d)]
+        origins = {
+            i
+            for e in today
+            if e.kind == xl.KIND_EXCHANGE
+            for i, r in e.members
+            if r == xl.ROLE_ORIGIN
+        }
+        groups = [{i for i, _ in e.members} for e in today if e.kind in TRAVERSED]
+        net = set().union(*groups) if groups else set()
+        groups += [{c, p} for c, p in parents.items() if c in net]
+        # 重なる組を、重ならなくなるまで合わせる
+        while True:
+            pair = next(((a, b) for a, b in itertools.combinations(groups, 2) if a & b), None)
+            if pair is None:
+                break
+            groups = [g for g in groups if g is not pair[0] and g is not pair[1]]
+            groups.append(pair[0] | pair[1])
+        want = {frozenset(g) for g in groups if g & origins}
+        assert set(got.get(_day(d), [])) == want and len(got.get(_day(d), [])) == len(want)
