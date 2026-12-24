@@ -174,7 +174,7 @@ class Decision:
     result: "TurnResult"
     memories: "list[Recalled]"
     w_id_map: dict[str, str]
-    verdict_view: str  # 申告を当てる面（`OIF.feedback` の viewpoint）
+    verdict_view: "str | tuple[str, ...]"  # 申告を当てる面（`OIF.feedback` の viewpoint）
     recent_frame: str  # W の直近の枠（発話前の検査が「さっき何を言ったか」として見る）
     system: object
     effort: "str | None"
@@ -1715,7 +1715,7 @@ class InformationProcessing:
         capped: bool,
         memories: "list[Recalled]",
         w_id_map: dict[str, str],
-        verdict_view: str,
+        verdict_view: "str | tuple[str, ...]",
         recent_frame: str,
         max_tokens: int,
         retries: int = 0,
@@ -1765,7 +1765,7 @@ class InformationProcessing:
         capped: bool,
         memories: "list[Recalled]",
         w_id_map: dict[str, str],
-        verdict_view: str,
+        verdict_view: "str | tuple[str, ...]",
         recent_frame: str,
         max_tokens: int,
         retries: int,
@@ -2563,7 +2563,7 @@ class InformationProcessing:
         agent = self._agent
         cfg = MemoryConfig()
         query = str(tool_input.get("query") or self._req.cue or "")
-        viewpoint = self._speaker_id() or AGENT_SELF_ID
+        viewpoint = self._recall_faces()
         head = ""  # 何を広げたか。**返りだけを見て分かるようにする**（出-ah）
         weights = cfg.recall_weights(self._req.trigger_kind)
         k = cfg.recall_k
@@ -5768,7 +5768,7 @@ class InformationProcessing:
         reply: str,
         workspace_ctx: str,
         w_id_map: dict[str, str],
-        verdict_view: str,
+        verdict_view: "str | tuple[str, ...]",
         memories: "list | None" = None,
         spoken: bool = False,
         rows: "dict[str, str] | None" = None,
@@ -6456,6 +6456,26 @@ class InformationProcessing:
         if device is not None:
             return device[0]
         return self._agent._pmm.current_speaker_id
+
+    def _recall_faces(self) -> "str | tuple[str, ...]":
+        """想起がどの面を引くか。いまの話者の id。この求めでほかの人も話していれば、その人たちの id を後ろに並べる（記-ao）。
+
+        2 人で相談しているとき、もう 1 人とだけ話した記憶も候補に入れるため。いまの話者が分からない求めと、端末の求めは
+        1 つの面だけを引く。誰か分からない人は足さない。
+        """
+        main = self._speaker_id()
+        if not main or self._req_device():
+            return main or AGENT_SELF_ID
+        now = self._current_speaker_name()
+        found: "list[str | None]" = []
+        try:
+            for n in dict.fromkeys(self._personal_speakers()):
+                if n and n != now:
+                    found.append(self._agent._pmm.find_person_id_by_name(n))
+        except Exception:  # noqa: BLE001 — 引けなければ、いまの話者の面だけで思い出す（答えは落とさない）
+            logger.warning("event-loop 話したほかの人の面を引けなかった", exc_info=True)
+        faces = tuple(dict.fromkeys((main, *(p for p in found if p))))
+        return faces if len(faces) > 1 else main
 
     async def _ear(self) -> str:
         """耳の入口のいまの状態（`設計方針_パジュの状態` §3.1）。持ち主はタイマーと音楽で、`agent.mic_gate_reason` が

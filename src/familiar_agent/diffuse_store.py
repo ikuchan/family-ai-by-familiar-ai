@@ -64,16 +64,16 @@ def order_ids_by_stalest_rows(
     return sorted(ids, key=key)
 
 
-def order_ids_by_stalest(conn, ids: "list[str]", person_id: str) -> "list[str]":
-    """`situated_memories` からその人の面の `last_recalled_at` を引いて、思い出していない順に並べる。"""
+def order_ids_by_stalest(conn, ids: "list[str]", people: "list[str]") -> "list[str]":
+    """`situated_memories` からその人たちの面の `last_recalled_at`（いちばん新しいもの）を引いて、思い出していない順に並べる。"""
     ids = [str(i) for i in ids if i]
     if not ids:
         return []
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT obs_id, last_recalled_at FROM situated_memories "
-            "WHERE person_id = %s AND obs_id = ANY(%s)",
-            (person_id, ids),
+            "SELECT obs_id, MAX(last_recalled_at) FROM situated_memories "
+            "WHERE person_id = ANY(%s) AND obs_id = ANY(%s) GROUP BY obs_id",
+            (people, ids),
         )
         rows = {str(r[0]): r[1] for r in cur.fetchall()}
     return order_ids_by_stalest_rows(ids, rows)

@@ -18,9 +18,9 @@ from familiar_agent.store.context import StoreContext
 
 
 def test_context_carries_only_what_layers_share() -> None:
-    """共有するものが4つに絞られている（増やすときは意図的に）。"""
+    """共有するものが 5 つに絞られている（増やすときは意図的に）。`others` は想起が引く面の残り（記-ao）。"""
     fields = set(StoreContext.__dataclass_fields__)
-    assert fields == {"db", "lock", "person_id", "embedder"}, fields
+    assert fields == {"db", "lock", "person_id", "embedder", "others"}, fields
 
 
 def test_context_provides_a_connection() -> None:

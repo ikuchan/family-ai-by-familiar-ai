@@ -54,7 +54,7 @@ def test_by_emotion_searches_the_nearest_in_that_space():
     assert "emotion_vec" in src
     assert "<->" in src  # pgvector の L2 距離
     assert "not_hidden(" in src and "{live}" in src  # 死んだ記録は候補にしない（段 2）
-    assert "s.person_id = %s" in src  # 視点スコープは他軸と揃える
+    assert "s.person_id {self._ctx.is_face()}" in src  # 視点スコープは他軸と揃える
 
 
 def test_by_emotion_returns_the_same_columns_as_the_other_axes():

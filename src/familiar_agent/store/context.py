@@ -1,7 +1,7 @@
 """層が共有する文脈。
 
 各層（観測・situated・キュー・撤去予定の意味層）は、宿主の名前空間を覗かずに、
-ここから接続とロックと person と埋め込み器を受け取る。共有するものをこの4つに
+ここから接続とロックと person と埋め込み器と、想起で一緒に引く人を受け取る。共有するものをこの 5 つに
 絞ってあるのは、層の間で何が共通なのかを一目で読めるようにするためである。
 増やすときは意図的に増やす。
 
@@ -45,11 +45,22 @@ class StoreContext:
     lock: "threading.RLock"
     person_id: str
     embedder: Any
+    # いまの話者のほかに、この求めで話した人（記-ao）。想起は全員の面を引く。1 人なら空。
+    others: "tuple[str, ...]" = ()
 
     @property
     def viewpoint(self) -> str:
         """想起がどの面を通って引くか（`viewpoint_of` の規則）。"""
         return viewpoint_of(self.person_id)
+
+    @property
+    def faces(self) -> "str | list[str]":
+        """想起が引く面。1 人なら `viewpoint` のまま、何人かで話しているなら全員（記-ao）。"""
+        return [self.viewpoint, *self.others] if self.others else self.viewpoint
+
+    def is_face(self, param: str = "%s") -> str:
+        """`person_id` を `faces` で絞る SQL の右辺。1 人のときは等号のままにし、問い合わせの計画を変えない。"""
+        return f"= ANY({param})" if self.others else f"= {param}"
 
     def conn(self) -> Any:
         """現在の接続を返す。
@@ -65,4 +76,4 @@ class StoreContext:
 
     def for_person(self, person_id: str) -> "StoreContext":
         """person だけ差し替えた文脈。接続とロックと埋め込み器は共有する。"""
-        return replace(self, person_id=person_id)
+        return replace(self, person_id=person_id, others=())

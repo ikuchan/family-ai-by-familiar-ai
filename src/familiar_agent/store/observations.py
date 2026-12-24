@@ -86,7 +86,7 @@ class ObservationStore:
         # 自分が出した検索が自分自身を拾わないようにする（id で狭く除外する）。
         exclude_clause = "AND NOT (o.id = ANY(%s))" if exclude_ids else ""
         # situated を引くのは**視点**（`default` は視点でないので `__self__` へ寄る）。
-        params: list = [query_vector_sql, self._ctx.viewpoint]
+        params: list = [query_vector_sql, self._ctx.faces]
         if exclude_ids:
             params.append(list(exclude_ids))
         params += [query_vector_sql, n]
@@ -114,7 +114,7 @@ class ObservationStore:
                            1 - (s.vector <=> %s::vector) AS score
                     FROM situated_memories s
                     JOIN observations o ON o.id = s.obs_id
-                    WHERE s.person_id = %s
+                    WHERE s.person_id {self._ctx.is_face()}
                       AND {live}
                       {exclude_clause}
                     ORDER BY s.vector <=> %s::vector
@@ -146,7 +146,7 @@ class ObservationStore:
         live = not_hidden("o")
         like = " OR ".join(["COALESCE(s.content, o.content) LIKE %s"] * len(words))
         exclude_clause = "AND NOT (o.id = ANY(%s))" if exclude_ids else ""
-        params: list = [self._ctx.viewpoint, *[f"%{w}%" for w in words]]
+        params: list = [self._ctx.faces, *[f"%{w}%" for w in words]]
         if exclude_ids:
             params.append(list(exclude_ids))
         params.append(n)
@@ -166,7 +166,7 @@ class ObservationStore:
                            0.0 AS score
                     FROM situated_memories s
                     JOIN observations o ON o.id = s.obs_id
-                    WHERE s.person_id = %s
+                    WHERE s.person_id {self._ctx.is_face()}
                       AND {live}
                       AND ({like})
                       {exclude_clause}
@@ -189,7 +189,7 @@ class ObservationStore:
         live = not_hidden("o")
         if not words:
             filters = ""
-            params: list = [self._ctx.viewpoint]
+            params: list = [self._ctx.faces]
         else:
             filters = ", " + ", ".join(
                 [
@@ -197,7 +197,7 @@ class ObservationStore:
                     for i in range(len(words))
                 ]
             )
-            params = [*[f"%{w}%" for w in words], self._ctx.viewpoint]
+            params = [*[f"%{w}%" for w in words], self._ctx.faces]
         with self._ctx.lock:
             conn = self._ctx.conn()
             with conn.cursor() as cur:
@@ -206,7 +206,7 @@ class ObservationStore:
                     SELECT COUNT(*) AS total{filters}
                     FROM situated_memories s
                     JOIN observations o ON o.id = s.obs_id
-                    WHERE s.person_id = %s
+                    WHERE s.person_id {self._ctx.is_face()}
                       AND {live}
                     """,
                     params,
@@ -251,7 +251,7 @@ class ObservationStore:
                      o.emotion_p, o.emotion_pn, o.emotion_a, o.emotion_dom"""
 
         def _one(key: str, cmp: str, order: str) -> tuple[str, list]:
-            params: list = [self._ctx.viewpoint]
+            params: list = [self._ctx.faces]
             if exclude_ids:
                 params.append(list(exclude_ids))
             params += [reference_epoch, n]
@@ -259,7 +259,7 @@ class ObservationStore:
                 SELECT {columns}
                 FROM situated_memories s
                 JOIN observations o ON o.id = s.obs_id
-                WHERE s.person_id = %s
+                WHERE s.person_id {self._ctx.is_face()}
                   AND {live}
                   AND {key} IS NOT NULL
                   {exclude_clause}
@@ -311,14 +311,14 @@ class ObservationStore:
                    o.emotion_p, o.emotion_pn, o.emotion_a, o.emotion_dom
             FROM situated_memories s
             JOIN observations o ON o.id = s.obs_id
-            WHERE s.person_id = %s
+            WHERE s.person_id {self._ctx.is_face()}
               AND {not_hidden("o")}
               AND o.id = ANY(%s)
         """
         with self._ctx.lock:
             conn = self._ctx.conn()
             with conn.cursor() as cur:
-                cur.execute(sql, [self._ctx.viewpoint, list(ids)])
+                cur.execute(sql, [self._ctx.faces, list(ids)])
                 return [dict(r) for r in cur.fetchall()]
 
     def by_emotion(
@@ -344,7 +344,7 @@ class ObservationStore:
         live = not_hidden("o")
         exclude_clause = "AND NOT (o.id = ANY(%s))" if exclude_ids else ""
         # 並べ替えの式を SELECT へ出した（畳み込みのため）ので、気分ベクトルが先頭に来る。
-        params: list = [mood_vector_sql, self._ctx.viewpoint]
+        params: list = [mood_vector_sql, self._ctx.faces]
         if exclude_ids:
             params.append(list(exclude_ids))
         params.append(n)
@@ -367,7 +367,7 @@ class ObservationStore:
                            o.emotion_vec <-> %s::vector AS _d
                     FROM situated_memories s
                     JOIN observations o ON o.id = s.obs_id
-                    WHERE s.person_id = %s
+                    WHERE s.person_id {self._ctx.is_face()}
                       AND {live}
                       AND o.emotion_vec IS NOT NULL
                       {exclude_clause}
@@ -487,16 +487,17 @@ class ObservationStore:
         self,
         query_vector_sql: str,
         obs_ids: list[str],
-        person_id: str,
+        person_id: "str | list[str]",
     ) -> dict[str, float]:
         """指定 obs_id 群について、person_id 視点の situated コサインを返す（[D-在席相関]）。
 
         顔ぶれ相関 p の素点用。ベクトルの作り方（視点合成・平均中心化）は呼び出し側の
         責任で、層は受け取った表現で `situated_memories` を person_id 絞りで引くだけ。
-        該当 situated 行が無い obs_id は結果に含めない（呼び出し側で 0 相当に畳む）。
+        何人かの id を渡すと、いちばん近い面で代表させる（記-ao）。該当 situated 行が無い obs_id は結果に含めない（呼び出し側で 0 相当に畳む）。
         """
         if not obs_ids:
             return {}
+        faces = [person_id] if isinstance(person_id, str) else person_id
         try:
             with self._ctx.lock:
                 conn = self._ctx.conn()
@@ -507,10 +508,10 @@ class ObservationStore:
                     cur.execute(
                         "SELECT s.obs_id, MAX(1 - (s.vector <=> %s::vector)) AS c "
                         "FROM situated_memories s JOIN observations o ON o.id = s.obs_id "
-                        f"WHERE s.person_id = %s AND {not_hidden('o')} "
+                        f"WHERE s.person_id = ANY(%s) AND {not_hidden('o')} "
                         "  AND s.obs_id = ANY(%s) "
                         "GROUP BY s.obs_id",
-                        (query_vector_sql, person_id, list(obs_ids)),
+                        (query_vector_sql, faces, list(obs_ids)),
                     )
                     return {row["obs_id"]: float(row["c"]) for row in cur.fetchall()}
         except Exception as e:  # noqa: BLE001
@@ -542,7 +543,7 @@ class ObservationStore:
                 JOIN observations o ON o.id = r.obs_id
                 WHERE {live}
                   AND EXISTS (SELECT 1 FROM situated_memories s0
-                              WHERE s0.obs_id = o.id AND s0.person_id = %(vp)s)
+                              WHERE s0.obs_id = o.id AND s0.person_id {self._ctx.is_face("%(vp)s")})
                   {exclude_clause}
                 ORDER BY r.vector <=> %(rq)s::vector
                 LIMIT %(n)s
@@ -576,7 +577,7 @@ class ObservationStore:
                 JOIN observations o ON o.id = k.obs_id
                 WHERE {live}
                   AND EXISTS (SELECT 1 FROM situated_memories s0
-                              WHERE s0.obs_id = o.id AND s0.person_id = %(vp)s)
+                              WHERE s0.obs_id = o.id AND s0.person_id {self._ctx.is_face("%(vp)s")})
                   {exclude_clause}
                 GROUP BY k.obs_id
                 ORDER BY score DESC
@@ -604,7 +605,8 @@ class ObservationStore:
         params = {
             "rq": ruri_query_sql,
             "bq": bge_query_sql,
-            "vp": self._ctx.viewpoint,
+            "vp": self._ctx.faces,
+            "main": self._ctx.viewpoint,
             "n": n,
             "ex": list(exclude_ids or []),
         }
@@ -624,8 +626,8 @@ class ObservationStore:
                    c.score
             FROM cand c
             JOIN observations o ON o.id = c.obs_id
-            JOIN situated_memories s ON s.obs_id = o.id AND s.person_id = %(vp)s
-            ORDER BY o.id, s.vector <=> %(bq)s::vector
+            JOIN situated_memories s ON s.obs_id = o.id AND s.person_id {self._ctx.is_face("%(vp)s")}
+            ORDER BY o.id, s.vector <=> %(bq)s::vector, s.person_id <> %(main)s
             """,
             params,
         )
@@ -1021,8 +1023,8 @@ class ObservationStore:
             with conn.cursor() as cur:
                 cur.execute(
                     "UPDATE situated_memories SET last_recalled_at = now() "
-                    "WHERE person_id = %s AND obs_id = ANY(%s)",
-                    (self._ctx.viewpoint, ids),
+                    f"WHERE person_id {self._ctx.is_face()} AND obs_id = ANY(%s)",
+                    (self._ctx.faces, ids),
                 )
                 n = cur.rowcount
             conn.commit()
@@ -1055,17 +1057,17 @@ class ObservationStore:
                 # 申告が動かすのは根づきの n だけ（記-a-ろ-い・2026-09-14）。思い出した時
                 # （`last_recalled_at`）は想起の側（`touch_recalled`）が W に載った時点で記す。
                 # 更新するのは面（044）。いま引いている person の面だけを動かす。
-                pid = self._ctx.viewpoint
+                pid = self._ctx.faces
                 if up:
                     cur.execute(
                         "UPDATE situated_memories SET groundedness_n = groundedness_n + 1 "
-                        "WHERE person_id = %s AND obs_id = ANY(%s)",
+                        f"WHERE person_id {self._ctx.is_face()} AND obs_id = ANY(%s)",
                         (pid, up),
                     )
                 if down:
                     cur.execute(
                         "UPDATE situated_memories SET groundedness_n = groundedness_n - 1 "
-                        "WHERE person_id = %s AND obs_id = ANY(%s)",
+                        f"WHERE person_id {self._ctx.is_face()} AND obs_id = ANY(%s)",
                         (pid, down),
                     )
                 # 参照された時（062・記-a-ろ-ろ）。important と referred が「使った」。
@@ -1074,7 +1076,7 @@ class ObservationStore:
                 if referred:
                     cur.execute(
                         "UPDATE situated_memories SET last_referred_at = now() "
-                        "WHERE person_id = %s AND obs_id = ANY(%s)",
+                        f"WHERE person_id {self._ctx.is_face()} AND obs_id = ANY(%s)",
                         (pid, referred),
                     )
             conn.commit()

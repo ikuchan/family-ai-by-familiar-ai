@@ -80,7 +80,7 @@ def test_time_axis_skips_dead_records_and_keeps_the_perspective_scope():
     src = inspect.getsource(ObservationStore.by_time)
     # 畳む印は関係にある（段 2）。述語は `not_hidden` が1箇所で組む。
     assert "not_hidden(" in src and "{live}" in src
-    assert "s.person_id = %s" in src
+    assert "s.person_id {self._ctx.is_face()}" in src
 
 
 def test_the_half_life_cannot_be_extended_by_use():

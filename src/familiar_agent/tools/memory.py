@@ -130,6 +130,15 @@ class _ScoreParts:
     r_ruri: float | None = None
 
 
+def _once_each(rows: "list[dict]", main: str) -> "list[dict]":
+    """同じ記録の行を 1 行だけにする。場所はいちばん上の行のもの、中身は `main` の面があればそれ。"""
+    best: "dict[str, dict]" = {}
+    for r in rows:
+        if r["id"] not in best or (r["person_id"] == main != best[r["id"]]["person_id"]):
+            best[r["id"]] = r  # 書き直しても、並びの場所は最初のまま
+    return list(best.values())
+
+
 def _nearest_first(*axes: "list[dict]", n: int) -> "list[dict]":
     """いくつかの軸の行を、記録ごとにいちばん近い `score` で 1 本に並べ、上位 `n` 件を返す（記-ad）。"""
     best: dict[str, tuple[float, dict]] = {}
@@ -437,6 +446,9 @@ def _seat_open_records(results: list[dict], *, open_ids: set, n: int) -> list[di
 class ObservationMemory:
     """PostgreSQL-backed memory store scoped to one person_id."""
 
+    # いまの話者のほかに、同じ求めで話した人（`with_others`・記-ao）。
+    _others: "tuple[str, ...]" = ()
+
     _embedder: "_EmbeddingModel" = (
         _EmbeddingModel()
     )  # class-level default; tests can patch via __class__
@@ -476,6 +488,7 @@ class ObservationMemory:
             lock=self._db_lock,
             person_id=self._person_id,
             embedder=self._embedder,
+            others=self._others,
         )
         self._situated = SituatedVectors(self._ctx)
         # Ruri は記録の層だけが使うので、層が共有する文脈には入れず、記録の層へ直接渡す（記-y）。
@@ -781,6 +794,13 @@ class ObservationMemory:
         obj._build_layers()
         return obj
 
+    def with_others(self, others: "Sequence[str]") -> "ObservationMemory":
+        """この人の面に、同じ求めで話したほかの人の面も合わせて引く記憶（記-ao）。書き込みの持ち主は変わらない。"""
+        obj = self.for_person(self._person_id)
+        obj._others = tuple(others)
+        obj._build_layers()
+        return obj
+
     # ── Perspective vector ─────────────────────────────────────────────────
 
     # ── Event / job queue ──────────────────────────────────────────────────
@@ -961,7 +981,7 @@ class ObservationMemory:
             from ..person_memory_manager import AGENT_SELF_ID, DEFAULT_PERSON_ID
 
             seed_ids = [r["memory_id"] for r in results]
-            exclude = {AGENT_SELF_ID, DEFAULT_PERSON_ID, self._person_id}
+            exclude = {AGENT_SELF_ID, DEFAULT_PERSON_ID, self._person_id, *self._others}
             # 共通の記憶は「その場に居合わせた人たち」で引く。現話者も顔ぶれである。
             # パジュ自身と既定の置き場は人ではないので外す。
             present_ids = [
@@ -1011,7 +1031,7 @@ class ObservationMemory:
                         if seed_vec is not None
                         else cands
                     )
-                    stale = order_ids_by_stalest(conn, cands, self._person_id)
+                    stale = order_ids_by_stalest(conn, cands, [self._person_id, *self._others])
                     tagged = interleave_orders_tagged(far, stale, max_add=cap, far_share=_far_share)
                     note_orders(tagged)
                     return [i for i, _t in tagged]
@@ -1104,7 +1124,19 @@ class ObservationMemory:
             # 渡らないので、トークン量とは無関係に広く取れる（`課題5_パラメータ仮案` §93）。
             # 床（min_score）の有無で N を変えない。床は採点後に効く別の決定である。
             fetch_n = _cfg.recall_primary_n
-            speaker_rows = self._observations.by_vector(q_sql, fetch_n, exclude_ids=exclude_ids)
+            # 何人かの面を引くとき（記-ao）、2 人ともに関わる記録は面の数だけ返る。軸ごとに、いちばん上の 1 行だけを
+            # 残す（残さないと、その記録だけ順位の加点が人数ぶん付く）。件数が減らないよう、人数ぶん多く引いて N 件に切る。
+            _others = self._others
+            axis_n = fetch_n * (1 + len(_others))
+
+            def _axis(rows: "list[dict]") -> "list[dict]":
+                if not _others:
+                    return rows
+                return _once_each(rows, viewpoint_of(self._person_id))[:fetch_n]
+
+            speaker_rows = _axis(
+                self._observations.by_vector(q_sql, axis_n, exclude_ids=exclude_ids)
+            )
 
             # 候補の obs_id → 行（列は obs レベルなのでどの視点由来でも同じ）。
             row_by_id: dict[str, dict] = {r["id"]: r for r in speaker_rows}
@@ -1129,10 +1161,8 @@ class ObservationMemory:
             # 幅の指定があるときは、書かれた時刻と使った時刻の両方で探す。
             ref_epoch = time_ref if time_ref is not None else datetime.now(timezone.utc).timestamp()
             if _cfg.recall_w_t > 0.0:
-                time_rows = self._observations.by_time(
-                    ref_epoch,
-                    fetch_n,
-                    exclude_ids=exclude_ids,
+                time_rows = _axis(
+                    self._observations.by_time(ref_epoch, axis_n, exclude_ids=exclude_ids)
                 )
                 _mark(time_rows)
                 for r in time_rows:
@@ -1156,10 +1186,8 @@ class ObservationMemory:
                 # クエリのベクトルは人に依らない（045）ので一度だけ作る。
                 sit_q_sql = vec_to_sql(_situated_vector(q_vec, mu).tolist())
                 for q in present_others:
-                    other_rows = self._observations.by_vector(
-                        sit_q_sql,
-                        fetch_n,
-                        exclude_ids=exclude_ids,
+                    other_rows = _axis(
+                        self._observations.by_vector(sit_q_sql, axis_n, exclude_ids=exclude_ids)
                     )
                     _mark(other_rows)  # 顔ぶれの人ごとに 1 本の軸として数える
                     for r in other_rows:
@@ -1169,7 +1197,7 @@ class ObservationMemory:
                 if extra:
                     cos_by_id.update(
                         self._observations.situated_cosines(
-                            q_sql, extra, viewpoint_of(self._person_id)
+                            q_sql, extra, [viewpoint_of(self._person_id), *self._others]
                         )
                     )
 
@@ -1179,8 +1207,8 @@ class ObservationMemory:
                 from ..emotion_pad import pad_to_search_vector
 
                 mood_vec = "[" + ",".join(f"{v:.6f}" for v in pad_to_search_vector(mood_pad)) + "]"
-                emotion_rows = self._observations.by_emotion(
-                    mood_vec, fetch_n, exclude_ids=exclude_ids
+                emotion_rows = _axis(
+                    self._observations.by_emotion(mood_vec, axis_n, exclude_ids=exclude_ids)
                 )
                 _mark(emotion_rows)
                 for r in emotion_rows:
@@ -1194,7 +1222,9 @@ class ObservationMemory:
                 _counts, _total = self._observations.word_counts(raw_words)
                 words = drop_common(raw_words, _counts, _total)
                 if words:
-                    word_rows = self._observations.by_words(words, fetch_n, exclude_ids=exclude_ids)
+                    word_rows = _axis(
+                        self._observations.by_words(words, axis_n, exclude_ids=exclude_ids)
+                    )
                     _mark(word_rows)
                     for r in word_rows:
                         row_by_id.setdefault(r["id"], r)
@@ -1233,7 +1263,7 @@ class ObservationMemory:
             if missing:
                 cos_by_id.update(
                     self._observations.situated_cosines(
-                        q_sql, missing, viewpoint_of(self._person_id)
+                        q_sql, missing, [viewpoint_of(self._person_id), *self._others]
                     )
                 )
 

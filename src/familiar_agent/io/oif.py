@@ -129,7 +129,8 @@ class View:
     # **誰の面から引くか。** `situated_memories` は人ごとで、想起は話者の面を通る。
     # 空なら口が持つ記憶のまま（基底＝視点は `__self__` に寄る）。docstring が「読むときの
     # 視点」と名乗っていたのに、この欄が無かった（環-e-い・2026-09-11）。
-    viewpoint: str = ""
+    # 何人かで話している求めでは、話した人の id の並び（先頭がいまの話者・記-ao）。全員の面から引く。
+    viewpoint: "str | tuple[str, ...]" = ""
     k: int = 7  # W へ載せる上限（課題5 の確定値）
     floor: float = 0.05  # 合成スコアの床
     weights: "RecallWeights | None" = None  # 5軸の重み（trigger 別）
@@ -227,10 +228,12 @@ class OIF:
 
         return me_name(self._names() if self._names is not None else ())
 
-    def _through(self, viewpoint: str):
+    def _through(self, viewpoint: "str | tuple[str, ...]"):
         """その視点で引く記憶を返す。視点が無ければ既定の記憶のまま。"""
         if not viewpoint or self._for_person is None:
             return self._memory
+        if isinstance(viewpoint, tuple):
+            return self._for_person(viewpoint[0]).with_others(viewpoint[1:])
         return self._for_person(viewpoint)
 
     async def write(
@@ -660,7 +663,9 @@ class OIF:
         logger.debug("OIF supersede ← %s→%s → %s", old_id, new_id, got)
         return got
 
-    def feedback(self, verdicts: dict[str, Verdict], *, viewpoint: str = "") -> int:
+    def feedback(
+        self, verdicts: dict[str, Verdict], *, viewpoint: "str | tuple[str, ...]" = ""
+    ) -> int:
         """使った記憶の申告を反映する。触れた件数を返す。
 
         `viewpoint` は想起に使った面（`View.viewpoint` と同じ）。`situated_memories` は人ごとなので、

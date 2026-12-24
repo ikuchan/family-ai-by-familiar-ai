@@ -898,7 +898,9 @@ def _lines(
     return "\n".join(out)
 
 
-def describe_basis(cfg, *, viewpoint: str, time_ref: "float | None", memories: "list") -> str:
+def describe_basis(
+    cfg, *, viewpoint: "str | tuple[str, ...]", time_ref: "float | None", memories: "list"
+) -> str:
     """この想起の引き方を 1 行で（出-ah・2026-09-21）。
 
     W に「7 件・いま基準・直近 5 分・いまの相手の面」と書いておかないと、主LLM は足りないことに
@@ -912,6 +914,8 @@ def describe_basis(cfg, *, viewpoint: str, time_ref: "float | None", memories: "
     出さない（無い数を 0 と書いても手がかりにならない）。
     """
     face = "いまの相手の面" if viewpoint and viewpoint != "__self__" else "共通の面"
+    if isinstance(viewpoint, tuple):
+        face = "話した人たちの面"
     when = "いま基準" if time_ref is None else "時期を移して"
     minutes = int(cfg.recent_exchanges_max_sec // 60)
     associated = sum(1 for m in memories if getattr(m, "by_association", False))
@@ -924,7 +928,7 @@ async def recall(
     oif,
     cue: str,
     *,
-    viewpoint: str = "",
+    viewpoint: "str | tuple[str, ...]" = "",
     weights,
     req: Request,
     time_ref: "float | None" = None,
@@ -1012,7 +1016,7 @@ async def recall(
 
 
 def apply_memory_verdicts(
-    oif, viewpoint: str, raw, w_id_map: "dict[str, str]", *, origin: str = ""
+    oif, viewpoint: "str | tuple[str, ...]", raw, w_id_map: "dict[str, str]", *, origin: str = ""
 ) -> None:
     """申告された「想起した記憶の扱い」を反映する（課題5 E節 段2）。
 
