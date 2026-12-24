@@ -6458,19 +6458,23 @@ class InformationProcessing:
         return self._agent._pmm.current_speaker_id
 
     def _recall_faces(self) -> "str | tuple[str, ...]":
-        """想起がどの面を引くか。いまの話者の id。この求めでほかの人も話していれば、その人たちの id を後ろに並べる（記-ao）。
+        """想起がどの面を引くか。いまの話者の id。この求めか、続いている窓の会話でほかの人も話していれば、その人たちの id を
+        後ろに並べる（記-ao）。
 
         2 人で相談しているとき、もう 1 人とだけ話した記憶も候補に入れるため。いまの話者が分からない求めと、端末の求めは
-        1 つの面だけを引く。誰か分からない人は足さない。
+        1 つの面だけを引く。誰か分からない人は足さない。個人の記録を開く判定（`_personal_speakers`）は、窓へ広げない。
         """
         main = self._speaker_id()
         if not main or self._req_device():
             return main or AGENT_SELF_ID
-        now = self._current_speaker_name()
+        now, me = self._current_speaker_name(), self._me()
+        talk = self._talk_of(self._req.window_session)
+        spoke = [_talk_line_parts(line)[0] for line in talk.lines] if talk is not None else []
         found: "list[str | None]" = []
         try:
-            for n in dict.fromkeys(self._personal_speakers()):
-                if n and n != now:
+            for n in dict.fromkeys((*self._personal_speakers(), *spoke)):
+                # パジュの行（宛先つきの「パジュ（パパへ）」も）と、誰か分からない声の「相手」は、話した人に数えない
+                if n and n != now and n.split("（", 1)[0] not in (me, "相手"):
                     found.append(self._agent._pmm.find_person_id_by_name(n))
         except Exception:  # noqa: BLE001 — 引けなければ、いまの話者の面だけで思い出す（答えは落とさない）
             logger.warning("event-loop 話したほかの人の面を引けなかった", exc_info=True)

@@ -1,4 +1,4 @@
-"""その求めで話した人全員の記憶を思い出し、その中から選ぶ（記-ao・`設計方針_話した人全員の記憶`、2026-12-24 本人）。
+"""続いている会話（窓）で話した人全員の記憶を思い出し、その中から選ぶ（記-ao・`設計方針_話した人全員の記憶`、2026-12-24 本人）。
 
 想起はいまの話者 1 人の面だけを引いていたので、2 人で相談しているとき、もう 1 人とだけ話した記憶は候補にも入らなかった。
 """
@@ -142,6 +142,44 @@ def test_the_faces_are_those_who_spoke_in_this_request(speaker, now, spoke, want
     ip._agent._pmm = MagicMock()
     ip._agent._pmm.find_person_id_by_name = lambda n: f"id-{n}" if n in ("パパ", "ママ") else None
     assert ip._recall_faces() == want
+
+
+def _ip_in_a_window(lines, *, session: int = 1, now: str = "ママ"):
+    """窓の会話に `lines`（言った人の名前）の行があり、いま `now` が話している求め。"""
+    from datetime import datetime
+
+    from tests.test_deep_research import _ip
+
+    ip = _ip()
+    ip._speaker_id = lambda: f"id-{now}"
+    ip._current_speaker_name = lambda: now
+    ip._agent._pmm = MagicMock()
+    ip._agent._pmm.find_person_id_by_name = lambda n: (
+        f"id-{n}" if n in ("パパ", "ママ", "相手", ip._me()) else None
+    )
+    ip._wake_window().session = 1
+    ip._req.window_session = session
+    for who in lines:
+        ip._window_talk().add(datetime.now(), ip._me() if who == "me" else who, "週末どうしよう")
+    return ip
+
+
+def test_those_who_spoke_earlier_in_the_same_window_are_included():
+    """パパが話し、パジュが答え、続けてママが聞く。求めは別でも、同じ会話なのでパパの面も引く（本人「窓単位でいいです」）。"""
+    ip = _ip_in_a_window(["パパ", "me", "相手", "ママ"])
+    ip._window_talk().add(ip._window_talk().opened_at, ip._me("パパ"), "いいね")
+    assert ip._recall_faces() == ("id-ママ", "id-パパ")  # パジュ自身と、誰か分からない人は足さない
+
+
+def test_those_of_another_window_are_not_included():
+    assert _ip_in_a_window(["パパ", "ママ"], session=0)._recall_faces() == "id-ママ"
+
+
+def test_the_window_does_not_change_who_may_open_personal_records():
+    """窓で広げるのはパジュ自身の記憶だけ。個人の記録を開く判定は、いまの求めで話した人で見る（決定 (2)）。"""
+    ip = _ip_in_a_window(["パパ", "ママ"])
+    ip._req.asker = "ママ"
+    assert set(ip._personal_speakers()) == {"ママ"}
 
 
 def test_a_failed_lookup_of_the_other_speaker_does_not_lose_the_answer():
