@@ -177,7 +177,7 @@ def test_the_price_ratios_are_plain_defaults():
     fields = AgentConfig.__dataclass_fields__
     w = fields["prompt_cache_write_ratio"].default
     r = fields["prompt_cache_read_ratio"].default
-    assert (w, r) == (1.25, 0.1)
+    assert (w, r) == (1.25, 0.05)
     assert settings.get("AgentConfig.prompt_cache_write_ratio") is None
 
 

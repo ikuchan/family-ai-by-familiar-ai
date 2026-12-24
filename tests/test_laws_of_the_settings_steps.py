@@ -150,9 +150,9 @@ def test_the_cache_is_used_exactly_when_hits_reach_the_break_even(monkeypatch, n
 
 
 def test_the_break_even_of_the_default_prices():
-    """境目：倍率 1.25・0.1 では 0.25 ÷ 1.15 ≈ 0.217。ちょうどの割合は使う側。"""
-    t = rs.cache_threshold(1.25, 0.1)
-    assert abs(t - 0.25 / 1.15) < 1e-12
+    """境目：倍率 1.25・0.05 では 0.25 ÷ 1.2 ≈ 0.208。ちょうどの割合は使う側。"""
+    t = rs.cache_threshold(1.25, 0.05)
+    assert abs(t - 0.25 / 1.2) < 1e-12
 
 
 @pytest.mark.parametrize("price", [(1.25, 0.1), (2.0, 0.1), (1.25, 0.5)])

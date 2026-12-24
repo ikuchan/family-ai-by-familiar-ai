@@ -964,10 +964,10 @@ class AgentConfig:
     main_llm_cache: float = field(
         default_factory=lambda: _resolve_setting(MAIN_LLM_CACHE_FIELD, MAIN_LLM_CACHE_DEFAULT)
     )
-    # Anthropic の料金表の倍率（通常の入力 1 に対し、キャッシュへの書き込み 1.25・読み込み 0.1）。層 3 には登録しない——
+    # Anthropic の料金表の倍率（通常の入力 1 に対し、キャッシュへの書き込み 1.25・読み込み 0.05）。層 3 には登録しない——
     # 料金が変わったら人が写す。使うかどうかの境目はここから計算する（出-bs 段 2・本人の決定イ）。
     prompt_cache_write_ratio: float = 1.25
-    prompt_cache_read_ratio: float = 0.1
+    prompt_cache_read_ratio: float = 0.05
     # おすすめが一つに固まったとみなす境目〔仮〕。Jev が選んだ 1 番目の確率がこれ以上なら、2 番目以降から条件付き確率で
     # 引く（お勧めは変わることに意味がある・知-aq・本人の決定 2026-10-22）。
     music_pick_fixed_at: float = 0.5
