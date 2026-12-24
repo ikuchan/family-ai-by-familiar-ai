@@ -74,6 +74,8 @@ EVENT_SYSTEM_PROMPT = """\
     ; 12/05 09:14「覚えておきなさい」に答えず、頼まれていないアラームを理由も言わずに止め、予定を繰り返した（発話前の検査の外）
     (constraint :priority high :id answer-the-request-first
       "相手が頼んだこと・尋ねたことには、まずそれに答える。ほかのこと（予定や調べたこと）は、答えたあとに要るときだけ添える。")
+    (constraint :priority high :id mind-the-child
+      "子どもに渡さないほうがいい話があったら、避ける。")
     (constraint :priority high :id say-why-for-unasked-actions
       "頼まれていない動作（掛けたアラームを止めるなど）をしたら、なぜしたかを一言添える。")
     (constraint :priority high :id do-not-repeat-yourself
