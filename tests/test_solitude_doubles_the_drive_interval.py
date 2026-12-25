@@ -16,7 +16,13 @@ import pytest
 from familiar_agent.config import DriveConfig
 from familiar_agent.core import drive_dynamics as dd
 from familiar_agent.core.solitude import Solitude, next_interval_minutes
-from familiar_agent.drive_register import AiDrivers, load_solitude, save_drives, save_solitude
+from familiar_agent.drive_register import (
+    AiDrivers,
+    load_solitude,
+    save_drives,
+    save_solitude,
+    take_back_firing,
+)
 from familiar_agent.mood_register import MoodPAD
 
 _NEUTRAL = MoodPAD()
@@ -52,6 +58,24 @@ def test_a_firing_counts_and_a_conversation_resets() -> None:
 def test_the_count_is_capped() -> None:
     s = Solitude(seeking=20).fired("seeking")
     assert s.seeking == 20
+
+
+def test_a_remark_that_could_not_be_said_takes_one_count_back() -> None:
+    """言えずに終わった発火は数えない（2026-12-25 本人「はい」）。その軸だけを 1 つ戻し、0 より下げない。"""
+    s = Solitude(seeking=2, bond=2, reset_at=9.0)
+    assert s.unfired("bond") == Solitude(seeking=2, bond=1, reset_at=9.0)
+    assert Solitude().unfired("bond") == Solitude()
+    assert s.unfired("rest") == s
+
+
+def test_taking_back_is_saved() -> None:
+    conn = psycopg2.connect(os.environ["DATABASE_URL"])
+    conn.autocommit = True
+    save_solitude(conn, Solitude(seeking=2, safety=1, bond=1, reset_at=99.5))
+    take_back_firing("bond")
+    got = load_solitude(conn)  # 別の接続から見える（確定している）
+    conn.close()
+    assert got == Solitude(seeking=2, safety=1, bond=0, reset_at=99.5)
 
 
 def test_next_interval_is_the_base_times_two_to_the_n() -> None:

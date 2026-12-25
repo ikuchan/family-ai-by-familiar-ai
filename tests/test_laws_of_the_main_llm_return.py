@@ -267,8 +267,13 @@ NO_REWORD = ("空", "空のsay", "黙る印", "sayで黙る印", "文だけ", "�
 
 @pytest.mark.parametrize("axis", ["bond", "safety", "seeking"])
 @pytest.mark.parametrize("last", NO_REWORD)
-def test_a_remark_nobody_asked_for_ends_quietly_when_it_was_stopped(axis, last):
-    """情動から始まった求めで、言おうとしたことが検査に止まったら、謝らずに閉じ、記憶にも残さない（誰にも聞かれていない）。"""
+def test_a_remark_nobody_asked_for_ends_quietly_when_it_was_stopped(axis, last, monkeypatch):
+    """情動から始まった求めで、言おうとしたことが検査に止まったら、謝らずに閉じ、記憶にも残さない（誰にも聞かれていない）。
+
+    話しかけたい気持ち（bond）なら、言えなかった 1 回を数えず、次までの間隔を延ばさない（2026-12-25 本人「はい」）。
+    """
+    taken: "list[str]" = []
+    monkeypatch.setattr("familiar_agent.drive_register.take_back_firing", taken.append)
     rig = Rig(["違反を話す", last])
     begin = rig.begin
 
@@ -281,6 +286,64 @@ def test_a_remark_nobody_asked_for_ends_quietly_when_it_was_stopped(axis, last):
     assert rig.said == [] and rig.closed == ["沈黙"]
     kept = [str(c) for c in rig.ip._agent._memory.save_async_with_id.call_args_list]
     assert not [c for c in kept if "考えたが言わなかった" in c or "言いたかった" in c]
+    assert taken == (["bond"] if axis == "bond" else [])
+
+
+@pytest.mark.parametrize(
+    "kind,kinds", [("情動", ["話す"]), ("情動", ["黙る印"]), ("発話", ["違反を話す", "空"])]
+)
+def test_only_a_remark_that_could_not_be_said_is_not_counted(kind, kinds, monkeypatch):
+    """話せた・自分で黙ると選んだ・家族に聞かれた求めでは、発火の数を戻さない。"""
+    taken: "list[str]" = []
+    monkeypatch.setattr("familiar_agent.drive_register.take_back_firing", taken.append)
+    rig = Rig(kinds)
+    begin = rig.begin
+
+    def drive() -> None:
+        begin("いま湧いたこと")
+        if kind == "情動":
+            rig.ip._req.trigger_kind, rig.ip._req.fired_axis = "情動", "bond"
+
+    rig.begin = drive
+    _play(rig)
+    assert len(rig.closed) == 1 and taken == []
+
+
+def test_a_remark_said_on_the_way_is_counted(monkeypatch):
+    """調べながら話したひとことが声になっていれば、最後の答えが止まっても、話しかけた 1 回として数える。"""
+    taken: "list[str]" = []
+    monkeypatch.setattr("familiar_agent.drive_register.take_back_firing", taken.append)
+    rig = Rig(["違反を話す", "空"])
+    begin = rig.begin
+
+    def drive() -> None:
+        begin("いま湧いたこと")
+        req = rig.ip._req
+        req.trigger_kind, req.fired_axis = "情動", "bond"
+        req.said_on_the_way = ["ちょっと調べるね"]
+
+    rig.begin = drive
+    _play(rig)
+    assert rig.closed == ["沈黙"] and taken == []
+
+
+def test_the_request_closes_even_if_the_count_cannot_be_taken_back(monkeypatch):
+    """数を戻せなくても（DB の失敗）、求めは静かに閉じる。"""
+
+    def broken(_axis):
+        raise RuntimeError("DB")
+
+    monkeypatch.setattr("familiar_agent.drive_register.take_back_firing", broken)
+    rig = Rig(["違反を話す", "空"])
+    begin = rig.begin
+
+    def drive() -> None:
+        begin("いま湧いたこと")
+        rig.ip._req.trigger_kind, rig.ip._req.fired_axis = "情動", "bond"
+
+    rig.begin = drive
+    _play(rig)
+    assert rig.said == [] and rig.closed == ["沈黙"]
 
 
 @pytest.mark.parametrize("last", ["空", "空のsay", "黙る印", "sayで黙る印", "文だけ"])

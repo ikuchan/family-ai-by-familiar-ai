@@ -4,7 +4,7 @@
 なっていた（2026-09-12）。人と会話したかどうかは蓄積の式に入っていなかった。
 
 **軸ごとの整数 n_i を持ち、蓄積の倍率に 2^(−n_i) を掛ける。** 発火で n_i += 1、人の発話で
-全部 0 へ戻る（会話で基準の間隔へ戻る）。REST は持たない（夜に募らせる別の
+全部 0 へ戻る（会話で基準の間隔へ戻る）。言えずに終わった話しかけは 1 つ戻す（2026-12-25）。REST は持たない（夜に募らせる別の
 規則がある）。値は `課題5` B 章。時計は持たない
 （更新は T の tick が行う・`loop/tonic.py`）。
 """
@@ -40,6 +40,12 @@ class Solitude:
         if axis not in AXES:
             return self
         return replace(self, **{axis: min(MAX_COUNT, int(getattr(self, axis)) + 1)})
+
+    def unfired(self, axis: str) -> "Solitude":
+        """その軸の発火を 1 回ぶん数えなかったことにする（言えずに終わった話しかけ）。"""
+        if axis not in AXES:
+            return self
+        return replace(self, **{axis: max(0, int(getattr(self, axis)) - 1)})
 
     def reset(self, *, at: float) -> "Solitude":
         """人と会話した。全部 0 へ戻し、その時刻を控える。"""

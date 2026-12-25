@@ -56,6 +56,8 @@ $$drive_i \leftarrow \mathrm{clip}\big(drive_i + rate\cdot mult_i(t)\cdot learn\
 - 発火で $n_i \leftarrow \min(20, n_i+1)$。人の発話（`_last_human_at`）が最後に会話を見た時刻
   `reset_at` より新しければ全軸 $n_i \leftarrow 0$（会話で基準へ戻る）。入退室は会話でない。
 - REST は持たない（夜に募らせる別の規則がある）。
+- BOND から話そうとして、発話前の検査に止まり切って言えなかったら、$n_{BOND}$ を 1 つ戻す（0 より下げない。
+  気持ちの溜まりは戻さない・2026-12-25・`設計方針_自尊と期待` 決定 (171)）。
 - 不在 22 時間の見込み：SEEKING と SAFETY は 2→4→8 時間で 3 回ずつ、BOND は 6→12 時間で 2 回（平静の気分・昼の速さで数えた見込み。BOND は誰かが映っている時間だけで数える）。
 - 話さない日が続くとほぼ止まる。それでよいと本人が決めた（2026-12-23・`設計方針_自尊と期待` 決定 (170)）。
 - 実装：`core/solitude.py`（純関数）・`core/drive_dynamics.accumulate(solitude=)`・T の tick

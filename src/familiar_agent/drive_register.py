@@ -140,3 +140,17 @@ def save_solitude(conn, solitude: "Solitude") -> None:
             " ON CONFLICT (state_key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at",
             (SOLITUDE_STATE_KEY, json.dumps(solitude.to_json_dict()), now),
         )
+
+
+def take_back_firing(axis: str) -> None:
+    """言えずに終わった発火の 1 回を、ひとりの回数から戻す（自己接続・2026-12-25 本人の決定）。
+
+    気持ちの溜まりは戻さない。満ちたまま残すと、すぐにまた言おうとして、同じ理由で止まり続ける。
+    """
+    from .db import get_db
+
+    db = get_db()
+    with db.lock:
+        conn = db.conn()
+        save_solitude(conn, load_solitude(conn).unfired(axis))
+        conn.commit()

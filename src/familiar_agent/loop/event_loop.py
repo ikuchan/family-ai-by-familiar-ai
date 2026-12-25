@@ -3515,12 +3515,24 @@ class InformationProcessing:
         その端末へ返す。
 
         話すのは、答えを待っている人が居るときだけ。情動から始まった求めと、声にできない求めでは、謝らずに静かに閉じる
-        （謝りの文を「言いたかったこと」として記憶に残さない・出-eo 第 31 段）。
+        （謝りの文を「言いたかったこと」として記憶に残さない・出-eo 第 31 段）。話しかけたい気持ち（bond）なら、言えなかった
+        1 回を数えず、次までの間隔を延ばさない（2026-12-25・本人の決定）。
         """
         agent, req = self._agent, self._req
         if req.trigger_kind == "情動" or self._delivery_block_reason():
             logger.info("event-loop 答えを待っている人が居ないので、説明せずに閉じる")
+            # 途中のひとことが声になっていれば、話しかけた回として数える。閉じると消えるので先に読む
+            unsaid = (
+                req.trigger_kind == "情動" and req.fired_axis == "bond" and not req.said_on_the_way
+            )
             await self._finish("", decision.memories, "沈黙", gen=gen, timed_out=timed_out)
+            if unsaid:
+                from .. import drive_register
+
+                try:
+                    await asyncio.to_thread(drive_register.take_back_firing, "bond")
+                except Exception:  # noqa: BLE001
+                    logger.warning("event-loop 言えなかった 1 回を戻せなかった", exc_info=True)
             return ""
         prompt = CHECK_FAILED_PROMPT.format(
             asked=req.request_text or req.cue or "（分からない）",
