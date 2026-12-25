@@ -21,13 +21,20 @@ from familiar_agent.backends.types import TurnResult
 from familiar_agent.core import jev_judges
 from familiar_agent.loop import event_loop
 from familiar_agent.loop.event_loop import ArbiterDecision
-from familiar_agent.loop.event_loop import CHECK_FAILED_WORDS, InformationProcessing, Trigger
+from familiar_agent.loop.event_loop import (
+    CHECK_FAILED_WORDS,
+    LOOK_AGAIN_TEXT,
+    InformationProcessing,
+    Trigger,
+)
 from familiar_agent.loop.generator import SILENCE_MARK
 
 from tests.test_event_loop import _agent
 
 LAWFUL = settings(max_examples=150, deadline=None, derandomize=True, database=None)
 ROUNDS, RETRIES = 5, 2
+#: うまくいかなかった説明（軽量LLM は空を返すので決まった一言）と、もう一度調べてよいかの問い。
+EXPLAINED = CHECK_FAILED_WORDS + LOOK_AGAIN_TEXT
 TIMED_OUT = "時間切れの答え"
 KINDS = (
     "話す", "違反を話す", "調べる", "話して調べる", "文だけ", "空", "空のsay", "黙る印", "sayで黙る印", "時間切れ", "例外",
@@ -197,7 +204,7 @@ def test_however_the_main_llm_returns_the_request_closes_once(kinds, bare):
         # 声になるのは、検査を通った say、時間切れの答え、うまくいかなかった説明だけ。調べものと一緒の say は、もう調べない
         # 上限の回だけ答えになる
         last = text.startswith("途中") and rig.thrown[int(text[2:]) - 1][1]
-        assert text.startswith("答え") or last or text in (TIMED_OUT, CHECK_FAILED_WORDS)
+        assert text.startswith("答え") or last or text in (TIMED_OUT, EXPLAINED)
     if kinds[min(rig.n, len(kinds)) - 1] == "時間切れ":
         assert rig.said, "主LLM が時間切れなのに黙って閉じた"
     # 止められた答えと黙る印は、画面にも出さない

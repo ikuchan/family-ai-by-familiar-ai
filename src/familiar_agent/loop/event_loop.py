@@ -220,12 +220,15 @@ CHECK_FAILED_PROMPT = """\
 - 答えの中身（数字や名前）は言わない。
 - 「さっきの答え」のように、答えを言ったことにしない。
 - 「あとで伝える」「調べてから話す」のような約束はしない。
+- 問いかけで終えない（もう一度調べるかは、このあとに別に聞く）。
 返すのは口に出す言葉だけ。"""
 #: 説明に渡す理由。止めた理由の文（決まりの id や道具の名前を含む）は渡さず、家族向けの言い方に置き換える。
 CHECK_FAILED_REASON_MIXED = "調べた結果の中で、どれが聞かれたものの答えなのかを見分けられなかった"
 CHECK_FAILED_REASON_OTHER = "調べた結果や覚えていることからは、確かな答えが見つからなかった"
-#: 軽量LLM が説明を書けなかったときに言う決まった一言（2026-12-21・仮：本人の確認待ち）。
+#: 軽量LLM が説明を書けなかったときに言う決まった一言（2026-12-21）。
 CHECK_FAILED_WORDS = "ごめんね、ちゃんと確かめられなかった。"
+#: 説明のあとに機械が付ける問い（2026-12-25・本人の決定）。申し出として預け、「はい」なら主LLM が調べ直す。
+LOOK_AGAIN_TEXT = "もう一度調べてみてもいい？"
 #: 調べながら話した途中のひとこと（環-bd 段 1）があれば、時間切れの答えの頼みに足す欄。
 TIMEOUT_SAID_BLOCK = "\n[もう言ったこと]\n{said}\n\nもう言ったことは繰り返さない。\n"
 #: 複数来ていたらこの順に採る。**人の言葉が最優先**である（環-f-い-2）。機器が情動より
@@ -1054,7 +1057,7 @@ class InformationProcessing:
             self._req.accepted_offer = (
                 ""  # もう調べものを投げた。やったあとの反復で「いまやる」を繰り返させない
             )
-        if note := self._re_asked_note():
+        if not self._req.accepted_offer and (note := self._re_asked_note()):
             iter_ctx = (iter_ctx + "\n\n" + note) if iter_ctx else note
         if self._req.accepted_offer:
             # 申し出を受けた返事（出-dj・本人の決定 b）。添えないと「しましょうか？」と聞き直しうる。差し戻しの書き直しにも載せる。
@@ -1062,6 +1065,11 @@ class InformationProcessing:
                 f"パジュの申し出（「{self._req.accepted_offer}」）に、相手は受けると答えた。"
                 "申し出たことを、いまやる"
             )
+            if self._req.look_again:  # もう一度調べてよいかの問いを受けた（2026-12-25）
+                accepted += (
+                    f"。聞かれていたのは「{self._req.request_text}」。"
+                    "前の結果を根拠にせず、調べ直して答える"
+                )
             iter_ctx = (iter_ctx + "\n\n" + accepted) if iter_ctx else accepted
         return build_event_system_prompt(
             self_understanding=load_summary() or getattr(agent, "_me_md", ""),
@@ -3242,6 +3250,7 @@ class InformationProcessing:
         self._req.skills = []  # 窓の外で選んだスキルは、その求めのあいだだけ（環-au）
         self._req.accepted_offer = ""  # 器は求めをまたいで使い回す（出-dj）
         self._req.re_asked = False
+        self._req.look_again = False
         self._req.re_asked_lookups = 0
         self._req.said_on_the_way = []  # 閉じる所に届かなかった求めのひとことを持ち越さない（環-bd 段 2）
         self._req.trigger_kind = kind
@@ -3584,7 +3593,30 @@ class InformationProcessing:
         logger.info(
             "event-loop うまくいかなかったことを話す（%d 字）", len(text or CHECK_FAILED_WORDS)
         )
-        spoken, outcome = await self._speak(text or CHECK_FAILED_WORDS)
+        text = text or CHECK_FAILED_WORDS
+        # もう一度調べてよいかを聞く（2026-12-25・本人の決定）。聞くのは家で話しかけられた求めだけ（申し出は家の窓に預ける）。
+        # 確認待ちの問いは上書きしない。言い足しが待っていれば、それが問いへの答えとして読まれるので聞かない。
+        ask = (
+            req.trigger_kind == "発話"
+            and not self._req_device()
+            and not self._confirming()
+            and not self._waiting_words()
+        )
+        if ask:
+            text += LOOK_AGAIN_TEXT
+        spoken, outcome = await self._speak(text)
+        if ask and outcome == "発話" and (gen is None or gen == self._request_generation):
+            await self._paju().make_offer(
+                text,
+                session=self._wake_window().session,
+                # 途中で言い足されたこと（「女子のほうね」）も、元の問いと一緒に調べ直す
+                deep={
+                    "look_again": "／".join(
+                        [req.request_text or req.cue, *(t for _, t in req.added)]
+                    )
+                },
+            )
+            logger.info("event-loop もう一度調べるかを聞いた（申し出として預けた）")
         # 言い直しが時間切れだったなら、最終版と終了のログに時間切れと書く（項目 8）。
         await self._finish(spoken, decision.memories, outcome, gen=gen, timed_out=timed_out)
         return spoken
@@ -5046,6 +5078,9 @@ class InformationProcessing:
         cue = self._start_reaction_cue(ws.returned_lookups)
         heard = await self._take_heard_check(ws)
         offer, offer_deep = await self._take_offer(ws)
+        look_again = str((offer_deep or {}).get("look_again") or "")
+        if look_again:
+            offer_deep = None  # 深く調べるの入力ではない（もう一度調べてよいかの問い・2026-12-25）
         pi_ctx = await self._pi_for_arbiter(ws.returned_lookups)
         try:
             decision = await self._arbiter().decide(
@@ -5094,6 +5129,12 @@ class InformationProcessing:
         if getattr(decision, "offer_accepted", False) is True:
             self._req.accepted_offer = offer  # 主LLM に 1 行添える（`_build_system`・出-dj）
             self._req.accepted_offer_lookups = len(self._req.lookups)
+            if look_again:
+                # 「はい」の求めを、元の問いの調べ直しにする。前の結果で済まさない（聞き直しと同じ印）。
+                self._req.request_text = look_again
+                self._req.look_again = True
+                self._req.re_asked = True
+                self._req.re_asked_lookups = len(self._req.lookups)
         if decision.branch == "light" and decision.text:
             # 書き手が文を書いた回だけ、渡した W の記録の番号を 1 行残す（記-an 決定 (8)・軽い道で答えた回を分ける）。
             # 書き手を呼ばなかった回に出すと、見ていない W を「書き手に渡した」と読ませる（見直しの指摘）。
@@ -5757,7 +5798,9 @@ class InformationProcessing:
                 (
                     r.mi.content[:ARRIVED_CHARS]
                     for r in memories
-                    if r.mi.obs_id == self._req.request_id and r.mi.content
+                    if r.mi.obs_id == self._req.request_id
+                    and r.mi.content
+                    and not self._req.look_again  # 記録は「はい」なので、元の問いを渡す
                 ),
                 self._req.request_text,
             ),

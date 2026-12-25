@@ -161,7 +161,11 @@ def test_a_rule_reason_is_told_in_family_words():
 
 
 def test_when_the_light_llm_cannot_write_a_fixed_line_is_said():
-    from familiar_agent.loop.event_loop import CHECK_FAILED_WORDS, InformationProcessing
+    from familiar_agent.loop.event_loop import (
+        CHECK_FAILED_WORDS,
+        LOOK_AGAIN_TEXT,
+        InformationProcessing,
+    )
 
     ip, a = _ip()
     ip._finish = AsyncMock()
@@ -181,4 +185,4 @@ def test_when_the_light_llm_cannot_write_a_fixed_line_is_said():
         send_back="取り違え",
     )
     asyncio.run(InformationProcessing._explain_failed_check(ip, d, gen=0))
-    assert ip._speak.await_args.args[0] == CHECK_FAILED_WORDS
+    assert ip._speak.await_args.args[0] == CHECK_FAILED_WORDS + LOOK_AGAIN_TEXT

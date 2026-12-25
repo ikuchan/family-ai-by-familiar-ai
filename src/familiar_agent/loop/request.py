@@ -178,6 +178,8 @@ class Request:
     # 直前にパジュが答えたことの聞き直し（2026-12-21・本人の決定）。主LLM に 1 行添え、前の答えで調べものを済まさない。
     # 求めの始めに戻す。
     re_asked: bool = False
+    # 「もう一度調べてみてもいい？」に「はい」と答えた求めか（2026-12-25）。`request_text` は元の問いに置き換えてある。
+    look_again: bool = False
     # 聞き直しの印を立てたときの調べものの数。これより増えたら（調べ直しを投げたら）1 行を外す（見直しの指摘）。
     re_asked_lookups: int = 0
     accepted_offer_lookups: int = 0
