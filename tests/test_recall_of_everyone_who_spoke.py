@@ -138,7 +138,7 @@ def test_the_faces_are_those_who_spoke_in_this_request(speaker, now, spoke, want
     ip = _ip()
     ip._speaker_id = lambda: speaker
     ip._current_speaker_name = lambda: now
-    ip._personal_speakers = lambda: spoke
+    ip._request_speakers = lambda: spoke
     ip._agent._pmm = MagicMock()
     ip._agent._pmm.find_person_id_by_name = lambda n: f"id-{n}" if n in ("パパ", "ママ") else None
     assert ip._recall_faces() == want
@@ -176,10 +176,10 @@ def test_those_of_another_window_are_not_included():
 
 
 def test_the_window_does_not_change_who_may_open_personal_records():
-    """窓で広げるのはパジュ自身の記憶だけ。個人の記録を開く判定は、いまの求めで話した人で見る（決定 (2)）。"""
+    """窓で広げるのはパジュ自身の記憶だけ。個人の記録を開く判定は、いまの求めを頼んだ人で見る（決定 (2)）。"""
     ip = _ip_in_a_window(["パパ", "ママ"])
     ip._req.asker = "ママ"
-    assert set(ip._personal_speakers()) == {"ママ"}
+    assert ip._record_askers() == ("ママ",)
 
 
 def test_a_failed_lookup_of_the_other_speaker_does_not_lose_the_answer():
@@ -188,7 +188,7 @@ def test_a_failed_lookup_of_the_other_speaker_does_not_lose_the_answer():
     ip = _ip()
     ip._speaker_id = lambda: "id-ママ"
     ip._current_speaker_name = lambda: "ママ"
-    ip._personal_speakers = lambda: ("ママ", "パパ")
+    ip._request_speakers = lambda: ("ママ", "パパ")
     ip._agent._pmm = MagicMock()
     ip._agent._pmm.find_person_id_by_name.side_effect = RuntimeError("DB が切れた")
     assert ip._recall_faces() == "id-ママ"

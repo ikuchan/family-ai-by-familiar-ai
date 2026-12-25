@@ -315,7 +315,7 @@ _EXTRA_ACTIONS: dict[str, tuple[str, str]] = {
         CONFIRM_QUERY["decline"],
         '"decline"（[確認待ち] の問いに「やめて」「いらない」「今はいい」と答えた。tool_input は要らない）',
     ),
-    # 個人ティアの記録（知-g-い）。候補に載るのは本人のターンだけ（話者ゲート・`_extra_actions`）。
+    # 個人ティアの記録（知-g-い）。候補に載るのは本人が頼んだ求めだけ（話者ゲート・`_extra_actions`）。
     "vault": (
         "",
         '"vault"（いま話している人の**考え・経緯・検討の中身**を、本人の記録に日本語の質問文で聞く。'

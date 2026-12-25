@@ -107,9 +107,9 @@ def _ip(*, kind: str, asker: str, now: str, device: str = ""):
 @pytest.mark.parametrize("asker", ["", "パパ", "さぶろう"])
 @pytest.mark.parametrize("now", ["", "パパ", "さぶろう"])
 @pytest.mark.parametrize("device", ["", "phone"])
-def test_the_record_opens_only_when_the_owner_asked_and_is_still_talking(asker, now, device):
-    """候補・主LLM の道具・実際の呼び出しの 3 つが、同じ条件でそろって開くか閉じる。"""
-    opened = asker == now == "パパ" and not device
+def test_the_record_opens_when_the_owner_asked_whoever_is_talking_now(asker, now, device):
+    """候補・主LLM の道具・実際の呼び出しの 3 つが、同じ条件でそろって開くか閉じる。決めるのは頼んだ人（本人・2026-12-25）。"""
+    opened = asker == "パパ" and not device
     ip = _ip(kind="発話", asker=asker, now=now, device=device)
     assert ("vault" in ip._extra_actions()) is opened
     assert bool(ip._tools(actions=("vault",))) is opened
@@ -129,12 +129,12 @@ def test_the_same_owner_under_two_names_keeps_the_record_open():
 
 
 @pytest.mark.parametrize(
-    "score, turned, opened", [(0.9, "パパ", True), (0.0, "パパ", False), (0.9, "ママ", False)]
+    "score, turned, opened", [(0.9, "パパ", True), (0.0, "パパ", False), (0.9, "ママ", True)]
 )
 def test_the_owner_who_names_themselves_in_the_request_gets_the_record(score, turned, opened):
     """「パパだよ、記録を見て」は、声が本人に当たったときだけ、その求めで開く。
 
-    聞いた人に入るのは声で確かめた人である。話者の表が別の人のままなら（顔の照合が先に付けたとき）開かない。
+    聞いた人に入るのは声で確かめた人である。話者の表が別の人のままでも（顔の照合が先に付けたとき）、頼んだ人で開く。
     """
     ip = _ip(kind="発話", asker="", now="")
 
@@ -158,7 +158,7 @@ WHO = st.sampled_from(["", "パパ", "いちろう", "さぶろう"])
 
 @settings(LAW, max_examples=60)
 @given(WHO, st.lists(WHO, max_size=3), WHO)
-def test_everyone_who_spoke_in_the_request_must_be_the_owner(asker, added, now):
+def test_only_the_one_who_asked_decides_the_record_and_everyone_decides_cl(asker, added, now):
     """待たせた言葉も言い足しも、届いたときの話者で見る。始めるときや添えるときの話者（ここでは本人）では見ない。"""
     from familiar_agent.loop.event_loop import Trigger
 
@@ -174,7 +174,7 @@ def test_everyone_who_spoke_in_the_request_must_be_the_owner(asker, added, now):
     asyncio.run(_talk())
     ip._current_speaker_name = lambda: now  # type: ignore[method-assign]
     everyone = {asker, now, *added}
-    assert bool(ip._vault_tool_name()) is (everyone <= {"パパ", "いちろう"})
+    assert bool(ip._vault_tool_name()) is (asker in {"パパ", "いちろう"})
     assert ip._one_speaker() is (
         everyone <= {"パパ", "いちろう"} or everyone == {"さぶろう"} or everyone == {""}
     )
@@ -202,7 +202,7 @@ def test_a_refused_record_is_no_result_and_can_be_asked_again():
     from familiar_agent.loop import event_loop as ev
     from familiar_agent.loop import workspace
 
-    ip = _ip(kind="発話", asker="パパ", now="さぶろう")
+    ip = _ip(kind="発話", asker="さぶろう", now="パパ")
     lk = ip._open_lookup("journal", "日次記録を見る")
     asyncio.run(ip._run_lookup_body("journal", {}, lk.query, lk.intent_id, lk.index))
     lk.result = ip._triggers.get_nowait().result
@@ -220,6 +220,17 @@ def test_a_request_to_cl_goes_out_only_in_the_name_of_the_one_who_asked(asker, s
     ip._agent._cl_tool = MagicMock(call=AsyncMock(return_value=("頼んだ", True)))
     asyncio.run(ip._run_lookup_body("ask_cl", {"request": "x"}, "x", "i", 1))
     assert ip._agent._cl_tool.call.await_count == sent
+
+
+@pytest.mark.parametrize(
+    "denied, opened", [("パパ", False), ("いちろう", False), ("さぶろう", True)]
+)
+def test_the_record_closes_when_the_one_who_asked_says_it_is_not_them(denied, opened):
+    """「パパじゃないよ」と言われたら、声の聞き違いなので、頼んだ人からも外す。"""
+    ip = _ip(kind="発話", asker="パパ", now="")
+    ip._agent._pmm.find_person_id_by_name = lambda name: None  # 人物表に無くても外す
+    asyncio.run(ip._apply_not_person(denied))
+    assert bool(ip._vault_tool_name()) is opened
 
 
 def test_a_request_nobody_asked_follows_the_one_who_is_talking():

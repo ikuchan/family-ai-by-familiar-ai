@@ -2935,27 +2935,43 @@ class InformationProcessing:
     def _gated(self, defs: list[dict]) -> list[dict]:
         """話者ゲート（知-f）。主LLM の道具と調停の候補は**同じ出口**を通る。
 
-        本人の道具（vault・journal）を誰に開けるかは `_personal_speakers` が決める。
+        本人の道具（vault・journal）を誰に開けるかは `_record_askers` が決める。
         """
         md = getattr(self._agent, "_family_md", "")
         members = parsing.parse_family_md(md if isinstance(md, str) else "")
-        for speaker in self._personal_speakers():
+        for speaker in self._record_askers():
             defs = gate_personal_tools(defs, speaker=speaker, members=members)
         return defs
 
-    def _personal_speakers(self) -> tuple[str, ...]:
+    def _record_askers(self) -> tuple[str, ...]:
         """本人の道具の持ち主でなければならない人たち（全員が持ち主のときだけ開く）。空の名前なら誰の道具も開かない。
 
-        端末の求めでは開けない（端末で押した話者は確かめていない・端-b 段 1-ろ-3・仮）。人に聞かれた求めでは、いま話している
-        人だけでなく、聞いた人と、途中で言い足した人も見る（出-eo 第 32 段）。黙っていたあいだに聞いた言葉をまとめて答える
-        求めでは、その言葉を言った人も見る（タイマーが鳴って始まった求めでも同じ）。いま話している人だけを見ていたので、子どもが聞いた求めの途中で本人が
-        話すと、その求めで本人の記録を引けた。
+        端末の求めでは開けない（端末で押した話者は確かめていない・端-b 段 1-ろ-3・仮）。人に聞かれた求めでは、頼んだ人だけで
+        決め、途中で加わった人は見ない（本人・2026-12-25）。黙っていたあいだに聞いた言葉をまとめて答える求めでは、その言葉を
+        言った人も頼んだ人に数える（タイマーが鳴って始まった求めでも同じ）。誰にも聞かれていない求めでは、いま話している人で決める。
+        """
+        if self._req_device():
+            return ("",)
+        req = self.__dict__.get("_req")
+        asked = getattr(req, "trigger_kind", "") == "発話"
+        who = str(getattr(req, "asker", "") or "") if asked else self._current_speaker_name()
+        return (who, *self._heard_while_silent_from())
+
+    def _heard_while_silent_from(self) -> tuple[str, ...]:
+        """黙っていたあいだの言葉を言った人たち（人の言葉でない知らせは数えない）。"""
+        held = getattr(self.__dict__.get("_req"), "heard_while_silent", ())
+        return tuple(h.who for h in held if h.kind == "会話入力")
+
+    def _request_speakers(self) -> tuple[str, ...]:
+        """この求めで話した人たち（いま話している人、聞いた人、途中で言い足した人、黙っていたあいだに話した人）。
+
+        cl へ頼めるか（`_one_speaker`）と、誰の記憶を思い出すかに使う。端末の求めは、端末で押した人だけなので空の名前 1 つ。
         """
         if self._req_device():
             return ("",)
         now = self._current_speaker_name()
+        heard = self._heard_while_silent_from()
         req = self.__dict__.get("_req")
-        heard = [h.who for h in getattr(req, "heard_while_silent", ()) if h.kind == "会話入力"]
         if getattr(req, "trigger_kind", "") != "発話":
             return (now, *heard)
         return (
@@ -2973,7 +2989,7 @@ class InformationProcessing:
             for m in parsing.parse_family_md(md if isinstance(md, str) else "")
             for alias in aliases_of(m)
         }
-        return len({same.get(n, n) for n in self._personal_speakers()}) == 1
+        return len({same.get(n, n) for n in self._request_speakers()}) == 1
 
     def _extra_actions(self, exclude: frozenset[str] = frozenset()) -> tuple[str, ...]:
         """調停に載せる同期の道具（MCP とタイマー）。繋がっているものだけ、かつこの求めで失敗していないもの。
@@ -6474,7 +6490,7 @@ class InformationProcessing:
         後ろに並べる（記-ao）。
 
         2 人で相談しているとき、もう 1 人とだけ話した記憶も候補に入れるため。いまの話者が分からない求めと、端末の求めは
-        1 つの面だけを引く。誰か分からない人は足さない。個人の記録を開く判定（`_personal_speakers`）は、窓へ広げない。
+        1 つの面だけを引く。誰か分からない人は足さない。個人の記録を開く判定（`_record_askers`）は、窓へ広げない。
         """
         main = self._speaker_id()
         if not main or self._req_device():
@@ -6484,7 +6500,7 @@ class InformationProcessing:
         spoke = [_talk_line_parts(line)[0] for line in talk.lines] if talk is not None else []
         found: "list[str | None]" = []
         try:
-            for n in dict.fromkeys((*self._personal_speakers(), *spoke)):
+            for n in dict.fromkeys((*self._request_speakers(), *spoke)):
                 # パジュの行（宛先つきの「パジュ（パパへ）」も）と、誰か分からない声の「相手」は、話した人に数えない
                 if n and n != now and n.split("（", 1)[0] not in (me, "相手"):
                     found.append(self._agent._pmm.find_person_id_by_name(n))
@@ -7872,6 +7888,11 @@ class InformationProcessing:
         if name is None:
             logger.info("否定された「%s」は家族に無いので何もしない", tag(raw))
             return
+        # 声の聞き違いなので、頼んだ人からも外す。外さないと、その人の個人の記録が開いたままになる（出-eo・2026-12-25）。
+        # 調べている途中の言い足しは調停の読みを通らず、ここへ来ない。
+        req = self.__dict__.get("_req")
+        if req is not None and resolve_claim(req.asker, family) == name:
+            req.asker = ""
         pid = agent._pmm.find_person_id_by_name(name)
         if pid is None:
             logger.info("否定された「%s」は人物表に無いので何もしない", tag(name))
