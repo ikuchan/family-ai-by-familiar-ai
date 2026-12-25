@@ -6532,12 +6532,13 @@ class InformationProcessing:
         """想起がどの面を引くか。いまの話者の id。この求めか、続いている窓の会話でほかの人も話していれば、その人たちの id を
         後ろに並べる（記-ao）。
 
-        2 人で相談しているとき、もう 1 人とだけ話した記憶も候補に入れるため。いまの話者が分からない求めと、端末の求めは
-        1 つの面だけを引く。誰か分からない人は足さない。個人の記録を開く判定（`_record_askers`）は、窓へ広げない。
+        2 人で相談しているとき、もう 1 人とだけ話した記憶も候補に入れるため。いまの話者が分からなければ、パジュ自身の面を先頭に
+        置き、ほかに話した人の面を続ける（本人・2026-12-26）。端末の求めは 1 つの面だけを引く。個人の記録を開く判定
+        （`_record_askers`）は、窓へ広げない。
         """
-        main = self._speaker_id()
-        if not main or self._req_device():
-            return main or AGENT_SELF_ID
+        main = self._speaker_id() or AGENT_SELF_ID
+        if self._req_device():
+            return main
         now, me = self._current_speaker_name(), self._me()
         talk = self._talk_of(self._req.window_session)
         spoke = [_talk_line_parts(line)[0] for line in talk.lines] if talk is not None else []

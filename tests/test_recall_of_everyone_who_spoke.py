@@ -76,6 +76,12 @@ def test_a_memory_shared_only_with_the_other_speaker_is_recalled(home):
     assert set(home.ids.values()) <= set(_recall(home, (home.mama, home.papa)))
 
 
+def test_an_unknown_voice_reaches_the_memories_of_those_who_spoke(home):
+    """先頭がパジュ自身の面でも、続く人の面が引ける。"""
+    assert home.ids["papa"] not in _recall(home, AGENT_SELF_ID)
+    assert set(home.ids.values()) <= set(_recall(home, (AGENT_SELF_ID, home.mama, home.papa)))
+
+
 def test_a_memory_of_both_counts_once(home, monkeypatch):
     """2 人ともに関わる記憶が、面の数だけ順位の加点を受けない。"""
     seen: list = []
@@ -129,7 +135,8 @@ def test_verdicts_and_recall_times_reach_the_other_persons_face(home):
         ("id-ママ", "ママ", ("ママ", "ママ"), "id-ママ"),  # 1 人なら今と同じ形
         ("id-ママ", "ママ", ("ママ", "パパ", "パパ"), ("id-ママ", "id-パパ")),
         ("id-ママ", "ママ", ("ママ", "", "だれか"), "id-ママ"),  # 分からない人は足さない
-        (None, "", ("", "パパ"), AGENT_SELF_ID),  # いまの話者が分からなければ今のまま
+        (None, "", ("",), AGENT_SELF_ID),  # 誰の声か分からず、ほかに話した人もいない
+        (None, "", ("", "パパ"), (AGENT_SELF_ID, "id-パパ")),  # 分からなくても、話した人は入れる
     ],
 )
 def test_the_faces_are_those_who_spoke_in_this_request(speaker, now, spoke, want):
@@ -169,6 +176,25 @@ def test_those_who_spoke_earlier_in_the_same_window_are_included():
     ip = _ip_in_a_window(["パパ", "me", "相手", "ママ"])
     ip._window_talk().add(ip._window_talk().opened_at, ip._me("パパ"), "いいね")
     assert ip._recall_faces() == ("id-ママ", "id-パパ")  # パジュ自身と、誰か分からない人は足さない
+
+
+def test_an_unknown_voice_recalls_those_who_spoke_in_the_window():
+    """パパとママの相談の続きに、誰の声か分からない一言が来た。2 人の面も引く（2026-12-26 本人「B」）。"""
+    ip = _ip_in_a_window(["パパ", "ママ", "me", "相手"], now="")
+    ip._speaker_id = lambda: None
+    assert ip._recall_faces() == (AGENT_SELF_ID, "id-パパ", "id-ママ")
+
+
+def test_an_unknown_voice_in_a_new_window_recalls_no_one_else():
+    ip = _ip_in_a_window(["パパ", "ママ"], session=0, now="")
+    ip._speaker_id = lambda: None
+    assert ip._recall_faces() == AGENT_SELF_ID
+
+
+def test_an_unknown_voice_does_not_open_personal_records():
+    ip = _ip_in_a_window(["パパ", "ママ"], now="")
+    ip._speaker_id = lambda: None
+    assert not any(ip._record_askers())
 
 
 def test_those_of_another_window_are_not_included():
