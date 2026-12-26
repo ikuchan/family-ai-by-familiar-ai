@@ -32,7 +32,10 @@ enum class Screen {
 class Talk(var speaker: String = "") {
     private var connected = false
     private var busy = false
-    private var waiting = false
+
+    /** 返事を待っているか（窓がほかの口へ渡っても、求めが閉じるまで真）。 */
+    var waiting = false
+        private set
     private var serial = 0
     private val held = mutableListOf<FromMachine>()
 

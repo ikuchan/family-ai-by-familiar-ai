@@ -32,6 +32,10 @@ class Ear(
     private var fails = 0
     private var mic = false
 
+    /** 誰かが話している途中か（話し始めから、書き起こしを渡し終えるまで）。 */
+    var hearing = false
+        private set
+
     val listening: Boolean get() = recognizer != null
 
     /** 聞き始める。端末の中で書き起こせなければ false。 */
@@ -47,6 +51,7 @@ class Ear(
         main.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
+        hearing = false
         micOn(false)
     }
 
@@ -82,10 +87,12 @@ class Ear(
             micOn(false)
             fails = 0
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { onWords(it, startedAt) }
+            hearing = false
             again(RESTART_MS)
         }
 
         override fun onError(error: Int) {
+            hearing = false
             micOn(false)
             when (error) {
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> lose("（マイクを使えないので、字で話してください）")
@@ -102,6 +109,7 @@ class Ear(
         }
 
         override fun onBeginningOfSpeech() {
+            hearing = true
             startedAt = SystemClock.elapsedRealtime() // 会話が続くあいだは、言い終えた時刻でなく話し始めた時刻で見る
         }
 

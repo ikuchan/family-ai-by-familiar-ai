@@ -671,6 +671,8 @@ class DeviceLinkConfig:
     port: int = 8765  # 仮・2026-11-25
     # 端末から 1 回に受ける言葉の字数の上限（仮・2026-11-25）。打った字でも話した字でも、ふつうはずっと短い。
     max_chars: int = 2000
+    # 新しいアプリの置き場（自動更新・本人の決定・2026-12-26・課題9 §8.14）。`scripts/publish_app.sh` が同じ場所へ置く。
+    app_dir: str = "~/.local/share/paju-app"
 
 
 @dataclass(frozen=True)

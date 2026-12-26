@@ -1428,6 +1428,7 @@ class EmbodiedAgent:
             synth=self._voice_for_device,  # 頼んだ端末への返事の声（端-c c5）
             # 端末の居場所の市区町村を引き、DB に覚える（2026-12-13 本人「キャッシュ持ってください」）
             locate=reverse_geo.Locator(store=self._geo_place_store),
+            app_dir=os.path.expanduser(cfg.app_dir),  # 新しいアプリの置き場（課題9 §8.14）
         )
         try:
             opened = await link.start()

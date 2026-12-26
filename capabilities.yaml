@@ -90,7 +90,8 @@ capabilities:
       device name and passphrase of 16 or more characters) the agent listens on the home
       network (port 8765) and refuses a device whose name and passphrase do not match, so
       a lost device is shut out by removing its pair; without any it listens only on
-      this machine. The private route for
+      this machine. Through the same port and the same check, the app takes its own newer
+      version when one is published, and replaces itself while nobody is talking. The private route for
       family devices from outside the home comes later.
       Implemented in `io/device_link.py`, `core/device_clock.py` and `loop/event_loop.py`.
     enabled: true

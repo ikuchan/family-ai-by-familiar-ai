@@ -26,6 +26,9 @@
 - 受ける相手は、機体の中（127.0.0.0/8）と Tailscale の番地（100.64.0.0/10）だけ（端-d・本人の決定・2026-12-12）。家の Wi-Fi の
   番地からは、合言葉があっても 403 で断る。断る前に頭書きは届いているので、端末には Tailscale の番地を入れる（課題9 §8.11）。
 
+- `/app/version.json` と `/app/paju.apk` で、新しいアプリの版の知らせと APK を渡す（自動更新・本人の決定・2026-12-26・課題9
+  §8.14）。受ける相手の確かめは `/device` と同じ。置くのは `scripts/publish_app.sh`。
+
 ログには端末の名前を印（`redact.tag`）で、言葉を字数で出す（家族の言葉と名前を出さない）。
 """
 
@@ -37,6 +40,7 @@ import hmac
 import ipaddress
 import json
 import logging
+from pathlib import Path
 from typing import Any, AsyncGenerator, Awaitable, Callable, Coroutine
 
 from aiohttp import WSMsgType, web
@@ -106,6 +110,7 @@ async def ffmpeg_opus(pcm: bytes) -> bytes:
     return out
 
 
+APP_FILES = ("version.json", "paju.apk")  # 端末に渡すのはこの 2 つだけ（自動更新・課題9 §8.14）
 _NAME_MAX = 32  # 端末の名前と話者の名前の長さの上限（仮）
 _PENDING_MAX = 3  # 1 台が入口を待たせておける言葉の数（仮）。多すぎる言葉で家の列を埋めない
 KEY_MIN = 15  # 外で待ち受けるのに要る合言葉の長さ（本人の決定・2026-12-12）。短い合言葉は、Tailscale につながる誰かに当てられうる
@@ -122,7 +127,6 @@ def recorded_pcm(name: str) -> bytes:
     録音が無い・読めなければ空（声を送らず、字だけ届く）。速さが違う録音（SBV2 の 44.1 kHz）は線形に補って直す。
     """
     import wave
-    from pathlib import Path
 
     import numpy as np
 
@@ -262,6 +266,7 @@ class DeviceLink:
         synth: "Synth | None" = None,
         encode: Encode = ffmpeg_opus,
         locate: "Locate | None" = None,
+        app_dir: str = "",
     ) -> None:
         self._push = push
         # 端末が添えた緯度経度から市区町村を引く口（2026-12-13）。試験は偽を渡す（外へつながない）
@@ -277,6 +282,7 @@ class DeviceLink:
         #: 端末の名前ごとに、最後に受けた言葉が頼んだ返事の声の形（つなぎ直しても覚えている・無ければ字だけ）
         self._reply_voices: dict[str, str] = {}
         self._encode = encode
+        self._app_dir = app_dir  # 新しいアプリの置き場（空なら渡さない）
         #: 待ち受ける番地。使える合言葉が無ければ機体の中だけ（機体の外の誰もが家族の名前で話しかけられないように）。
         self.host = host if self._keys else _INSIDE
         self._port = port
@@ -299,6 +305,7 @@ class DeviceLink:
         self._closing = False
         app = web.Application()
         app.router.add_get("/device", self._handle)
+        app.router.add_get("/app/{file}", self._handle_app)
         runner = web.AppRunner(app, handle_signals=False)
         await runner.setup()
         site = web.TCPSite(runner, self.host, self._port)
@@ -468,10 +475,10 @@ class DeviceLink:
     def _busy_for(self, device: str) -> bool:
         return self._owner is not None and self._owner != device
 
-    async def _handle(self, request: web.Request) -> web.StreamResponse:
+    def _refuse(self, request: web.Request, name: str) -> "web.Response | None":
+        """受けない相手なら断りの返事、受けるなら None（話すつなぎと、アプリの置き場で同じ）。"""
         if self._closing:
             return web.Response(status=503, text="closing")
-        name = (request.query.get("name") or "").strip()
         if not peer_allowed(request.remote):
             # 番地はログに出さない（Tailscale の番地をリポジトリやログの写しに残さない）。
             if self._keys and self._key_matches(request, name):
@@ -495,6 +502,26 @@ class DeviceLink:
         if self._keys and not self._key_matches(request, name):
             logger.info("device-link 端末（%s）の合言葉が合わないので断った", tag(name))
             return web.Response(status=401, text="unauthorized")
+        return None
+
+    async def _handle_app(self, request: web.Request) -> web.StreamResponse:
+        """新しいアプリの版の知らせか APK を渡す（自動更新・課題9 §8.14）。"""
+        name = (request.query.get("name") or "").strip()
+        refused = self._refuse(request, name)
+        if refused is not None:
+            return refused
+        file = request.match_info["file"]
+        path = Path(self._app_dir) / file
+        if not self._app_dir or file not in APP_FILES or not path.is_file():
+            return web.Response(status=404, text="not found")
+        logger.info("device-link 端末（%s）へアプリの %s を渡す", tag(name), file)
+        return web.FileResponse(path, headers={"Cache-Control": "no-store"})
+
+    async def _handle(self, request: web.Request) -> web.StreamResponse:
+        name = (request.query.get("name") or "").strip()
+        refused = self._refuse(request, name)
+        if refused is not None:
+            return refused
         ws = web.WebSocketResponse(heartbeat=30.0)
         await ws.prepare(request)
         old = self._links.get(name)

@@ -6,6 +6,9 @@
   <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
   <!-- 機体から届いたタイマーとアラームを、端末の時計アプリへ渡す（端-c c6a）。ふつうの許しで、本人に聞く画面は出ない -->
   <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
+  <!-- 自分で新しい版に入れ替わる（機体から取る・本人 2026-12-26・課題9 §8.14） -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
   <!-- 音声認識の働き手を見つけるのに要る（Android 11 から、書かないと見えない） -->
   <!-- Spotify のアプリを開くのにも要る（名前の無い「音楽かけて」・端-c c6b） -->
   <queries><intent><action android:name="android.speech.RecognitionService"/></intent><package android:name="com.spotify.music"/></queries>
@@ -16,5 +19,6 @@
       android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
+    <receiver android:name=".UpdateReceiver" android:exported="false"/>
   </application>
 </manifest>

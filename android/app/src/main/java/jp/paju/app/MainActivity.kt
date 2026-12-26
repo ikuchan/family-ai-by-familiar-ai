@@ -4,6 +4,7 @@ import android.app.Activity
 import android.Manifest
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.location.Location
@@ -36,6 +37,8 @@ import jp.paju.core.Screen
 import jp.paju.core.Wire
 import jp.paju.voice.Ear
 import jp.paju.voice.PajuVoice
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 
 /**
  * 話す画面（課題9 端-c 段 c2）：話者のボタン、返事の字、字の入力。窓が家かほかの端末のものならグレーにする（§7.4）。
@@ -65,7 +68,10 @@ class MainActivity : Activity() {
         PajuVoice(this, object : PajuVoice.Host {
             override fun changed() = render()
             override fun line(text: String) = this@MainActivity.line(text)
-            override fun hello(speakers: List<String>) = showSpeakers(speakers)
+            override fun hello(speakers: List<String>) {
+                showSpeakers(speakers)
+                update() // つながるたび（開いたとき・機体が起動し直したあと）に、新しい版を見る
+            }
             override fun order(order: FromMachine) = this@MainActivity.order(order)
             override fun earLost(why: String) = onEarLost(why)
             override fun hearing(now: PajuVoice.Hearing) {
@@ -93,6 +99,7 @@ class MainActivity : Activity() {
     }
     private val placeStale = Runnable { voice.place = null } // 位置が届かないまま古くなったら、前の場所を言わない
 
+    private var settings: AlertDialog? = null
     private lateinit var status: TextView
     private lateinit var log: TextView
     private lateinit var logScroll: ScrollView
@@ -106,6 +113,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) Updater.retry() // 開き直したら、断られた版ももう一度勧める
         val tablet = resources.configuration.smallestScreenWidthDp >= 600
         speakerBox = LinearLayout(this).apply { orientation = if (tablet) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL }
         status = TextView(this).apply { textSize = 16f; setPadding(dp(12), dp(8), dp(12), dp(8)) }
@@ -182,6 +190,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (Updater.host === updates) Updater.host = null
         main.removeCallbacksAndMessages(null) // 合図の音の仕事が古い画面を掴まないように
         voice.release()
     }
@@ -192,6 +201,26 @@ class MainActivity : Activity() {
         voice.stopListening()
         stopPlace()
         voice.close() // 画面を開いているあいだだけつなぐ・聞く・鳴らす（開いているあいだは画面を消さない）
+    }
+
+    private val updates = object : Updater.Host {
+        // 話の途中、字を打っている途中、設定の途中、画面を閉じたあとは入れ替えない（アプリが一度終わるため）。画面の糸で見る
+        override fun free(): Boolean {
+            val look = FutureTask { started && !voice.talking && input.text.isEmpty() && settings?.isShowing != true }
+            main.post(look)
+            return look.get(5, TimeUnit.SECONDS)
+        }
+        override fun line(text: String) { main.post { this@MainActivity.line(text) } }
+        override fun ask(intent: Intent): Boolean {
+            if (started) startActivity(intent)
+            return started
+        }
+    }
+
+    private fun update() {
+        val url = url() ?: return
+        Updater.host = updates
+        Updater.check(this, url, prefs.getString(KEY_SECRET, "") ?: "")
     }
 
     private fun url(): String? = Address.url(prefs.getString(KEY_ADDRESS, "") ?: "", deviceName())
@@ -364,18 +393,20 @@ class MainActivity : Activity() {
             addView(device)
             addView(secret)
         }
-        AlertDialog.Builder(this)
+        fun save() = prefs.edit()
+            .putString(KEY_ADDRESS, address.text.toString().trim())
+            .putString(KEY_DEVICE, device.text.toString().trim())
+            .putString(KEY_SECRET, secret.text.toString().trim())
+            .apply()
+        settings = AlertDialog.Builder(this)
             .setTitle("設定")
             .setView(box)
             .setPositiveButton("つなぐ") { _, _ ->
-                prefs.edit()
-                    .putString(KEY_ADDRESS, address.text.toString().trim())
-                    .putString(KEY_DEVICE, device.text.toString().trim())
-                    .putString(KEY_SECRET, secret.text.toString().trim())
-                    .apply()
+                save()
                 connect()
             }
             .setNegativeButton("やめる", null)
+            .apply { if (!Updater.allowed(this@MainActivity)) setNeutralButton("自動更新を許可する") { _, _ -> save(); startActivity(Updater.permission(this@MainActivity)) } }
             .show()
     }
 

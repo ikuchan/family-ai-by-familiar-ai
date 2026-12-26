@@ -25,6 +25,9 @@ object Address {
         return "$scheme://$host/device?name=${URLEncoder.encode(name, "UTF-8")}"
     }
 
+    /** 話すつなぎ先（[url] の返り）の隣にある、新しいアプリの置き場の `file`（自動更新・課題9 §8.14）。 */
+    fun app(link: String, file: String): String = "http" + link.removePrefix("ws").replaceFirst("/device?", "/app/$file?")
+
     private val NAMED = Regex("""([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+])(?::(\d{1,5}))?""")
     private val BARE_V6 = Regex("""[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*""")
 

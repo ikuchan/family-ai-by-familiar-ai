@@ -97,6 +97,10 @@ class PajuVoice(context: Context, private val host: Host) {
     private var mic = false // マイクがいま音を取っているか
     private var hearing = Hearing.OFF // 使い手へ最後に知らせたもの
 
+    /** 話の途中か（話している・考え中・返事の声を待つか鳴らすあいだ・名前なしで話せるあいだ）。アプリの入れ替えが待つ（課題9 §8.14）。 */
+    val talking: Boolean
+        get() = ear.hearing || talk.waiting || due || speaking || listen.openFor(SystemClock.elapsedRealtime()) > 0
+
     /** 返事の声の頼み方（画面のトグル）。次に送る言葉から効く。 */
     var replyVoice = ReplyVoice.OFF
 

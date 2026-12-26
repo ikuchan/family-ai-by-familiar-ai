@@ -36,6 +36,7 @@ class TalkTest {
         t.sent()
         t.on(FromMachine.Window(busy = true))
         assertEquals(Screen.BUSY, t.screen)
+        assertEquals(true, t.waiting) // 返事はまだ来るので、アプリの入れ替えは待つ（課題9 §8.14）
     }
 
     @Test

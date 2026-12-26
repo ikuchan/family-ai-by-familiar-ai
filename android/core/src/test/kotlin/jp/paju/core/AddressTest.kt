@@ -40,4 +40,11 @@ class AddressTest {
         assertNull(Address.url("h", "a".repeat(33)))
         assertNull(Address.url("http://h", "tablet-1"))
     }
+
+    @Test
+    fun theAppShelfIsNextToTheLink() {
+        // 新しいアプリは、つないでいる口の隣から同じ端末の名前で取る（課題9 §8.14）
+        assertEquals("http://100.64.0.1:8765/app/version.json?name=tab+1", Address.app("ws://100.64.0.1:8765/device?name=tab+1", "version.json"))
+        assertEquals("https://h:8765/app/paju.apk?name=t", Address.app("wss://h:8765/device?name=t", "paju.apk"))
+    }
 }
