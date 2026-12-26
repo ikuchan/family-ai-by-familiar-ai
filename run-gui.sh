@@ -7,6 +7,7 @@
 #   0（画面を閉じた）・130（Ctrl+C）・143（kill <pid>）は止めたので終わる。それ以外（例外の 1・メモリ不足で OS に
 #   止められた 137・segfault など）は落ちたので、待ってから起動し直す。待つ時間は 10 秒から始め、落ちるたびに 1.5 倍
 #   （上限なし）。10 分以上動いてから落ちたら 10 秒に戻す。kill -9 は 137 になり起動し直すので、止めるときは kill <pid>。
+# 起動し直す前に、落ちたパジュが残した部品を終わらせる（枠の OOMPolicy=continue では systemd が片付けない・2026-12-26）。
 # 毎回 PYTHONFAULTHANDLER=1 を付け、パジュのエラー出力を crash.log に追記する（Python の外の部品で落ちたときに全スレッドの
 # スタックが残る）。落ちた時刻・終了コード・次に待つ秒数は restart.log に残す。渡した引数（--debug など）は毎回渡す。
 # パジュは 1 つだけ動かす（2026-12-08 本人）。どの入口（ログインの自動起動・手・scripts/ship.sh）もここを通るので、最初に
@@ -42,6 +43,23 @@ if ! flock -w "${FAMILIAR_LOCK_WAIT_SEC:-120}" 9; then
     exit 0
 fi
 
+# 落ちたパジュが残した部品（録音・MCP など）を終わらせる。残すと、マイクやメモリを次のパジュと取り合う（環-bq）。
+# 相手は、自分の枠（paju-….scope）の中の、この係のほか全部。ほかの枠（端末から手で起動したとき）には関係の無いものも
+# 居るので、触らない。起動し直すまでの長い待ちの前に済ませる（待つあいだに、この係が止められることがある）。
+end_leftovers() {
+    local procs
+    procs="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/cgroup.procs"
+    case "$procs" in
+        */paju-*.scope/cgroup.procs) ;;
+        *) return ;;
+    esac
+    # shellcheck disable=SC2046  # pid を 1 つずつ渡す
+    kill $(grep -vx "$$" "$procs") 2>/dev/null
+    sleep 2 9>&-
+    # shellcheck disable=SC2046
+    kill -9 $(grep -vx "$$" "$procs") 2>/dev/null
+}
+
 next_wait="$base"
 while true; do
     echo "===== $(now) 起動した（引数：$*）=====" >> "$crash_log"
@@ -62,5 +80,6 @@ while true; do
     line="$(now) 落ちた（終了コード ${code}・動いた ${ran} 秒）。${wait_sec} 秒待って起動し直す"
     echo "$line" | tee -a "$restart_log"
     echo "===== $line =====" >> "$crash_log"
+    end_leftovers
     sleep "$wait_sec" 9>&-  # 待つあいだに run-gui.sh が止められたら、ロックはすぐ空く（sleep に渡さない）
 done

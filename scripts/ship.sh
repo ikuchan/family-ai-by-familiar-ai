@@ -30,6 +30,8 @@ paju_pid() { ps -eo pid,cmd | grep "[.]venv/bin/python .*familiar --gui" | awk '
 #: パジュを、このセッションとは別の枠（systemd の scope `paju-…`）で起動する（2026-12-08 本人「やって」）。setsid だけでは
 #: ship.sh を回したシェルの枠（Claude Code の tmux の枠）に入り、メモリの圧で systemd-oomd がその枠を止めると、パジュと
 #: セッションが一緒に消える（2026-11-10）。ログインの自動起動は paju-autostart.scope に入る。
+#: OOMPolicy=continue：メモリ不足で中の 1 つが OS に止められても、枠ごと片付けない。既定の stop だと run-gui.sh も一緒に止まり、
+#: 起動し直せない（2026-12-26 14:42。落ちたパジュが、手で起動するまで戻らなかった）。systemd-oomd が枠ごと止めるときには効かない。
 #: ユーザーの systemd に届かない（デスクトップが無く、ssh だけで入っているなど）ときは、枠を作れないので前の形（setsid だけ）で
 #: 起動し、その旨と systemd-run の言い分を restart.log に残す（黙って起動しないことを避ける）。
 #: 開発のセッションの変数（`CLAUDE*`・セッションの印やセッションどうしのやりとりのトークン）は渡さない。ship.sh を回すのは
@@ -39,7 +41,7 @@ launch_paju() {
   local v
   for v in $(compgen -e | grep '^CLAUDE'); do unset "$v"; done
   if systemctl --user show-environment >/dev/null 2>&1; then
-    setsid nohup systemd-run --user --scope --collect --unit="paju-$(date +%Y%m%d-%H%M%S)-$$" ./run-gui.sh \
+    setsid nohup systemd-run --user --scope --collect --property=OOMPolicy=continue --unit="paju-$(date +%Y%m%d-%H%M%S)-$$" ./run-gui.sh \
       </dev/null >/dev/null 2>>"$restart_log" &
   else
     echo "$(date '+%F %T') ユーザーの systemd に届かないので、パジュ用の枠を作らずに起動する" | tee -a "$restart_log" >&2

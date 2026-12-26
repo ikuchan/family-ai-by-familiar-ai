@@ -13,7 +13,8 @@ import subprocess
 import time
 from pathlib import Path
 
-SHIP = Path(__file__).resolve().parents[1] / "scripts" / "ship.sh"
+ROOT = Path(__file__).resolve().parents[1]
+SHIP = ROOT / "scripts" / "ship.sh"
 
 
 def _fake(bin_dir: Path, name: str, body: str) -> None:
@@ -68,6 +69,17 @@ def test_paju_starts_in_a_paju_scope(tmp_path):
     unit = next(a for a in args if a.startswith("--unit="))
     assert re.fullmatch(r"--unit=paju-\d{8}-\d{6}-\d+", unit)
     assert args[-1] == "./run-gui.sh"
+
+
+def test_running_out_of_memory_does_not_take_the_restarter_with_it(tmp_path):
+    """メモリ不足でパジュが止められても、起動し直す run-gui.sh を残す（2026-12-26 本人の「A」）。
+
+    枠の既定（`OOMPolicy=stop`）だと、中の 1 つが止められたときに枠ごと片付けられ、誰かが起動するまで返事をしない。
+    """
+    assert "--property=OOMPolicy=continue" in _launch_args(tmp_path, user_systemd=True)
+    (desktop,) = (ROOT / "deploy" / "autostart").glob("*.desktop")
+    run = [x for x in desktop.read_text(encoding="utf-8").splitlines() if x.startswith("Exec=")]
+    assert "--property=OOMPolicy=continue" in run[0].split()
 
 
 def test_without_user_systemd_paju_still_starts_and_says_why(tmp_path):

@@ -216,3 +216,66 @@ def test_a_lock_that_cannot_be_opened_is_not_called_another_paju(tmp_path):
     assert done.returncode == 1 and calls == []
     text = (logs / "restart.log").read_text(encoding="utf-8")
     assert "開けない" in text and "もう 1 つ" not in text
+
+
+#: 1 回目は、別のセッションの部品（`$!`）を残して落ちる。`stubborn` なら TERM を聞かない。2 回目は止めた扱いで終わる。
+_LEAVES_A_PART = r"""#!/usr/bin/env bash
+dir="$(dirname "$0")"
+[ -e "$dir/part" ] && exit 0
+[ -e "$dir/stubborn" ] && trap '' TERM
+setsid sleep 60 </dev/null >/dev/null 2>&1 &
+echo "$!" > "$dir/part"
+sleep 0.3
+exit 137
+"""
+
+
+@pytest.mark.parametrize(
+    "unit, stubborn, left",
+    [("paju-test", False, False), ("paju-test", True, False), ("other-test", False, True)],
+)
+def test_parts_left_by_a_killed_paju_are_ended_before_the_restart(tmp_path, unit, stubborn, left):
+    """落ちたパジュの部品（録音など）を、自分の枠（`paju-…`）の中でだけ終わらせてから起動し直す（環-bq）。
+
+    ほかの枠（端末から手で起動したとき）には関係の無いものも居るので、触らない。
+    """
+    if subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode:
+        pytest.skip("ユーザーの systemd に届かない")
+    fake = tmp_path / "fake.sh"
+    fake.write_text(_LEAVES_A_PART, encoding="utf-8")
+    fake.chmod(0o755)
+    if stubborn:
+        (tmp_path / "stubborn").touch()
+    guard = (
+        tmp_path / "bin"
+    )  # 守り：差し替えが効かなくても、本物のパジュは起動しない（`_run` と同じ）
+    guard.mkdir()
+    (guard / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    (guard / "uv").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{guard}{os.pathsep}{os.environ.get('PATH', '')}",
+        "FAMILIAR_CMD": str(fake),
+        "FAMILIAR_LOG_DIR": str(tmp_path / "logs"),
+        "FAMILIAR_RESTART_BASE_SEC": "0.5",
+    }
+    scope = [
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--collect",
+        f"--unit={unit}-{os.getpid()}-{tmp_path.name}",
+    ]
+    subprocess.run(
+        [*scope, "bash", str(SCRIPT)],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    part = int((tmp_path / "part").read_text())
+    alive = Path(f"/proc/{part}").exists()
+    if alive:
+        os.kill(part, 9)
+    assert alive is left
