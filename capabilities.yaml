@@ -139,7 +139,7 @@ capabilities:
     summary: Read football results, fixtures and standings for the competitions and teams the family follows
     detail: >
       `get_football` reads ESPN's public endpoints (no key) and returns, in Japan time, the results
-      (finished and in-play matches), the fixtures (not started, postponed, cancelled) or the
+      (finished and in-play matches, with who scored and in which minute when the source has it), the fixtures (not started, postponed, cancelled) or the
       standings (top 10 and the asked team) for one target. The team is passed in its English spelling; when Paju is not sure how a foreign team's Japanese name is spelled in English, it looks the spelling up first (search_deferred), because on 2026-12-21 a wrong spelling fetched another team's row. The targets are the lines of the
       「見ているサッカー」 section of ME.md (a league code, or a team number for a national team);
       without that section the tool is not offered. Football results are not looked up with search
@@ -150,7 +150,7 @@ capabilities:
       they are remembered (`core/football_watch.py`); the T loop checks it by match id every 5 minutes and,
       when it ends, puts the result on the prefetched-notice list so it is told to whoever is near
       (or when someone comes). Only then may Paju say it will tell when the match ends.
-      How to say it (score and win or loss first, times as seen from now) is in the skill
+      How to say it (score and win or loss first, then how the match went, times as seen from now) is in the skill
       `skills/サッカー.md`.
       It is offered both when the family asks and when Paju itself wants to know (seeking).
       Implemented in `tools/football.py` and `core/football_sources.py`.

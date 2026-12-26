@@ -7,10 +7,13 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 JST = timezone(timedelta(hours=9))
 SECTION = "見ているサッカー"
@@ -148,10 +151,55 @@ def _day(t: datetime, timed: bool = True) -> str:
     return f"{day}{t:%H:%M}" if timed else f"{day}時刻未定"
 
 
+#: 得点の経過の見出し。これがある返りは、経過まで話せる長さの返事にする（`_researched`）。
+GOALS_MARK = "【得点】"
+
+
+def goals_text(ev: dict) -> str:
+    """だれが何分に決めたかと、その時点の得点。経過が無い・結果の得点と合わないなら空（違う経過を話さない）。"""
+    home, away = _sides(ev)
+    ids = [str((c.get("team") or {}).get("id") or "") for c in (home, away)]
+    score = [0, 0]
+    told: list[str] = []
+    for d in _comp(ev).get("details") or []:
+        if not d.get("scoringPlay") or d.get("shootout"):
+            continue
+        team = str((d.get("team") or {}).get("id") or "")
+        if not team or team not in ids:
+            return ""
+        side = ids.index(team)
+        score[side] += 1
+        clock = str((d.get("clock") or {}).get("displayValue") or "").replace("'", "")
+        # 選手の名前は、大会の一覧では `athletesInvolved`、番号で引いた試合では `participants[].athlete` に入る
+        people = d.get("athletesInvolved") or [
+            p.get("athlete") or {} for p in d.get("participants") or []
+        ]
+        who = str((people[0] if people else {}).get("displayName") or "")
+        if d.get("ownGoal"):
+            # 取り先のチームは点が入った側で、選手はその相手の側
+            who = f"相手の{who}のオウンゴール" if who else "オウンゴール"
+        elif d.get("penaltyKick"):
+            who = f"{who}・PK" if who else "PK"
+        scorer = " ".join(x for x in (_name((home, away)[side]), who) if x)
+        told.append(f"{clock}分 {scorer}（{score[0]}-{score[1]}）")
+    if not told or [str(n) for n in score] != [_score(home), _score(away)]:
+        return ""
+    return GOALS_MARK + "、".join(told)
+
+
 def match_lines(
-    events: "list[dict]", *, kind: str, now: datetime, days: int, team: str = ""
+    events: "list[dict]",
+    *,
+    kind: str,
+    now: datetime,
+    days: int,
+    team: str = "",
+    goals: bool = False,
 ) -> "list[str]":
-    """結果（終わった・試合中）か日程（始まっていない・延期・中止）を、日本時間の窓で選んで 1 試合 1 行にする。"""
+    """結果（終わった・試合中）か日程（始まっていない・延期・中止）を、日本時間の窓で選んで 1 試合 1 行にする。
+
+    `goals`：得点の経過を行の後ろに付ける（結果を聞かれたとき・決定 12）。
+    """
     start, end = window(kind, now, days)
     want = (team or "").strip().lower()
     rows: list[tuple[datetime, str]] = []
@@ -177,6 +225,11 @@ def match_lines(
             line = f"- {day} {word} {_name(home)} 対 {_name(away)}"
         else:
             line = f"- {day} {word} {_name(home)} {_score(home)}-{_score(away)} {_name(away)}"
+            if goals:
+                try:
+                    line += goals_text(ev)
+                except (AttributeError, TypeError):  # 経過の形が変わっても、得点は返す
+                    logger.warning("サッカー：得点の経過の形が読めなかった", exc_info=True)
         if line not in seen:
             seen.add(line)
             rows.append((t, line))

@@ -39,6 +39,7 @@ from ..store.relations import KIND_EXCHANGE, KIND_REACTION, KIND_REVISION
 from ..io.dif import DIF
 from ..voice_guard import get_shared_voice_guard
 from ..core import (
+    football_sources,
     dates_from_now,
     family_now,
     final_version,
@@ -1100,8 +1101,15 @@ class InformationProcessing:
         )
 
     def _researched(self) -> bool:
-        """この求めでネット調査（`search_deferred`／`fetch_deferred`）を投げたか（返事の予算用）。"""
-        return any(lk.action in ("search_deferred", "fetch_deferred") for lk in self._req.lookups)
+        """この求めでネット調査（`search_deferred`／`fetch_deferred`）を投げたか（返事の予算用）。
+
+        試合の結果に得点の経過があるときも同じ長さにする（経過まで話す・2026-12-26 本人の「B」）。
+        """
+        return any(
+            lk.action in ("search_deferred", "fetch_deferred")
+            or (lk.action == "get_football" and football_sources.GOALS_MARK in (lk.result or ""))
+            for lk in self._req.lookups
+        )
 
     def _seen_image(self, memories: "list | None" = None) -> "tuple[str, str] | None":
         """この求めで**最後に見た**画像を (base64, 在りか) で返す。無ければ None。

@@ -75,8 +75,8 @@ def test_the_next_request_after_an_answer_counts_again(caplog):
     """数えるのをやめるのは、答えた求めだけ。次の求めは初めから数える。"""
     _play(
         caplog,
-        0.1,
-        ["request_opened", "speech_began", "speech_ended", "request_closed", "request_opened", 0.3],
+        1.0,  # 混み合いで移りが遅れても、前の求めのうちには届かない長さ（0.1 では 1 回多く数えて揺れた）
+        ["request_opened", "speech_began", "speech_ended", "request_closed", "request_opened", 1.3],
     )
     assert _limit_events(caplog) == 1
 

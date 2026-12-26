@@ -42,6 +42,8 @@ _BACKUP = "https://v3.football.api-sports.io"
 NOT_THIS_SEASON = (
     "- 該当する試合は無い（見たのは今のシーズンだけ。前のシーズンの試合は検索で確かめる）"
 )
+#: 代表の得点の経過を待つ秒。得点はもう読めているので、長くは待たせない。
+GOALS_SEC = 3.0
 KINDS = ("結果", "日程", "順位")
 _WEEKDAY = "月火水木金土日"
 
@@ -50,7 +52,7 @@ def tool_definition(targets: "list[fs.Target]") -> "dict[str, Any]":
     return {
         "name": "get_football",
         "description": (
-            "家族が見ているサッカーの大会と代表の、試合の結果・日程・順位を取る（時刻は日本時間）。"
+            "家族が見ているサッカーの大会と代表の、試合の結果（だれが何分に点を入れたかも）・日程・順位を取る（時刻は日本時間）。"
             "これらの試合の結果、次の試合、順位を尋ねられたら、検索ではなくこれを使う。"
             "チームの名前は英語の綴りの一部でよい（例：大会の中の 1 チームに絞るとき）。"
         ),
@@ -150,7 +152,7 @@ class FootballTool:
         days_read: "dict[str, asyncio.Task[Any]]" = {}  # 予備は同じ日を 1 回だけ引く（1 日 100 回の枠）
         seen: list[dict] = []  # ESPN で読んだ試合（段 2：終わっていない試合を覚える）
         got = await asyncio.gather(
-            *(self._read(t, kind, team, days, now, top, days_read, seen) for t in chosen),
+            *(self._read(t, kind, team, days, now, top, days_read, seen, watch) for t in chosen),
             return_exceptions=True,
         )
         body: list[str] = []
@@ -215,6 +217,28 @@ class FootballTool:
                 out[i] = {"id": i, "date": comp.get("date"), "competitions": [comp]}
         return out
 
+    async def _with_goals(self, events: "list[dict]") -> "list[dict]":
+        """代表の日程には得点の経過が無いので、番号で引いて写す。添えものなので、読めない・遅いなら無しで返す。
+
+        写すのは経過だけ。試合の状態や分は日程のものを使う（番号で引いた側には無いことがあり、見守りとも食い違う）。
+        """
+
+        async def one(e: dict) -> dict:
+            i = str(e.get("id") or "")
+            if not i:
+                return e
+            try:
+                full = await asyncio.wait_for(self.events_by_id([i]), GOALS_SEC)
+            except Exception as x:  # noqa: BLE001
+                logger.warning(
+                    "サッカー：得点の経過を読めなかった（%s）", type(x).__name__, exc_info=x
+                )
+                return e
+            more = fs._comp(full.get(i) or {}).get("details")
+            return {**e, "competitions": [{**fs._comp(e), "details": more}]} if more else e
+
+        return list(await asyncio.gather(*(one(e) for e in events)))
+
     async def _read(
         self,
         target: fs.Target,
@@ -225,10 +249,11 @@ class FootballTool:
         top: int,
         days_read: "dict[str, asyncio.Task[Any]]",
         seen: "list[dict] | None" = None,
+        goals: bool = False,
     ) -> "tuple[list[str], str, str]":
         """（行, 添え書き, 出典）。ESPN が答えなければ、結果と日程だけ予備の取り先で補う（段 3）。"""
         try:
-            lines, note = await self._lines(target, kind, team, days, now, top, seen)
+            lines, note = await self._lines(target, kind, team, days, now, top, seen, goals)
             return lines, note, "ESPN"
         except Exception as e:
             # 大会のコードは INFO 以上に出さない（家族が見ている大会が分かる・試験からも外した）。どれかは debug で見る。
@@ -297,8 +322,9 @@ class FootballTool:
         now: datetime,
         top: int,
         seen: "list[dict] | None" = None,
+        goals: bool = False,
     ) -> "tuple[list[str], str]":
-        """`seen`：読んだ試合を足す（終わっていない試合を覚えるため・段 2）。"""
+        """`seen`：読んだ試合を足す（終わっていない試合を覚えるため・段 2）。`goals`：得点の経過を付ける（決定 12）。"""
         seen = seen if seen is not None else []
         if kind == "順位":
             data = await self._fetch_json(f"{_STANDINGS}/{target.league}/standings")
@@ -310,7 +336,13 @@ class FootballTool:
                 data = await self._fetch_json(f"{base}/schedule")
                 events = list(data.get("events") or [])
                 seen += events
-                lines = fs.match_lines(events, kind=kind, now=now, days=0, team=team)[-5:]
+                shown = [
+                    e for e in events if fs.match_lines([e], kind=kind, now=now, days=0, team=team)
+                ]
+                shown = sorted(shown, key=lambda e: str(e.get("date")))[-5:]
+                if goals:
+                    shown = await self._with_goals(shown)
+                lines = fs.match_lines(shown, kind=kind, now=now, days=0, team=team, goals=goals)
                 return lines or [NOT_THIS_SEASON], "（直近 5 試合まで）"
             # 次の 1 試合（`nextEvent`）は添えもの。読めなくても日程は返す（見直しの指摘）。
             got: "list[Any]" = list(
@@ -344,7 +376,7 @@ class FootballTool:
             now if kind == "結果" else end - timedelta(days=1)
         )  # 日程の終わりは次の日の 0 時（含まない）
         span = f"（{start:%m/%d}〜{last:%m/%d}）"
-        return fs.match_lines(events, kind=kind, now=now, days=days, team=team), span
+        return fs.match_lines(events, kind=kind, now=now, days=days, team=team, goals=goals), span
 
 
 async def _get_json(url: str) -> Any:
