@@ -92,6 +92,7 @@ def test_the_lead_is_the_experiments_sentence_and_the_returned_tool_is_not_offer
                 "get_weather",  # 天気の器は無い（知-bx）
                 "get_football",  # 試合の器は無い（知-by）
                 "get_news",  # ニュースの器は無い（知-ca）
+                "set_destination",  # 車の中の端末の求めではない（課題9 §8.15）
                 "house_rules",
                 "family_schedule",
                 "notion_search",

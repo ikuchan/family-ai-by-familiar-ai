@@ -284,6 +284,12 @@ _EXTRA_ACTIONS: dict[str, tuple[str, str]] = {
         "",
         '"cancel_alarm"（「アラーム止めて」「明日の起こすのやめて」。tool_input に {"id": 番号か "all"}。番号は [アラーム] の枠）',
     ),
+    # 行き先（課題9 §8.15）。車の中の端末の求めでだけ候補に載る。
+    "set_destination": (
+        "",
+        '"set_destination"（車の画面に行き先を出す。tool_input に {"name": "言われた行き先の名前をそのまま（家・会社も）"}。'
+        '行き先を消してと言われたら {"clear": true}。場所の名前が言葉にも直前のやりとりにも無ければ {}）',
+    ),
     # 音楽（知-ak 段 6・2026-10-07）。タイマーと同じく**調停が自分でかける**——道具の入力を `tool_input` に書く。
     # 載せていなかったので、調停は音楽を選べず、主LLM へ倒れたときだけ鳴らしにいった。
     "play_music": (
@@ -437,6 +443,11 @@ def assemble(
         query = str(tool_input.get("label") or tool_input.get("id") or query or action).strip()
         # 道具は 0.1 秒で返る。つなぎを言うと、返りを見て言う一言と同じ文が 2 回出る（実機 08:59）。
         text = ""
+    if action == "set_destination":
+        # 名前が書けていなくても投げ、道具が「どこまで行くのかを聞く」と返す。主LLM に回すと、記憶に何も無いまま着く時間を
+        # 作った（2026-12-26 の箱）。道具はすぐ返るので、つなぎは言わない。
+        tool_input = tool_input or {}
+        query, text = str(tool_input.get("name") or "").strip() or action, ""
     if action in _MUSIC_ACTIONS:
         # 音楽の道具は語ではなく道具の入力（曲の名前）を受ける。語が空のまま残ると「動作なのに語が無い」で倒れ、
         # Jev が play_music を選んでも必ず主LLM に回っていた（2026-10-09・出-ay 段 4-2）。タイマーと同じく入力から語を作る。
@@ -1329,7 +1340,8 @@ class Arbiter:
         before = str(meaning.get("choice") or "")
         meaning = um.settle_meaning(meaning)
         m = str(meaning.get("choice") or "")
-        if m != before:
+        settled = m != before
+        if settled:
             reread = "・".join(p for p in (reread, f"意味を返す側にした（{before}→{m}）") if p)
             # 見立ての「たぶん」は Jev の生の確率で決める（割り直した値で言い切りを強めない・環-at）。
             raw = got["meaning"].get("probabilities") or {}
@@ -1376,6 +1388,9 @@ class Arbiter:
                         if str(k).startswith("recall")
                     ),
                 )
+            if settled and acts:
+                # 弱く割れて返す側に置き換えた意味では、画面の行き先も動かさない（課題9 §8.15）。
+                acts = um.without(acts, "set_destination")
             outcome = um.decide(meaning, acts, about_paju=about_paju)
         else:
             # 並べていない意味（使えない道具）が返ってきたら使わない。首を回せないのに回す、などを防ぐ。
@@ -1780,6 +1795,7 @@ _TOOL_ACTIONS = frozenset(
         "resume_timer",
         "set_alarm",
         "cancel_alarm",
+        "set_destination",
         "play_music",
         "stop_music",
         "next_track",

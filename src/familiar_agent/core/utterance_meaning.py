@@ -133,6 +133,11 @@ ACTIONS: "dict[str, str]" = {
     "resume_timer": "タイマーを再開する",
     "set_alarm": "アラームを掛ける（何時に鳴る）",
     "cancel_alarm": "アラームを取り消す",
+    # 車の中の端末の求めでだけ並ぶ（課題9 §8.15）。この文で jev は作った言葉 15 問を 2 回とも正しく分けた（2026-12-26）。
+    "set_destination": (
+        "車の画面に行き先を出す・消す（〜まで何分？・行き先は〜・〜に行くよ・いまから〜に向かう・行き先を消して。"
+        "所要時間は端末が画面に出す）。前に行った話や、別の日に行く話は当たらない"
+    ),
     "start_stopwatch": "ストップウォッチで測り始める",
     "stop_stopwatch": "ストップウォッチを止めて測った長さを言う",
     # 「待って」の断りは古い問いにあった（出-au 段 5-7d）。段 4-4c で移し漏れ、段 5 で戻した（2026-10-10 本人の決定ア）。
@@ -189,6 +194,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
     # 考えて返すは、いまの時刻・掛けたアラームの時刻を尋ねられたとき（12/05 09:13「今何時かわかってる?」は答える動作が無く
     # 聞き返し、見立てのアラームを預けて「はい」で掛けた。jev-1.14.0 で答えるを選び、掛ける・止める頼みは変わらなかった）。
     "time": (
+        "set_destination",
         "set_timer",
         "cancel_timer",
         "pause_timer",
@@ -204,6 +210,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
     "speaking": ("quiet", "lift_quiet", "pass", "ask_back"),
     "look": ("look", "see", *_COMMON),
     "research": (
+        "set_destination",
         "get_weather",
         "get_football",
         "get_news",
@@ -222,7 +229,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
         *_COMMON,
     ),
     "answerable": ("reply_full", "reply_light", *_COMMON),
-    "other": ("reply_light", "reply_full", *_COMMON),
+    "other": ("set_destination", "reply_light", "reply_full", *_COMMON),
     "off_context": ("silent",),  # 名前が無ければいつも黙る（出-db 段 B）。2 回目は聞かない
     "unformed": ("silent",),
 }
@@ -262,7 +269,13 @@ def offered(*, music: bool, camera: bool, suggesting: bool = False) -> "list[str
 #: 家族の情報源の動作のうち、繋がっているときだけ並べる道具（家の記録・本人の記録）。記憶はいつも並べる（知-ax）。
 _HOUSE_TOOLS = frozenset({"family_schedule", "house_rules", "notion_search", "journal", "vault"})
 #: 使えるときだけ並べる動作（繋がっている家の記録の道具と、深く調べる・出-dh）。使えるかは呼び手が `tools` で渡す。
-_WHEN_AVAILABLE = _HOUSE_TOOLS | {"deep_research", "get_weather", "get_football", "get_news"}
+_WHEN_AVAILABLE = _HOUSE_TOOLS | {
+    "deep_research",
+    "get_weather",
+    "get_football",
+    "get_news",
+    "set_destination",
+}
 #: 名前を言わずに否定したとき（「ちがうよ」）に選ぶ、いまの話者の印（古い問いから移した・段 5）。
 _NAMELESS = "（名前を言わずに否定したときも、いま話者としている人のこれ）"
 

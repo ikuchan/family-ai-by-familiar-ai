@@ -9,6 +9,7 @@
 - 会話が続くあいだ：アプリが名前なしの声を送るあいだ（見本の `window_sec`）が、機体の窓の長さと同じ（端-c c3）。
 - 端末の時計：タイマー（秒と名前）とアラーム（時と分と名前）の字が、アプリの読む字と同じ（端-c c6a）。
 - 端末の Spotify：開く URI（空なら Spotify を開くだけ）の字が、アプリの読む字と同じ（端-c c6b 段 1）。
+- 車の端末の行き先：名前（空なら消す）の字が、アプリの読む字と同じ（§8.15）。
 - 考え中の合図：アプリが `cue` の種類で鳴らす音と間隔（見本の `beeps`・`beep_interval_sec`）が、機体の電子音と同じ（端-c c4）。
 """
 
@@ -24,7 +25,7 @@ import aiohttp
 from familiar_agent.core.device_clock import clock_order
 from familiar_agent.core.silence_rules import names_me
 from familiar_agent.core.wake_strictness import is_name_only, is_name_repeat
-from familiar_agent.core.device_place import Town
+from familiar_agent.core.device_place import Town, destination_order
 from familiar_agent.io.device_link import DeviceLink
 
 WIRE = json.loads((Path(__file__).parent / "data" / "device_wire.json").read_text("utf-8"))
@@ -105,6 +106,11 @@ def test_what_the_machine_sends_is_the_shared_sample_letter_for_letter():
         assert await _raw(tab) == fm[10]
         link.send(TAB, "music", {"uri": ""})
         assert await _raw(tab) == fm[11]
+        # 車の端末の画面に出す行き先（§8.15）。空の名前は、行き先を消す
+        link.send(TAB, "destination", destination_order({"name": "羽田空港"}))
+        assert await _raw(tab) == fm[12]
+        link.send(TAB, "destination", destination_order({"clear": True}))
+        assert await _raw(tab) == fm[13]
 
     _run(body)
 

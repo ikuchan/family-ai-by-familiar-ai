@@ -24,7 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
-from ..core.device_place import Where
+from ..core.device_place import DESTINATION_TOOL, Where, destination_order
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -91,6 +91,7 @@ from .actions import (
     _LOOKUP_ACTIONS,
     _MCP_LOOKUPS,
     _DEVICE_CLOCK_ACTIONS,
+    _DEVICE_DESTINATION_ACTIONS,
     _DEVICE_MUSIC_ACTIONS,
     _HOME_ONLY_ACTIONS,
     _MUSIC_ACTIONS,
@@ -1323,7 +1324,14 @@ class InformationProcessing:
         return next((lk for lk in self._req.lookups if lk.query == query), None)
 
     def _asked_before(self, query: str, *, net: bool) -> "Lookup | None":
-        """この求めで、同じ見出しをもう頼んだ器。言い直されて置き換えたものと、開けなかった個人の記録は、調べていないので除く（出-eo 第 30・32 段）。"""
+        """この求めで、同じ見出しをもう頼んだ器。言い直されて置き換えたものと、開けなかった個人の記録は、調べていないので除く（出-eo 第 30・32 段）。
+
+        端末の画面の行き先は、いま出ているもの（最後に渡したもの）だけと比べる。前の行き先へ戻すのは、もう一度渡す頼みである。
+        """
+        shown = next(
+            (k for k in reversed(self._req.lookups) if k.action in _DEVICE_DESTINATION_ACTIONS),
+            None,
+        )
         return next(
             (
                 lk
@@ -1331,6 +1339,7 @@ class InformationProcessing:
                 if lk.query == query
                 and lk.net == net
                 and lk.result not in (REPLACED_BY_REACTION, NOT_OPENED)
+                and (lk is shown or lk.action not in _DEVICE_DESTINATION_ACTIONS)
             ),
             None,
         )
@@ -2167,6 +2176,9 @@ class InformationProcessing:
             # 端末の求めのタイマーとアラームは端末の時計アプリへ（端-c c6a）。家の確認待ちは見ない（端末の確認は聞かない）
             self._device_clock(action, tool_input, query, intent_id, index)
             return
+        if action in _DEVICE_DESTINATION_ACTIONS:
+            self._device_destination(tool_input, query, intent_id, index)
+            return
         if action in _DEVICE_MUSIC_ACTIONS and self._req_device():
             # 端末の求めの音楽は端末の Spotify で開く（端-c c6b 段 1）。家では鳴らさない
             await self._device_music(action, tool_input, query, intent_id, index)
@@ -2904,6 +2916,8 @@ class InformationProcessing:
         # アラーム（知-q）。器（`agent._alarm_tool`）が無ければ渡さない。
         "set_alarm": lambda ip: _alarm_def(ip._agent, "set_alarm"),
         "cancel_alarm": lambda ip: _alarm_def(ip._agent, "cancel_alarm"),
+        # 行き先（課題9 §8.15）。車の中の端末の求めでだけ渡す。
+        "set_destination": lambda ip: [DESTINATION_TOOL] if ip._in_car() else [],
         # 印刷（知-bo）。器（`agent._print_tool`）が無ければ渡さない。
         "print_document": lambda ip: _print_def(ip._agent),
         # 天気（知-bx）。器（`agent._weather_tool`）が無ければ渡さない。
@@ -3026,6 +3040,7 @@ class InformationProcessing:
                     "vault",
                     *_TIMER_ACTIONS,
                     *_ALARM_ACTIONS,
+                    *_DEVICE_DESTINATION_ACTIONS,
                     *_STOPWATCH_ACTIONS,
                     *_CONFIRM_ACTIONS,
                     # 音楽（知-ak 段 6）。すすめた曲への返事は、返事を待っているときだけ道具の定義が出る（出-ay 段 4-4f）。
@@ -3699,7 +3714,7 @@ class InformationProcessing:
         in_flight = [lk for lk in self._req.lookups if lk.in_flight]
         if not self._background_tasks and not in_flight and self._req.request_id is None:
             return
-        dropped = [f"{lk.index}番：{lk.action}「{lk.query}」" for lk in in_flight]
+        dropped = [f"{lk.index}番：{lk.action}（{chars(lk.query)}）" for lk in in_flight]
         drained = self._drop_work()
 
         self._request_generation += 1
@@ -6395,6 +6410,45 @@ class InformationProcessing:
                 intent_id=intent_id,
                 index=index,
                 failed=failed,
+            )
+        )
+
+    def _in_car(self) -> bool:
+        """車の中だと添えた端末の求めか（課題9 §8.15）。"""
+        place = self._device_place()
+        return place is not None and place.in_car
+
+    def _device_destination(
+        self, tool_input: dict, query: str, intent_id: str | None, index: int
+    ) -> None:
+        """言われた行き先を、頼んだ車の端末の画面へ渡す（課題9 §8.15・2026-12-26 本人）。名前はログに出さない。
+
+        所要時間を引いて出すのは端末で、機体は知らない。届いたかも知らないので「頼んだ」と書く。名前が無いのは失敗にしない
+        （失敗にすると、言い足された行き先をこの求めで渡せない）。
+        """
+        in_car = self._in_car()
+        order = destination_order(tool_input) if in_car else "車の中の端末からしか使えない"
+        if isinstance(order, str):
+            result = order
+        else:
+            self._to_device("destination", order)
+            logger.info(
+                "event-loop 端末の画面へ行き先を%sよう頼んだ", "出す" if order["name"] else "消す"
+            )
+            result = (
+                f"車の画面に、行き先「{order['name']}」を出すよう頼んだ（所要時間は画面に出る）。"
+                "「画面に出すね」と短く伝えるだけにして、分や距離は言わない"
+                if order["name"]
+                else "車の画面の行き先を、消すよう頼んだ"
+            )
+        self._triggers.put_nowait(
+            Trigger(
+                kind="完了",
+                query=query,
+                result=result,
+                intent_id=intent_id,
+                index=index,
+                failed=not in_car,
             )
         )
 

@@ -44,7 +44,7 @@ class PajuVoice(context: Context, private val host: Host) {
         /** つないだ。機体の家族の呼び名（話者のボタンに並べる）。 */
         fun hello(speakers: List<String>) = Unit
 
-        /** 機体から届いた頼み（タイマー・アラーム・Spotify）。渡すのは [Talk.on] が返したとき。 */
+        /** 機体から届いた頼み（タイマー・アラーム・行き先・Spotify）。渡すのは [Talk.on] が返したとき。 */
         fun order(order: FromMachine) = Unit
 
         /** 聞けなくなった（マイクの許しが無い・書き起こせない）。訳の一行。 */

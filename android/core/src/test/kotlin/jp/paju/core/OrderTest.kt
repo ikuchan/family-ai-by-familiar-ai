@@ -21,6 +21,8 @@ class OrderTest {
         val t = waiting()
         assertEquals(listOf<FromMachine>(timer), t.on(timer))
         assertEquals(listOf<FromMachine>(alarm), t.on(alarm))
+        val destination = FromMachine.Destination("公園")
+        assertEquals(listOf<FromMachine>(destination), t.on(destination))
         assertEquals(none, t.on(FromMachine.Closed))
     }
 

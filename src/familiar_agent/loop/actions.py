@@ -55,6 +55,7 @@ _FULL_ACTIONS = (
     "resume_timer",
     "set_alarm",
     "cancel_alarm",
+    "set_destination",  # 行き先を車の端末の画面に出す（課題9 §8.15）。車の中の端末の求めでだけ渡る
     # 音楽（知-aa 段 1・2026-09-21）。器（`agent._music_tool`）が無ければ渡らない。
     "play_music",
     "stop_music",
@@ -114,6 +115,8 @@ _CONFIRM_ACTIONS = ("confirm", "decline")
 _DEVICE_CLOCK_ACTIONS = ("set_timer", "set_alarm")
 # 端末の求めでは、頼んだ端末の Spotify を開いて示す道具（端-c c6b 段 1）。探し方は家と同じで、家では鳴らさない。
 _DEVICE_MUSIC_ACTIONS = ("play_music",)
+# 行き先を、頼んだ車の端末の画面へ渡す道具（課題9 §8.15）。車の中の端末の求めでだけ使う。
+_DEVICE_DESTINATION_ACTIONS = ("set_destination",)
 # 端末の求めでは使わない道具（端-b 段 1-ろ-2・仮）。家の音（鳴らす・止める・音量）と印刷を扱うか、家で聞いた確認の答えを読む。
 # 端末の求めには出さず、呼ばれても断る。止める道具は端末からも使わない（2026-11-25 本人「止められなくていいです」）。
 # 音楽を止める・飛ばす・音量・すすめた曲の返事は、端末の Spotify を機体から操れるようになる（c6b 段 2）までここに置く。
@@ -170,6 +173,7 @@ _LOOKUP_ACTIONS = (
     *_MCP_LOOKUPS.keys(),
     *_TIMER_ACTIONS,
     *_ALARM_ACTIONS,
+    *_DEVICE_DESTINATION_ACTIONS,
     *_PRINT_ACTIONS,
     *_WEATHER_ACTIONS,
     *_FOOTBALL_ACTIONS,
@@ -207,6 +211,11 @@ def _query_label(action: str, tool_input: dict) -> str:
         return {"set_alarm": "アラームを掛ける", "cancel_alarm": "アラームを止める"}[action] + (
             f"「{what}」" if what else ""
         )
+    if action in _DEVICE_DESTINATION_ACTIONS:
+        what = str(tool_input.get("name") or "").strip()
+        if what:
+            return f"行き先を画面に出す「{what}」"
+        return "行き先を画面から消す" if tool_input.get("clear") is True else "行き先を画面に出す"
     if action in _WEATHER_ACTIONS:
         return "天気予報を見る"
     if action in _FOOTBALL_ACTIONS:

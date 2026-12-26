@@ -27,6 +27,8 @@ class WireFixtureTest {
                 FromMachine.Alarm(hour = 7, minute = 30, label = "起こす"),
                 FromMachine.Music(uri = "spotify:playlist:0000000000000000000000"),
                 FromMachine.Music(uri = ""),
+                FromMachine.Destination(name = "羽田空港"),
+                FromMachine.Destination(name = ""),
             ),
             fm,
         )
@@ -74,6 +76,13 @@ class WireFixtureTest {
         assertNull(Wire.decode("""{"type": "music", "uri": "spotify:"}"""))
         assertNull(Wire.decode("""{"type": "music", "uri": "spotify:track:\u0085"}"""))
         assertNull(Wire.decode("""{"type": "music"}"""))
+    }
+
+    @Test
+    fun dropsADestinationWithoutAName() {
+        // 名前の無い頼みを「行き先を消す」（空の名前）と読まない
+        assertNull(Wire.decode("""{"type": "destination"}"""))
+        assertNull(Wire.decode("""{"type": "destination", "name": 3}"""))
     }
 
     @Test

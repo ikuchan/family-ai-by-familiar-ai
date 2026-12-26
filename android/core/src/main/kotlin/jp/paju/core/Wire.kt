@@ -35,6 +35,9 @@ sealed interface FromMachine {
     /** 端末の Spotify を開いて示す（端-c c6b 段 1）。`uri` は Spotify の URI で、空なら Spotify を開くだけ。 */
     data class Music(val uri: String) : FromMachine
 
+    /** 車の端末の画面に出す行き先（課題9 §8.15）。`name` は言われた名前のままで、空なら行き先を消す。車の中だと添えた端末にだけ届く。 */
+    data class Destination(val name: String) : FromMachine
+
     /**
      * 返事の声が始まる（端-c c5・§8.12）。続く音（バイナリ）の形式。`pcm_s16le`（生のまま・`rate` Hz・16 bit・1 ch）か
      * `webm_opus`（縮めた・`rate` は 0）。
@@ -113,6 +116,7 @@ object Wire {
                 label = m["label"] as? String ?: return null,
             )
             "music" -> FromMachine.Music((m["uri"] as? String)?.takeIf(::isSpotify) ?: return null)
+            "destination" -> FromMachine.Destination(m["name"] as? String ?: return null)
             "voice" -> when (m["format"]) {
                 PCM -> FromMachine.Voice(PCM, whole(m["rate"], 8_000..48_000) ?: return null)
                 OPUS -> FromMachine.Voice(OPUS, 0)

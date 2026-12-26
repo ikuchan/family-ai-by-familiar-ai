@@ -82,6 +82,9 @@ capabilities:
       presses play there (with no name, Spotify is only opened), and the agent does not know
       whether it plays; the device opens Spotify only when the request has closed, and the
       agent tells what it opened and that play is pressed on the device.
+      When the device says it is in a car, a destination said by the family member (`set_destination`)
+      is handed to that device, which looks up the travel time and shows it on its screen (`clear` removes it); the agent
+      does not know the minutes or the distance and does not say them.
       Other tools that make sound at home (stopping, pausing or cancelling a timer or an
       alarm, stopwatch, stopping, skipping or turning music up or down, answering a
       suggested song, printing) and the person's own tools (vault, journal) are not offered
@@ -93,7 +96,7 @@ capabilities:
       this machine. Through the same port and the same check, the app takes its own newer
       version when one is published, and replaces itself while nobody is talking. The private route for
       family devices from outside the home comes later.
-      Implemented in `io/device_link.py`, `core/device_clock.py` and `loop/event_loop.py`.
+      Implemented in `io/device_link.py`, `core/device_clock.py`, `core/device_place.py` and `loop/event_loop.py`.
     enabled: true
   - id: camera_vision
     summary: Capture and interpret images from a camera (RTSP or USB webcam)

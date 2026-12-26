@@ -102,6 +102,7 @@ _DONE: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "start_stopwatch": ("ストップウォッチで測り始めた", ("tell_light",)),
     "stop_stopwatch": ("ストップウォッチを止めた", ("tell_light",)),
     "print_document": ("印刷を頼んだ", ("tell_light",)),
+    "set_destination": ("車の画面に行き先を出した・消した", ("tell_light",)),
     "confirm": ("確認待ちに答えた", ("tell_light",)),
     "decline": ("確認待ちに答えた", ("tell_light",)),
 }

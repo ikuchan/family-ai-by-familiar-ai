@@ -37,10 +37,12 @@ class Town:
 
 @dataclass(frozen=True)
 class Where:
-    """求めが持つ居場所。`note` は話し手の欄に添える一言、`town` は天気の地点（引けなければ None）。"""
+    """求めが持つ居場所。`note` は話し手の欄に添える一言、`town` は天気の地点（引けなければ None）、`in_car` は車の中か
+    （行き先を画面に出す道具は、車の中の端末の求めにだけ出す・課題9 §8.15）。"""
 
     note: str
     town: "Town | None" = None
+    in_car: bool = False
 
 
 def _number(v: object, limit: float) -> "float | None":
@@ -87,7 +89,49 @@ def where(*, in_car: bool, town: "Town | None") -> "Where | None":
         return Where(
             f"聞いている人はいま「{town.name}」にいる{'（車の中）' if in_car else ''}。{_TAIL}",
             town,
+            in_car,
         )
     if in_car:
-        return Where(f"聞いている人はいま車の中にいる。{_TAIL}")
+        return Where(f"聞いている人はいま車の中にいる。{_TAIL}", in_car=True)
     return None
+
+
+#: 行き先の名前の字数の上限（仮）。場所の名前はこれより短く、長い文が名前として渡るのを止める。
+DESTINATION_MAX = 100
+#: 行き先を車の端末の画面へ渡す道具（課題9 §8.15・2026-12-26 本人・g-bowl の依頼）。主LLM に渡す定義。
+DESTINATION_TOOL = {
+    "name": "set_destination",
+    "description": (
+        "車の画面に行き先を出す（〜まで何分？・行き先は〜・行き先を消して）。所要時間は端末が調べて画面に出すので、"
+        "分や距離は言わない。"
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "name": {
+                "type": "string",
+                "description": "言われた行き先の名前をそのまま（家・会社もそのまま）",
+            },
+            "clear": {"type": "boolean", "description": "行き先を消してと言われたときだけ true"},
+        },
+    },
+}
+
+
+def destination_order(tool_input: dict) -> "dict | str":
+    """行き先の道具の入力を、端末へ送る中身にする（空の名前は、端末が行き先を消す）。使えなければ、訳の文を返す。
+
+    消すのは `clear` が真のときだけで、名前が空なのを「消す」と読まない（場所を言わない「あと何分？」で消えてしまう）。
+    両方あれば名前を出す（「いまのは消して、本屋にして」）。
+    """
+    raw = tool_input.get("name")
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        raw = str(raw)  # 数字だけの名前は、道具の呼び出しの字から数に直されて届くことがある
+    name = raw.strip() if isinstance(raw, str) else ""
+    if not name and tool_input.get("clear") is True:
+        return {"name": ""}
+    if not name:
+        return "行き先の名前が無いので渡していない。着くまでの時間は知らないので言わず、どこまで行くのかを短く聞く"
+    if len(name) > DESTINATION_MAX:
+        return "行き先の名前が長すぎる。場所の名前だけを渡す"
+    return {"name": name}
