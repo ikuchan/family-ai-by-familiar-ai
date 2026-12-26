@@ -40,6 +40,8 @@ def mem(monkeypatch):
     with patch.object(_EmbeddingModel, "pre_warm"):
         m = ObservationMemory()
     m.seen = seen
+    # 関係は試験のあいだで消えない。前に回した分の「隠した」が、同じ id の記録に効かないようにする
+    _sql("DELETE FROM relation_members")
     return m
 
 
@@ -777,3 +779,15 @@ def test_a_window_of_one_second_still_looks_for_a_repeat(mem) -> None:
     _put(mem, {"content": "x"}, "e1")
     _sql("UPDATE observations SET timestamp = now() + interval '1 hour'")
     assert _put(mem, {"content": "x"}, "e2", dedup_window_secs=1) == "e1"
+
+
+def test_a_second_head_that_cannot_even_step_back_does_not_stop_the_record(mem) -> None:
+    from unittest.mock import MagicMock
+
+    cur = MagicMock()
+    cur.execute.side_effect = RuntimeError("書けない")
+    mem._observations._write_ruri(cur, "e1", "[1]")
+    assert [c.args[0] for c in cur.execute.call_args_list] == [
+        "SAVEPOINT ruri_write",
+        "ROLLBACK TO SAVEPOINT ruri_write",
+    ]
