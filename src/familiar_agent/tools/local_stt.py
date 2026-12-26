@@ -89,8 +89,6 @@ class LocalSttEngine:
         self._held_since: float | None = None  # 持ち越し始めた時刻
         # 区切りの話し始めた時刻（出-bb）。書き起こしが済んだ時刻ではなく、これを届いた時刻として渡す。
         self._started_at: float | None = None
-        #: 直前の区切りの音を聞いた時刻（`time.monotonic`）。集める録音の間を測る（出-eh）。
-        self._heard_before: float | None = None
 
     @property
     def connected(self) -> bool:
@@ -239,18 +237,8 @@ class LocalSttEngine:
             queue.put_nowait(
                 VoiceText(text, at=started_at, voice=voice, no_speech=no_speech, logprob=logprob)
             )
-        # 渡したあとで残す（書き起こしを待たせない・見直しの指摘）。集めるかは、ここで一度だけ決める。集めるのは、直前の区切りの
-        # 音から `save_audio_quiet_sec` 秒以上あいた声だけ（出-eh・テレビが続くあいだの音を残さない）。直前の区切りの時刻は、
-        # 残さなかった音でも置き直す。
-        heard = time.monotonic()
-        before, self._heard_before = self._heard_before, heard
-        quiet = float(getattr(self._cfg, "save_audio_quiet_sec", 0.0) or 0.0)
-        # 直前の時刻が無い（起動した、つなぎ直した）ときは残さず、時計を始めるだけにする（テレビが続いていても、つなぎ直した
-        # あとの最初の音が残ってしまうため・見直しの指摘）。
-        # 名前に似た声は、間を問わず残す（環-bi A3・2026-12-20 本人「A3 の録音を名前に絞って集め直す」）。5 分の静けさの
-        # あとの声だけでは、12/18〜20 の 500 件に名前を呼んだ声が 0 件だった。
-        quiet_enough = quiet <= 0 or (before is not None and heard - before >= quiet)
-        why = "静かなあと" if quiet_enough else ("名前" if self._sounds_like_name(text) else "")
+        # 渡したあとで残す（書き起こしを待たせない・見直しの指摘）。集めるのは、名前に似た声だけ（出-eh・2026-12-27 本人「A」）。
+        why = "名前" if self._sounds_like_name(text) else ""
         collecting = self._collecting() and bool(why)
         if collecting or getattr(self._cfg, "save_audio", False):
             await asyncio.to_thread(
@@ -258,12 +246,14 @@ class LocalSttEngine:
             )
 
     def _sounds_like_name(self, text: str) -> bool:
-        """書き起こしに、名前の終わりの 2 音があるか（`wake_window.sounds_like_name`）。名前は `ME.md` の呼び名
+        """書き起こしに名前の終わりの 2 音があるか、文の頭か区切りの直後が名前か（1 字違いも・起こす判定と同じ読み方・出-eh）。名前は `ME.md` の呼び名
         （`STTConfig.names`）で、無ければ何も名前とみなさない。"""
-        from ..core.wake_window import sounds_like_name
+        from ..core.wake_window import from_name, heard_name, sounds_like_name
 
         names = [n for n in (getattr(self._cfg, "names", ()) or ()) if n]
-        return bool(text and names) and sounds_like_name(text, names)
+        return bool(text and names) and (
+            sounds_like_name(text, names) or heard_name(from_name(text, names), names)
+        )
 
     def _collecting(self) -> bool:
         """録音を集める期限の日までか（環-bi A3）。期限で止まるのは残すことだけで、集めた録音は自動では消さない（比べ終えて
@@ -315,7 +305,7 @@ class LocalSttEngine:
                 "no_speech": no_speech,
                 "logprob": logprob,
                 "seconds": round(len(samples) / _RATE, 3),
-                # なぜ残したか（集めた録音だけ・「静かなあと」か「名前」・環-bi A3）。
+                # なぜ残したか（集めた録音だけ・環-bi A3）。
                 **({"why": why} if collecting else {}),
             }
             base.with_suffix(".json").write_text(

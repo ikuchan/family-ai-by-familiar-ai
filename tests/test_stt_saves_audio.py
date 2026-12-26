@@ -89,7 +89,7 @@ def test_segments_are_saved_until_the_date(monkeypatch, tmp_path):
     """期限の日まで、録音を残す（環-bi A3・2026-12-17 本人「3 日、最大 500 件残す」）。"""
     cfg = _cfg(tmp_path, on=False, keep=500)
     cfg.save_audio_until = "2999-12-31"
-    cfg.save_audio_quiet_sec = 0.0  # 間を問わない（5 分の決まりは下の試験で見る）
+    cfg.names = ("パジュ",)
     engine = _engine(vad_says=[], cfg=cfg)
     _write(engine)
     assert len(list((tmp_path / "a3").glob("*.wav"))) == 1
@@ -109,7 +109,7 @@ def test_the_collection_keeps_500(monkeypatch):
     monkeypatch.delenv("STT_SAVE_AUDIO_UNTIL", raising=False)
     cfg = STTConfig()
     assert (cfg.save_audio_until, cfg.save_audio_collect_max, cfg.save_audio_max) == (
-        "2026-12-27",
+        "2027-01-03",
         500,
         20,
     )
@@ -128,7 +128,7 @@ def test_collecting_keeps_more_than_the_usual_twenty(tmp_path):
     cfg = _cfg(tmp_path, on=False, keep=1)
     cfg.save_audio_until = "2999-12-31"
     cfg.save_audio_collect_max = 3
-    cfg.save_audio_quiet_sec = 0.0  # 間を問わない（5 分の決まりは下の試験で見る）
+    cfg.names = ("パジュ",)
     engine = _engine(vad_says=[], cfg=cfg)
     for _ in range(4):
         _write(engine)
@@ -147,36 +147,6 @@ def test_the_text_is_delivered_before_the_recording_is_saved(tmp_path):
     assert seen == [1]
 
 
-def test_only_a_voice_after_five_quiet_minutes_is_collected(monkeypatch, tmp_path):
-    """集める録音は、直前の区切りの音から 5 分以上あいた声だけ（2026-12-19 本人「テレビの音を拾っているだけでほぼ意味がない。
-    直近五分以内に録音してたら、記録取らない」）。テレビが続くあいだの音は残らず、静かなあとに呼んだ声は残る。
-    **反証の側**：残さなかった音も直前の区切りに数える（残した音からだけ数えると、テレビが続いても 5 分おきに残る）。"""
-    import familiar_agent.tools.local_stt as stt
-
-    now = [1000.0]
-    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
-    cfg = _cfg(tmp_path, on=False, keep=500)
-    cfg.save_audio_until = "2999-12-31"
-    engine = _engine(vad_says=[], cfg=cfg)
-    _write(
-        engine
-    )  # 起動して初めて聞こえた音：前の時刻が無いので残さず、時計を始めるだけ（つなぎ直したあとも同じ）
-    for _ in range(80):  # 4 秒おきに 320 秒、テレビが続く
-        now[0] += 4.0
-        _write(engine)
-    assert not list((tmp_path / "a3").glob("*.wav"))
-    now[0] += 299.0  # 4 分 59 秒の静けさ：まだ残さない
-    _write(engine)
-    assert not list((tmp_path / "a3").glob("*.wav"))
-    now[0] += 300.0  # 5 分の静けさのあとの声：残す
-    _write(engine)
-    assert len(list((tmp_path / "a3").glob("*.wav"))) == 1
-
-
-def test_the_quiet_minutes_default_to_five(monkeypatch):
-    assert STTConfig().save_audio_quiet_sec == 300.0
-
-
 def _write_text(engine, text):
     def transcribe(a):
         engine._last_measures = (0.12, -0.5)
@@ -186,60 +156,40 @@ def _write_text(engine, text):
     asyncio.run(engine._write(_AUDIO))
 
 
-def test_a_voice_that_sounds_like_the_name_is_collected_even_while_the_tv_goes_on(
-    monkeypatch, tmp_path
-):
-    """名前に似た声は、5 分あいていなくても残す（環-bi A3・2026-12-20 本人「A3 の録音を名前に絞って集め直す」）。
-
-    12/18〜20 に集めた 500 件は、5 分の静けさのあとの声だけで、名前を呼んだ声が 0 件だった。名前に似た声は、テレビが続く
-    あいだでも残し、なぜ残したかを記録に書く。**反証の側**：名前の無い声は、いままでどおり 5 分の決まりで残さない。"""
-    import familiar_agent.tools.local_stt as stt
-
-    now = [1000.0]
-    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
+def _kept(tmp_path, *texts, names=("パジュ", "はじゅ"), **over):
     cfg = _cfg(tmp_path, on=False, keep=500)
     cfg.save_audio_until = "2999-12-31"
-    cfg.names = ("パジュ", "はじゅ")
+    cfg.names = names
+    for k, v in over.items():
+        setattr(cfg, k, v)
     engine = _engine(vad_says=[], cfg=cfg)
-    _write_text(engine, "テレビの音")
-    now[0] += 4.0
-    _write_text(engine, "テレビの音")  # 名前が無い：残さない
-    assert not list((tmp_path / "a3").glob("*.wav"))
-    now[0] += 4.0
-    _write_text(engine, "アジュー、音楽かけて")  # 頭の崩れた名前：残す
-    now[0] += 4.0
-    _write_text(engine, "はじゅ、いま何時")  # 聞き違いの形：残す
+    for text in texts:
+        _write_text(engine, text)
     records = sorted((tmp_path / "a3").glob("*.json"))
-    assert len(records) == 2
-    assert {json.loads(r.read_text(encoding="utf-8"))["why"] for r in records} == {"名前"}
+    return [json.loads(r.read_text(encoding="utf-8")) for r in records]
 
 
-def test_a_voice_after_quiet_minutes_says_why_it_was_kept(monkeypatch, tmp_path):
-    import familiar_agent.tools.local_stt as stt
+def test_a_voice_that_sounds_like_the_name_is_collected(tmp_path):
+    """集めるのは名前に似た声だけ（出-eh・2026-12-27 本人「A」）。静かなあとの声は、357 件聞いて呼んだ声が 0 件だった。
 
-    now = [1000.0]
-    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
-    cfg = _cfg(tmp_path, on=False, keep=500)
-    cfg.save_audio_until = "2999-12-31"
-    engine = _engine(vad_says=[], cfg=cfg)
-    _write_text(engine, "おはよう")
-    now[0] += 301.0
-    _write_text(engine, "おはよう")
-    (record,) = (tmp_path / "a3").glob("*.json")
-    assert json.loads(record.read_text(encoding="utf-8"))["why"] == "静かなあと"
+    **反証の側**：名前の無い声は残さない。"""
+    got = _kept(tmp_path, "テレビの音", "アジュー、音楽かけて", "はじゅ、いま何時", "おはよう")
+    assert [d["text"] for d in got] == ["アジュー、音楽かけて", "はじゅ、いま何時"]
+    assert {d["why"] for d in got} == {"名前"}
 
 
-def test_without_names_nothing_counts_as_the_name(monkeypatch, tmp_path):
+def test_a_name_one_letter_off_is_collected_even_when_its_ending_differs(tmp_path):
+    """文の頭が 1 字違いの名前なら、終わりの 2 音が違っても残す（出-eh・2026-12-27）。
+
+    起こす判定は 1 字違いの名前と読んだのに、終わりの音だけを見ていた録音には残らず、12/19〜26 の 29 回のうち 26 回が
+    抜けた。**反証の側**：文の途中にある 1 字違いの言葉は残さない（起こす判定も読まない）。"""
+    # 区切りの直後の名前と、濁点だけが違う名前も、起こす判定は読む。
+    said = ["パジョ、音楽かけて", "これでいいの？パジョ、いま何時", "パシュ、おはよう"]
+    got = _kept(tmp_path, *said, "きのうパジョがね", names=("パジュ",))
+    assert [d["text"] for d in got] == said
+
+
+def test_without_names_nothing_counts_as_the_name(tmp_path):
     """呼び名が無いとき（ME.md に「名前：」が無い）、語の組の先頭の組を名前とみなさない（見直しの指摘）。"""
-    import familiar_agent.tools.local_stt as stt
-
-    now = [1000.0]
-    monkeypatch.setattr(stt.time, "monotonic", lambda: now[0])
-    cfg = _cfg(tmp_path, on=False, keep=500)
-    cfg.save_audio_until = "2999-12-31"
-    cfg.word_groups = (("-", ("えーと",)),)
-    engine = _engine(vad_says=[], cfg=cfg)
-    _write_text(engine, "テレビの音")
-    now[0] += 4.0
-    _write_text(engine, "えーと、それで")
-    assert not list((tmp_path / "a3").glob("*.wav"))
+    groups = (("-", ("えーと",)),)
+    assert _kept(tmp_path, "テレビの音", "えーと、それで", names=(), word_groups=groups) == []

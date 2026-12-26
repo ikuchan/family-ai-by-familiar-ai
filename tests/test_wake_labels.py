@@ -131,6 +131,37 @@ def test_a_voice_is_hidden_only_with_proof_it_was_taken(monkeypatch, tmp_path):
     ]
 
 
+def test_a_call_that_only_waited_or_lost_its_beginning_is_listed(monkeypatch, tmp_path):
+    """名前だけを 1 字違いで聞いて仮の呼びかけとして預けた声（窓は開かず、返事もしない）と、名前より前を落としてから
+    捨てた声（捨てた行の字数が、落としたあとの字数になる）も並べる（見直しの指摘・2026-12-27）。
+    **反証の側**：黙って窓を開けた声は受けた声なので並べない。"""
+    mod = _page_module(monkeypatch)
+    log = [
+        _stt("20:00:00", 3),
+        _line("20:00:00", "GUI turn start (user_input=3 chars)"),
+        _line(
+            "20:00:00",
+            "event-loop 名前だけ（1 字違い）なので黙って窓を開けず仮の呼びかけとして預けた（3 字・0.1）",
+        ),
+        _line("20:00:00", "GUI turn end (duration=1.0s)"),
+        _stt("20:00:20", 9),
+        _line("20:00:20", "GUI turn start (user_input=9 chars)"),
+        _line("20:00:20", "event-loop 名前より前を落とした（4 字）"),
+        _line("20:00:20", "event-loop 窓の外の入力なので捨てる：5 字"),
+        _line("20:00:20", "GUI turn end (duration=1.0s)"),
+        _stt("20:00:40", 4),
+        _line("20:00:40", "GUI turn start (user_input=4 chars)"),
+        _line("20:00:40", "event-loop 名前だけなので黙って窓を開けた（4 字・0.1）"),
+        _line("20:00:40", "GUI turn end (duration=1.0s)"),
+    ]
+    _rec(tmp_path, "seg_a", "20261218_200000_600000", 1.0, "あいう")
+    _rec(tmp_path, "seg_b", "20261218_200020_600000", 1.0, "あいうえおかきくけ")
+    _rec(tmp_path, "seg_c", "20261218_200040_600000", 1.0, "あいうえ")
+    got = [(r.name, r.fate) for r in mod.untaken(tmp_path, log)]
+    assert [n for n, _ in got] == ["seg_b", "seg_a"]
+    assert got[0][1] == "窓の外の入力なので捨てる" and "仮の呼びかけとして預けた" in got[1][1]
+
+
 def test_queued_voices_get_their_own_turns_in_order(monkeypatch, tmp_path):
     """前の番のあいだに待たされた声も、来た順に自分の番と結ぶ。同じ字数の声が 2 つ待っていても、先の声に先の番。
     **取り違えの側**：後の声（窓の外で捨てた）を、先の声の番の終わりで受けた声にしない。先の声を「番が始まらなかった」にしない。"""
@@ -272,28 +303,10 @@ def test_the_page_escapes_family_words(monkeypatch):
     )
 
 
-def test_only_recordings_after_five_quiet_minutes_are_listed(monkeypatch):
-    """直前の録音から 5 分以上あいた録音だけ。最初の録音は前が分からないので入れない。**反証の側**：4 分 59 秒は入れない。"""
-    mod = _page_module(monkeypatch)
-    t0 = datetime(2026, 12, 18, 20, 0, 0)
-    from datetime import timedelta
+def test_only_recordings_kept_for_the_name_are_listed(monkeypatch, tmp_path):
+    """名前に似た声として残した録音（`why` が「名前」）だけを並べる（2026-12-27 本人「A」）。
 
-    times = [
-        ("a", t0),
-        ("b", t0 + timedelta(seconds=4)),
-        ("c", t0 + timedelta(seconds=4 + 299)),
-        ("d", t0 + timedelta(seconds=4 + 299 + 300)),
-    ]
-    assert mod.quiet(times, 300.0) == {"d"}
-    # 直前の録音とのあいだにパジュが起動していたら、起動したあとの最初の音なので入れない（集める側も残さない）。
-    assert mod.quiet(times, 300.0, [t0 + timedelta(seconds=400)]) == set()
-
-
-def test_a_recording_kept_for_the_name_is_listed_even_without_quiet_minutes(monkeypatch, tmp_path):
-    """名前に似た声として残した録音（`why` が「名前」・環-bi A3・2026-12-20）は、5 分あいていなくても並べる。
-
-    名前があって起きなかった声は、出-eh で分けたい声そのものである。**反証の側**：静かなあとで残した録音は、いままでどおり
-    間で決める（ここでは並べない）。"""
+    名前があって起きなかった声は、出-eh で分けたい声そのものである。**反証の側**：前の決まりで静かなあとに残した録音は並べない。"""
     mod = _page_module(monkeypatch)
     (tmp_path / "seg_20261220_100000_000000.json").write_text(
         json.dumps({"text": "x", "why": "名前"}), encoding="utf-8"

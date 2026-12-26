@@ -49,8 +49,6 @@ COPY_DIR = Path("~/.cache/familiar-ai/stt_audio/eh_labels").expanduser()
 MATCH_BEFORE_SEC = 10.0
 MATCH_AFTER_SEC = 1.0
 UNKNOWN = "扱い不明"
-#: 並べる録音の、直前の録音からの間（秒）。集めるときの `STTConfig.save_audio_quiet_sec` と同じ 5 分。
-QUIET_SEC = 300.0
 TAKEN = "受けた"
 DB_LOCK = threading.Lock()
 Server = ThreadingHTTPServer
@@ -58,14 +56,19 @@ Server = ThreadingHTTPServer
 _STT = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3}) .*STT: 書き起こした（(\d+) 字")
 #: 聞こえた声を受けなかった行（`loop/event_loop.py` の、声を捨てる、受けない、パジュ宛てでないとする行）。門の名前を一つずつ
 #: 並べると漏れる（仮の呼びかけの続き、など）ので、言い回しで広く拾い、声の扱いでない行（完了、道具の呼び出し）だけを除く。
-_DROP = re.compile(r"event-loop (.*?(?:捨てる|捨てた|受けない|パジュ宛てでない))")
+#: 名前だけの声を仮の呼びかけとして預けた、窓を延ばさなかった、も受けていない（窓は開かず、返事もしない）。
+_DROP = re.compile(
+    r"event-loop (.*?(?:捨てる|捨てた|受けない|パジュ宛てでない|仮の呼びかけとして預けた|延ばさなかった))"
+)
+#: 名前より前を落とした行。このあとの行の字数は、落としたあとの字数になる。
+_CUT = re.compile(r"event-loop 名前より前を落とした（(\d+) 字）")
 _NOT_VOICE = ("完了", "道具")
 #: 字数を出さない、声を受けなかった行（番の中にあれば、その番の声の行と見る）。ほかの字数の無い行（知らせ損ね、出どころの
 #: 食い違いなど）は声の扱いでないことがあるので拾わない。
 _NO_COUNT = ("知らない声なので",)
 #: 番が付かないまま、この秒数よりあとまでログが続いたら、番が始まらなかった声とする。
 NO_TURN_AFTER_SEC = 30.0
-_CHARS = re.compile(r"(\d+) 字")
+_CHARS = re.compile(r"(\d+) 字(?!違い)")
 #: 番が始まった印（書き起こしが GUI へ積まれ、イベントループが受け取った）。字数で同じ声と見る。
 _TURN = re.compile(r"GUI turn start \(user_input=(\d+) chars")
 NO_TURN = "番が始まらなかった"
@@ -108,6 +111,9 @@ def _fates(lines: "list[str]") -> "dict[int, str]":
             cur = hit  # 字数の合う声が無ければキーボードの入力などで、どの声の番でもない
             continue
         if cur is None:
+            continue
+        if x := _CUT.search(line):
+            cur = (cur[0], cur[1] - int(x.group(1)))
             continue
         d = _DROP.search(line)
         if d and cur[0] not in out and not any(w in d.group(1) for w in _NOT_VOICE):
@@ -162,31 +168,10 @@ def untaken(folder: Path, log_lines: "list[str]") -> "list[Rec]":
     return out
 
 
-def quiet(
-    folder_times: "list[tuple[str, datetime]]", sec: float, starts: "list[datetime] | None" = None
-) -> "set[str]":
-    """直前の録音から `sec` 秒以上あいた録音の名前（出-eh・2026-12-19 本人「直近五分以内に録音してたら、記録取らない」を、
-    いまある録音にも当てる）。集める側（`local_stt._write`）の決まりに合わせて、次の録音は入れない。
-
-    - 最初の録音（前が分からない）。
-    - 直前の録音とのあいだにパジュが起動した録音（起動したあとの最初の音は、集める側では残さない）。
-
-    `folder_times` は a3 の録音だけを渡す（a3 は、集めているあいだの区切りの音をすべて残すか、5 分あいた声だけを残すので、間が
-    正しく測れる。写しの置き場は受けた声を写さないので、混ぜると間が長く見える・見直しの指摘）。"""
-    times = sorted(folder_times, key=lambda x: x[1])
-    boots = sorted(starts or [])
-    return {
-        name
-        for (_, prev), (name, at) in zip(times, times[1:])
-        if (at - prev).total_seconds() >= sec and not any(prev < b <= at for b in boots)
-    }
-
-
 def named(folder: Path) -> "set[str]":
     """名前に似た声として残した録音の名前（説明の `why` が「名前」・環-bi A3・2026-12-20）。
 
-    集める側（`local_stt._write`）は、名前に似た声を 5 分の静けさを問わずに残す。名前があって起きなかった声は出-eh で
-    分けたい声そのものなので、間を問わず並べる。説明が読めない録音は入れない。"""
+    名前に似ていて起きなかった声が、出-eh で分けたい声そのものである。説明が読めない録音は入れない。"""
     out = set()
     for f in folder.glob("seg_*.json"):
         try:
@@ -195,29 +180,6 @@ def named(folder: Path) -> "set[str]":
         except (OSError, ValueError, AttributeError):
             continue
     return out
-
-
-def _starts(lines: "list[str]") -> "list[datetime]":
-    """パジュが起動した時刻（ログの「familiar-ai v… starting」の行）。"""
-    out = []
-    for line in lines:
-        if "familiar_agent.main: familiar-ai v" in line and line.rstrip().endswith("starting"):
-            try:
-                out.append(datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S,%f"))
-            except ValueError:
-                continue
-    return out
-
-
-def _times(*folders: Path) -> "list[tuple[str, datetime]]":
-    out: "dict[str, datetime]" = {}
-    for folder in folders:
-        for f in folder.glob("seg_*.json"):
-            try:
-                out[f.stem] = datetime.strptime(f.stem[4:], "%Y%m%d_%H%M%S_%f")
-            except ValueError:
-                continue
-    return list(out.items())
 
 
 class App:
@@ -415,16 +377,15 @@ def main() -> int:
         except OSError:
             continue  # 写しているあいだに消えた録音
     recs = untaken(COPY_DIR, _log_lines(COPY_DIR))
-    # 並べるのは、直前の録音から 5 分以上あいたか名前に似た声として残した録音で、まだ判定の無いものだけ（2026-12-19 本人「出し直して」）。
-    calm = quiet(_times(AUDIO_DIR), QUIET_SEC, _starts(_log_lines(AUDIO_DIR)))
-    # 名前に似た声として残した録音は、間を問わず並べる（環-bi A3）。a3 は古い録音を消すので、写しの説明からも読む（見直しの指摘）。
-    calm |= named(AUDIO_DIR) | named(COPY_DIR)
+    # 並べるのは、名前に似た声として残した録音で、まだ判定の無いものだけ（2026-12-27 本人「A」）。a3 は古い録音を消すので、写しの
+    # 説明から読む（見直しの指摘）。
+    kept = named(COPY_DIR)
     with DB_LOCK:
         try:
             done = App.store().labels()
         finally:
             get_db().conn().rollback()
-    recs = [r for r in recs if r.name in calm and r.name not in done]
+    recs = [r for r in recs if r.name in kept and r.name not in done]
     ip, name = _tailscale()
     token = secrets.token_urlsafe(16)
     server = Server((ip, PORT), _handler(App(COPY_DIR, recs, token)))

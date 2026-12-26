@@ -761,20 +761,15 @@ class STTConfig:
         )
     )
     # この日まで、save_audio が切れていても録音を残す（環-bi A3・2026-12-17 本人「3 日、最大 500 件残す」。2026-12-19 本人「期限も
-    # 延ばして」で 12/27 に延ばした・日付は仮）。名前を呼んだかを
+    # 延ばして」で 12/27、2026-12-27 本人「A」で 1/3 に延ばした）。集めるのは名前に似た声だけ（`local_stt._sounds_like_name`）。名前を呼んだかを
     # Gemini が録音から見分けられるか、書き起こしと比べるため。`save_audio_dir` の下の a3 に分けて置く。過ぎたら何もしなくても
     # 止まる。集めた録音は自動では消さず、比べ終えたら手で消す（課題8 環-bi）。
     save_audio_until: str = field(
-        default_factory=lambda: os.environ.get("STT_SAVE_AUDIO_UNTIL", "2026-12-27")
+        default_factory=lambda: os.environ.get("STT_SAVE_AUDIO_UNTIL", "2027-01-03")
     )
     save_audio_max: int = 20
     # 期限のあいだに a3 へ残す件数（環-bi A3）。調べるときの save_audio は、ふだんの 20 件のまま。
     save_audio_collect_max: int = 500
-    # 集める録音は、直前の区切りの音からこの秒数以上あいた声だけを残す（出-eh・2026-12-19 本人「テレビの音を拾っているだけで
-    # ほぼ意味がない。直近五分以内に録音してたら、記録取らない」）。残さなかった音も直前の区切りに数えるので、テレビが続くあいだは
-    # 残らず、静かなあとに呼んだ声が残る。名前に似た声は、この間を問わず残す（環-bi A3・2026-12-20 本人「A3 の録音を名前に
-    # 絞って集め直す」・`local_stt._write`）。
-    save_audio_quiet_sec: float = 300.0
     # 呼び名（`ME.md` の「名前：」・起動のときに `realtime_stt_session` が入れる）。名前に似た声を集めるときに読む（環-bi A3）。
     # 語の組の先頭の組は、ME.md に名前が無いと別の語の組になるので、名前としては読まない（見直しの指摘）。
     names: tuple[str, ...] = ()
