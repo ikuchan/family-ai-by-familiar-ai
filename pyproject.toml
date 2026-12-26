@@ -158,6 +158,8 @@ memo = [
 # 絞らずに回すと、`src/` 全体の変異ごとに一式を回し、何時間もかかる。部品を足すときは、両方の一覧に足す。
 [tool.mutmut]
 source_paths = ["src/"]
+# 状態図の試験は、図の載った設計文書と証明の台本を読む
+also_copy = ["docs/NewModesDocs", "lean"]
 only_mutate = [
     "src/familiar_agent/core/football_watch.py",
     "src/familiar_agent/core/silence_rules.py",
@@ -165,6 +167,7 @@ only_mutate = [
     "src/familiar_agent/core/timer_rules.py",
     "src/familiar_agent/core/alarm_rules.py",
     "src/familiar_agent/core/stopwatch_rules.py",
+    "src/familiar_agent/loop/paju_state.py",
 ]
 pytest_add_cli_args_test_selection = [
     "tests/test_football_watch.py",
@@ -181,6 +184,24 @@ pytest_add_cli_args_test_selection = [
     "tests/test_timer_rules.py",
     "tests/test_alarm.py",
     "tests/test_stopwatch.py",
+    "tests/test_paju_state_edges.py",
+    "tests/test_paju_state.py",
+    "tests/test_paju_state_awaited_answer.py",
+    "tests/test_paju_state_body.py",
+    "tests/test_paju_state_chart.py",
+    "tests/test_paju_state_entrance.py",
+    "tests/test_paju_state_lean.py",
+    "tests/test_paju_state_sleeping.py",
+    "tests/test_paju_state_song.py",
+    "tests/test_paju_state_voice.py",
+    "tests/test_laws_of_the_state_chart.py",
+    "tests/test_laws_of_the_wake_window.py",
+    "tests/test_laws_of_the_window_hold.py",
+    "tests/test_dif_alarm_state.py",
+    "tests/test_the_confirm_lives_in_the_chart.py",
+    "tests/test_window_holds_during_request.py",
+    "tests/test_window_owner_is_told.py",
+    "tests/test_thinking_limit.py",
 ]
 # 器のテストは DB が要るので、変異テストでは外す（DB なしでは変異と関係なく落ちる）
 # 名前が変わって外れなくなると、mutmut は変異の前の素の回し（failed to collect stats）で止まるので、黙って通りはしない
@@ -193,4 +214,8 @@ pytest_add_cli_args = [
     "tests/test_alarm.py::test_the_store_adds_lists_fires_and_cancels",
     "--deselect",
     "tests/test_stopwatch.py::test_the_store_adds_stops_and_expires",
+    "--deselect",
+    "tests/test_paju_state_entrance.py::test_the_tonic_loop_copies_the_gate",
+    "--deselect",
+    "tests/test_paju_state_sleeping.py::test_the_tonic_waits_for_the_request_to_close_and_keeps_turning",
 ]
