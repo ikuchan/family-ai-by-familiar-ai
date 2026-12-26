@@ -326,10 +326,12 @@ def test_a_failing_driver_step_lets_the_ear_hear():
 
     ip = _ip()
     triggers = [Trigger(kind="情動", query="bond", result="x")]
+    back = asyncio.Event()  # 片付けを終えて、次のきっかけを待ち始めた
 
     async def take():
         if triggers:
             return triggers.pop()
+        back.set()
         await asyncio.sleep(10)
 
     async def broken(query, result):
@@ -344,7 +346,8 @@ def test_a_failing_driver_step_lets_the_ear_hear():
 
     async def go():
         task = asyncio.create_task(ip._drive())
-        await asyncio.sleep(0.05)
+        # 途中で DB を読むので、決まった秒数では足りないことがある
+        await asyncio.wait_for(back.wait(), 10)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
