@@ -84,7 +84,8 @@ ERROR を確かめる（2026-12-08 から）。下の手は、ship.sh を使わ�
      このシェルから起動すると、セッションの印やセッションどうしのやりとりのトークンがパジュに入る（2026-12-18 に 13 個入っていた。
      `ship.sh` は外している）。
 2. リポジトリの直下で、**このセッションとは別の枠（systemd の scope）で**起動する：
-   `setsid nohup systemd-run --user --scope --collect --unit="paju-$(date +%Y%m%d-%H%M%S)" ./run-gui.sh </dev/null >/dev/null 2>&1 &`
+   `setsid nohup systemd-run --user --scope --collect --property=OOMPolicy=continue --unit="paju-$(date +%Y%m%d-%H%M%S)" ./run-gui.sh </dev/null >/dev/null 2>&1 &`
+   - `OOMPolicy=continue` は、メモリ不足で本体が OS に止められても `run-gui.sh` を残し、起動し直させるため（既定では枠ごと片付く・環-bq）。
    - `setsid` だけでは、本体は Claude Code の tmux の枠（cgroup）に入ったままになる。メモリの圧が 20 秒続けて
      50% を超えると、systemd-oomd がその枠を丸ごと止め、本体とこのセッションが一緒に消える（2026-11-10 22:19。
      止まったことに、本人に聞かれるまで気づかなかった）。別の枠にすれば、本体がいちばん重いので、たいていは本体の枠だけが
