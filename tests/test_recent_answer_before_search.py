@@ -336,3 +336,35 @@ def test_asking_to_look_again_is_listed_as_not_answered():
 
     src = inspect.getsource(jev_judges.judge_answered)
     assert "調べ直して" in src and "最新の" in src
+
+
+def test_an_answer_about_another_place_is_not_reused():
+    """「明日の大阪の天気は？」に、家のあたりの天気の答えを使い回さない（出-er・2026-12-28 本人「A」）。
+
+    同じ場所であることを選ぶ条件に、違う場所を「どれも答えていない」に入れて Jev に聞く。場所の無い記録は家のあたりのこと。
+    """
+    from datetime import datetime
+
+    asked: list[dict] = []
+
+    class _Jev:
+        available = True
+
+        async def ask(self, state, questions):
+            asked.append(questions)
+            return None
+
+    asyncio.run(
+        jev_judges.judge_answered(
+            _Jev(),
+            question="明日の大阪の天気は？",
+            candidates={"a": "明日の天気は晴れ"},
+            now=datetime(2026, 12, 28, 9, 0),
+            min_conf=0.6,
+            limit=20_000,
+        )
+    )
+    q = asked[0]["answers"]
+    text = str(q)
+    assert "日や試合、場所が同じであること" in text
+    assert "聞かれた場所が記録の場所と違う（記録に場所が無ければ家のあたりのこと）" in text
