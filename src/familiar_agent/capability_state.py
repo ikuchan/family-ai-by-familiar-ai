@@ -152,6 +152,14 @@ def filter_enabled(manifest: str, env: dict | None = None, tools: "set[str] | No
     return "".join(out)
 
 
+def ability_lines(manifest: str) -> str:
+    """能力ごとの 1 行の説明（`summary`）だけを並べる（出-fa）。軽い返事ができないことを引き受けていないかの判定に渡す。"""
+    heads = (line.strip() for line in manifest.splitlines())
+    return "\n".join(
+        f"- {h.removeprefix('summary:').strip()}" for h in heads if h.startswith("summary:")
+    )
+
+
 def build_self_understanding_prompt(*, me_md: str, manifest: str) -> str:
     """自己認識を1枚に組ませるプロンプト（案B）。
 

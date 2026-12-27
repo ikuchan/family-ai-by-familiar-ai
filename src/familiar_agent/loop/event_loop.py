@@ -5197,6 +5197,12 @@ class InformationProcessing:
 
     def _arbiter(self) -> Arbiter:
         from ..backends.gemini_decision import GeminiDecisionClient
+        from ..capability_state import (
+            ability_lines,
+            filter_enabled,
+            live_tool_names,
+            load_manifest,
+        )
 
         agent = self._agent
         cfg = agent.config
@@ -5213,6 +5219,11 @@ class InformationProcessing:
             writer=agent._utility_backend,
             min_conf=float(getattr(agent.config, "jev_confidence_min", 0.6)),
             promise_min=float(getattr(agent.config, "arbiter_promise_min", 0.5)),
+            overclaim_min=float(getattr(agent.config, "arbiter_overclaim_min", 0.6)),
+            # いまできることだけを渡す（繋がっていない道具は「できない」と読ませる・出-fa）
+            abilities=lambda: ability_lines(
+                filter_enabled(load_manifest(), tools=set(live_tool_names(agent)))
+            ),
             reask_min=float(getattr(agent.config, "arbiter_reask_min", 0.5)),
             mood_quiet_min=float(getattr(agent.config, "arbiter_mood_quiet_min", 0.5)),
             me=self._me,  # Jev の問いで自分を書く名前（W と同じ・記-z）

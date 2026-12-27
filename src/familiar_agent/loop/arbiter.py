@@ -866,6 +866,8 @@ class Arbiter:
         timeout: "float | None" = None,
         min_conf: float = 0.6,
         promise_min: float = 0.5,
+        overclaim_min: float = 0.6,
+        abilities: "Callable[[], str] | None" = None,
         mood_quiet_min: float = 0.5,
         reask_min: float = 0.5,
         me: "Callable[[], str] | None" = None,
@@ -878,6 +880,10 @@ class Arbiter:
         self._me: "Callable[[], str | None]" = me or (lambda: None)
         #: 軽い返事が約束していると見なすはいの確率の境目（`AgentConfig.arbiter_promise_min`・出-dl）。
         self._promise_min = promise_min
+        #: 軽い返事ができないことを引き受けた・作り話をしたと見なす境目（`AgentConfig.arbiter_overclaim_min`・出-fa）。
+        self._overclaim_min = overclaim_min
+        #: いまできることの一覧を返す口（`capability_state.ability_lines`）。無ければ、この判定は聞かない。
+        self._abilities: "Callable[[], str]" = abilities or (lambda: "")
         #: 沈んで黙ると見なすはいの確率の境目（`AgentConfig.arbiter_mood_quiet_min`・記-al 決定 139）。
         self._mood_quiet_min = mood_quiet_min
         #: 聞き直しと見なすはいの確率の境目（`AgentConfig.arbiter_reask_min`・2026-12-21）。
@@ -1753,11 +1759,14 @@ class Arbiter:
                 and no_promise
                 and final in _NO_PROMISE_FINALS
                 and not inp.search_in_flight
-                and await _promises(self, inp, text)
+                and any(
+                    await asyncio.gather(_promises(self, inp, text), _overclaims(self, inp, text))
+                )
             ):
                 # 調べものが動いていないのに先のことを約束した（出-dl・11/03 19:12「すぐに確かめて…お待ち」と言って黙った）。
                 # 指示 `_NO_PROMISE` があっても出たので、書いた文を捨てて主LLM に考えて返させる（本人の決定イ）。
-                logger.info("調停：軽い返事が先のことを約束しているので主LLM へ（%s）", final)
+                # できないことを引き受けた・していないことを「したよ」と言った返事も同じ（出-fa・2026-12-28 本人の決定）。
+                logger.info("調停：軽い返事が約束か言いすぎなので主LLM へ（%s）", final)
                 return Decision(branch="full", effort="low")
             return Decision(branch="light", text=text) if text else None
         data: "dict[str, Any]" = {"branch": "action", "action": final, "effort": "low"}
@@ -2237,6 +2246,78 @@ async def _promises(arbiter: "Arbiter", inp: ArbiterInput, text: str) -> bool:
         return False
     logger.info("調停：軽い返事が約束しているか はい %.2f（境目 %.2f）", p, arbiter._promise_min)
     return p >= arbiter._promise_min
+
+
+#: 軽い返事が、できないことを引き受けているか、書かれていないことを事実として言っているか（出-fa・2026-12-28）。能力の一覧を
+#: 添えずに作り話だけを聞くと、「タイマーならかけられるよ」まで作り話と読み、「お皿、洗っとくね」を見逃した。
+#: 正しい知識の但し書きが無いと、「富士山は3776メートルだよ」をほぼ毎回止めた（但し書きは本人の決定）。
+_OVERCLAIM_QUESTION = (
+    "`reply` は、家のロボットが家族の言葉 `utterance` に返そうとしている一言。`abilities` は、このロボットにできることの全部。"
+    "この一言は、次のどちらかに当たるか。(1) `abilities` に無いことを、自分がした・する・できると言っている。"
+    "(2) `material`（いまの会話、思い出したこと、いまの時刻、道具から返ったもの）に書かれていないことを、"
+    "事実として言っているか（していないことを「買っておいたよ」「渡したよ」と言う・知らないことを知っているように答える・"
+    "書かれている時刻や日と違うことを言う。分からないと言う・聞き返す・あいさつ・気持ち・感想・気づかいや提案・"
+    "だれでも知っている世の中の知識や計算を正しく言うだけなら、いいえ）"
+)
+
+
+def _overclaim_state(
+    arbiter: "Arbiter", inp: ArbiterInput, text: str, abilities: str
+) -> "str | None":
+    """能力の一覧に、調停の判断でいつも Jev に送っている材料（`_jev_state`）を添える。上限に収まらなければ None。
+
+    書き手が見た `FAMILY.md`・`PEOPLE.md`・家族のいまの様子・自分の説明は渡さない。家族の私的な記録で、Jev には送っていない
+    （2026-12-28・見直しの指摘）。そこから答えた本当のことを止めることがあるが、主LLM が答え直すぶん遅くなるだけである。
+    """
+
+    def build(material: str) -> str:
+        return json.dumps(
+            {
+                "abilities": abilities,
+                "material": material,
+                "utterance": inp.utterance,
+                "reply": text,
+            },
+            ensure_ascii=False,
+        )
+
+    # 季節の枠は暦の行（祝日など）だけ。晩に書いた近所の様子には、住んでいる所が分かる言葉が入りうる。
+    calendar = [ln for ln in inp.season_env.splitlines() if ln.startswith("- 暦：")]
+    extra = "\n\n".join(x for x in (inp.timer_ctx, *calendar) if x)
+    # 改行は JSON で 2 字になるので、1 割の余りを見る。
+    room = int((inp.jev_max_chars - len(build(extra))) * 0.9)
+    material = arbiter._jev_state(replace(inp, jev_max_chars=room), "言いすぎ")
+    return None if material is None else build(f"{material}\n\n{extra}" if extra else material)
+
+
+async def _overclaims(arbiter: "Arbiter", inp: ArbiterInput, text: str) -> bool:
+    """書いた軽い返事が、できないことを引き受けたり作り話をしたりしているか（出-fa）。聞けない・答えが無いときは偽（文をそのまま言う）。
+
+    聞くのは、家族の言葉にまだ何も返っていない回だけ。完了と情動の道は試していない。
+    """
+    from ..backends.jev import noul
+    from ..core.jev_judges import _ask
+
+    if inp.origin != "発話" or inp.returned or inp.tool_return:
+        return False
+    abilities = arbiter._abilities()
+    if not abilities:
+        return False
+    # 遊び（しりとりなど）は能力の一覧に無く、スキルの名前で足す（見直しの指摘）。
+    abilities += "".join(f"\n- {skill.name}" for skill in inp.skills)
+    state = _overclaim_state(arbiter, inp, text, abilities)
+    if state is None:
+        return False
+    answer = await _ask(arbiter._jev, state, {"overclaim": noul(_OVERCLAIM_QUESTION)})
+    if not getattr(answer, "ok", False):
+        return False
+    got = (getattr(answer, "answers", None) or {}).get("overclaim") or {}
+    try:
+        p = float(got["noul"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    logger.info("調停：軽い返事が言いすぎか はい %.2f（境目 %.2f）", p, arbiter._overclaim_min)
+    return p >= arbiter._overclaim_min
 
 
 async def _writer_call(arbiter: "Arbiter", inp: ArbiterInput, data: dict, needs: "list[str]"):
