@@ -135,6 +135,7 @@ from .actions import (
 )
 from .prompt import build_event_system_prompt
 from ..core.redact import chars, tag
+from ..core.weather_sources import without_long
 
 logger = logging.getLogger(__name__)
 
@@ -2082,7 +2083,7 @@ class InformationProcessing:
             ),
         )
         return "\n".join(
-            f"- {_LOOKUP_LABEL.get(_action_family(lk.action), lk.query)}：{lk.result}"
+            f"- {_LOOKUP_LABEL.get(_action_family(lk.action), lk.query)}：{without_long(lk.result or '')}"
             for lk in lookups
             # 使い切って投げなかった器は結果ではない（出-dh）。
             if _action_family(lk.action) in kinds and _has_result(lk)

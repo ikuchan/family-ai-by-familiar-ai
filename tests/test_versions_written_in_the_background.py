@@ -76,25 +76,25 @@ def test_versions_are_written_in_order():
     assert ip._req.live_version_id == "v-2"
 
 
-def _intake(ip, trigger):
+def _intake(ip, trigger, written) -> "list[str]":
+    """受け取りが戻ったときに、書き終わっていた版。秒では比べない（機械が重いと、待っていなくても遅く見える）。"""
     ip._drained_completions.append(trigger)
 
     async def go():
-        started = asyncio.get_running_loop().time()
         await ip._intake()
-        took = asyncio.get_running_loop().time() - started
+        done = list(written)
         await ip._settle_versions()
         await ip.close()
-        return took
+        return done
 
     return asyncio.run(go())
 
 
 def test_the_answer_of_the_main_llm_is_versioned_in_the_background():
-    ip, written = _ip()
+    ip, written = _ip(write_takes=1.0)
     ip._req.lookups.append(Lookup(index=1, action="主LLM", query="主LLM1", generation=0))
-    took = _intake(ip, Trigger(kind="決定", query="主LLM1", index=1, decision=MagicMock()))
-    assert took < 0.1
+    trigger = Trigger(kind="決定", query="主LLM1", index=1, decision=MagicMock())
+    assert _intake(ip, trigger, written) == []
     assert written and "1番：考えて答えた" in written[-1]
 
 
@@ -102,8 +102,8 @@ def test_a_lookup_result_is_versioned_before_recall():
     """**反証の側**：調べものの結果が届いたときは、想起で使うので書き終わるまで待つ（本人）。"""
     ip, written = _ip()
     ip._req.lookups.append(Lookup(index=1, action="search_deferred", query="天気", generation=0))
-    took = _intake(ip, Trigger(kind="完了", query="天気", result="晴れ", index=1))
-    assert took >= 0.2
+    trigger = Trigger(kind="完了", query="天気", result="晴れ", index=1)
+    assert _intake(ip, trigger, written) == written != []
     assert "の結果が届いた：晴れ" in written[-1]
 
 

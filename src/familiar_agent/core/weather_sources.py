@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 JMA_AREA_URL = "https://www.jma.go.jp/bosai/common/const/area.json"
 JMA_FORECAST_URL = "https://www.jma.go.jp/bosai/forecast/data/forecast/{office}.json"
+#: 長期予報（知-cc）。`term` は P1M（1 か月・毎週木曜）か P3M（3 か月・月 1 回）、`center` は地方予報区。
+JMA_LONG_URL = "https://www.jma.go.jp/bosai/season/data/{term}/{center}.json"
 #: ウェザーニュースの市区町村のページ。県の欄は読まれない（12/07 に確かめた・どの綴りでも同じページが返る）。
 WN_URL = "https://weathernews.jp/onebox/tenki/jp/{city}/"
 
@@ -167,10 +169,11 @@ class Day:
 
 @dataclass(frozen=True)
 class Area:
-    """気象庁の引き先。府県予報区（`office`）と一次細分区域（`class10`）。"""
+    """気象庁の引き先。府県予報区（`office`）、一次細分区域（`class10`）、長期予報の地方予報区（`center`）。"""
 
     office: str
     class10: str
+    center: str = ""
 
 
 def city_code_of(me_md: str) -> str:
@@ -181,7 +184,9 @@ def city_code_of(me_md: str) -> str:
 
 def _area_of(areas: "dict[str, Any]", c20: "dict[str, Any]") -> "Area":
     c10 = areas["class15s"][c20["parent"]]["parent"]
-    return Area(office=str(areas["class10s"][c10]["parent"]), class10=str(c10))
+    office = str(areas["class10s"][c10]["parent"])
+    center = str(areas.get("offices", {}).get(office, {}).get("parent", ""))
+    return Area(office=office, class10=str(c10), center=center)
 
 
 def jma_area_of(areas: "dict[str, Any]", city: str, parent: str = "") -> "Area | None":
@@ -437,11 +442,73 @@ def _line(day: Day) -> str:
     return f"{day.label}：" + "、".join(parts)
 
 
-def summary(jma: "tuple[str, list[Day]]", wn: "list[Day]") -> str:
-    """2 つの予報元を並べた返り（主LLM と書き手が読む）。読めなかった予報元は、読めなかったと書く。"""
+#: 返りの終わりに置く、長期予報の欄の見出し。
+LONG_HEAD = "長期予報（気象庁・その地方の、平年と比べた傾向。何日が晴れかは分からない）"
+
+#: 長期予報の文は数字を全角で書く。1 回目から読める形（半角）にそろえる。
+_HALF = str.maketrans("０１２３４５６７８９％", "0123456789%")
+
+
+def _month_day(stamp: str) -> str:
+    day = _day_of(stamp)
+    return f"{day.month}月{day.day}日"
+
+
+def jma_long(name: str, page: "dict[str, Any]", center: str) -> "list[str]":
+    """気象庁の長期予報（1 か月・3 か月）から、その地方の文だけを並べた行。読めなければ空（知-cc）。
+
+    文（天候・気温・降水量・降雪量）は気象庁の言葉のまま使う。階級ごとの確率の数は、文と同じことなので読まない。`refId` は
+    `timeDefines` の並びの番号（1 か月なら週、3 か月なら月）で、その始まりの日を頭に書く（「1週目」だけでは日が分からない）。
+    """
+
+    def features(section: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
+        return [i["feature"] for i in section if i.get("areaCode") == center and "feature" in i]
+
+    def clean(text: str) -> str:
+        return text.translate(_HALF).strip()
+
+    try:
+        whole = "".join(
+            clean(text)
+            for info in page["metInfos"]
+            for f in features(info["items"])
+            for text in (f.get("situation", ""), *(e["text"] for e in f.get("elements", [])))
+        )
+        parts: "dict[int, str]" = {}
+        for f in features(page["timeInfos"]):
+            told = [("", t) for t in f.get("situations", [])]
+            told += [(e["kind"], t) for e in f.get("elements", []) for t in e["texts"]]
+            for kind, t in told:
+                ref, text = int(t["refId"]), clean(t["text"])
+                # 1 か月予報の週の文は「1週目は、低い確率60%」で、何が低いのかを言わない。
+                parts[ref] = parts.get(ref, "") + (text if kind in text else f"{kind}：{text}")
+        starts = page["timeDefines"]
+        lines = [
+            f"    {_month_day(starts[r - 1])}から：{text}" for r, text in sorted(parts.items())
+        ]
+        if not whole and not lines:
+            return []
+        issued, since = _month_day(page["reportDatetime"]), _month_day(page["targetDatetime"])
+        return [f"  {name}（{issued}発表・{since}から）：{whole}", *lines]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return []
+
+
+def summary(jma: "tuple[str, list[Day]]", wn: "list[Day]", long: "list[str] | None" = None) -> str:
+    """2 つの予報元を並べた返り（主LLM と書き手が読む）。読めなかった予報元は、読めなかったと書く。
+
+    `long` は長期予報の行（`jma_long`。読めなかった予報は、そう書いた行）。None なら欄を書かない。
+    """
     issued, jdays = jma
     lines = [f"気象庁（{issued}発表）" if jdays else "気象庁：読めなかった"]
     lines += [f"  {_line(d)}" for d in jdays]
     lines.append("ウェザーニュース" if wn else "ウェザーニュース：読めなかった")
     lines += [f"  {_line(d)}" for d in wn]
+    if long is not None:
+        lines += [LONG_HEAD, *long]
     return "\n".join(lines)
+
+
+def without_long(text: str) -> str:
+    """返りの文から長期予報の欄を外す。自分から見た天気を知らせるかの判定は頭の 2000 字しか読まないので、近い日だけを渡す。"""
+    return text.partition(f"\n{LONG_HEAD}")[0]

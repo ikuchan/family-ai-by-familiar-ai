@@ -328,6 +328,7 @@ def test_a_weather_read_while_seeking_is_judged_too(monkeypatch):
 
     **反証の側**：検索の結果が無くても天気の結果があれば渡り、失敗した天気は渡らない。
     """
+    from familiar_agent.core.weather_sources import LONG_HEAD
     from familiar_agent.loop.event_loop import InformationProcessing
     from familiar_agent.loop.request import Lookup
 
@@ -341,7 +342,13 @@ def test_a_weather_read_while_seeking_is_judged_too(monkeypatch):
 
     async def run():
         ip = InformationProcessing.__new__(InformationProcessing)
-        ok = Lookup(index=1, action="get_weather", query="", generation=0, result="気象庁 今日：雨")
+        ok = Lookup(
+            index=1,
+            action="get_weather",
+            query="",
+            generation=0,
+            result=f"気象庁 今日：雨\n{LONG_HEAD}\n  1か月（来月の話）",
+        )
         bad = Lookup(index=2, action="get_weather", query="", generation=0, result="読めなかった")
         bad.failed = True
         news = Lookup(

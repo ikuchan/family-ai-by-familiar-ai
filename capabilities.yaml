@@ -127,6 +127,8 @@ capabilities:
       page at the same time, and returns today's and tomorrow's weather, plus both weekly forecasts
       from the day after tomorrow (JMA up to a week ahead, Weathernews up to two weeks ahead), highest and lowest
       temperatures and chances of rain from each, with the time the JMA forecast was issued.
+      Beyond two weeks it adds the JMA one-month and three-month outlooks for the region (tendencies
+      compared with a normal year, not a forecast for a given day).
       Weather is not looked up with search (search snippets can be days old). The place is the
       city in the 「天気のページ」 line of ME.md; when someone speaks from a device that sent its
       position, it is the city they are in now, and the result starts with a 【地点】 line saying it

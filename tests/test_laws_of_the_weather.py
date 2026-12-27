@@ -177,12 +177,20 @@ def _tool(jma_ok: bool, wn_ok: bool) -> WeatherTool:
         )
     )
 
-    async def jma(city, away=None):
+    async def area(city, away):  # 本物の気象庁を読みに行かせない
+        return None
+
+    async def jma(place, away=None):
         return ("11時", [ws.Day("今日", "晴")]) if jma_ok else ("", [])
 
     async def wn(city, away=None):
         return [ws.Day("今日", "晴れ")] if wn_ok else []
 
+    async def long(term, name, place, away=None):
+        return [f"  {name}：読めなかった"]
+
+    tool._area = area  # type: ignore[method-assign]
+    tool._long = long  # type: ignore[method-assign]
     tool._jma = jma  # type: ignore[method-assign]
     tool._wn = wn  # type: ignore[method-assign]
     return tool

@@ -106,11 +106,13 @@ def _drive_once(ip: InformationProcessing, voice_of) -> list:
     async def go():
         voice = voice_of()
         sent = [voice]
+        handled = asyncio.Event()
 
         async def take():
             if sent:
                 return sent.pop()
-            await asyncio.sleep(10)
+            handled.set()  # 次を取りに来た＝1 つ目は扱い終わった（秒で待つと、機械が重いときに揺れる）
+            await asyncio.Event().wait()
 
         async def begin(trigger):
             # 答え始めた時点の、前の求めの様子も残す
@@ -122,7 +124,7 @@ def _drive_once(ip: InformationProcessing, voice_of) -> list:
         ip._begin_utterance = begin  # type: ignore[method-assign]
         ip._attach_to_request = AsyncMock()  # type: ignore[method-assign]
         task = asyncio.create_task(ip._drive())
-        await asyncio.sleep(0.05)
+        await asyncio.wait_for(handled.wait(), 10)
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task

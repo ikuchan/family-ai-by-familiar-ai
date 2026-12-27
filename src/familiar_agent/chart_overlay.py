@@ -25,7 +25,7 @@ USAGE = (
     "　　　　uv run python -m familiar_agent.chart_overlay いまの図.mmd 提案.mmd（2 つのファイルを比べる）"
 )
 
-#: 足す・消す・変えるの色（仮・本人の確認待ち）。部品の塗りは残し、枠だけを変える。
+#: 足す・消す・変えるの色（開発側の決定）。部品の塗りは残し、枠だけを変える。
 ADD = "stroke:#15803d,stroke-width:4px"
 REMOVE = "stroke:#be123c,stroke-width:3px,stroke-dasharray:6 4"
 CHANGE = "stroke:#ea580c,stroke-width:4px"

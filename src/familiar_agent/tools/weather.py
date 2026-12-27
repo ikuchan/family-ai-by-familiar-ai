@@ -1,7 +1,8 @@
 """天気を取る道具（知-bx・2026-12-07・本人の決定 A・`設計方針_天気`）。
 
 気象庁の予報（JSON）とウェザーニュースのページを同時に読み、今日と明日の天気・気温・降水確率を並べて返す。明後日から先は
-2 つの週の予報（気象庁は 1 週間先、ウェザーニュースは 2 週間先まで）を足す（知-cb・2026-12-16）。読むのと並べるのは機械（`core/weather_sources`）で、どう言うか（2 つが違うときの言い方）はスキル `skills/天気.md` に書く。
+2 つの週の予報（気象庁は 1 週間先、ウェザーニュースは 2 週間先まで）を足す（知-cb・2026-12-16）。その先は、気象庁の 1 か月予報と
+3 か月予報を足す（知-cc・2026-12-27）。読むのと並べるのは機械（`core/weather_sources`）で、どう言うか（2 つが違うときの言い方）はスキル `skills/天気.md` に書く。
 調停の候補（調べたい意味の動作）と主LLM の道具の両方に載る。結果はその場で返り、何を言うかは次の反復が決める。
 """
 
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 #: 1 つの予報元を読む時間の上限（秒・仮）。2 つは同時に読む。
 FETCH_TIMEOUT_SEC = 10.0
+#: 長期予報を待つ時間の上限（秒）。近い日を聞かれたときも一緒に読むので、短くして答えを待たせない（いつもは 0.2 秒ほど）。
+LONG_TIMEOUT_SEC = 3.0
 #: 名乗らない一般の名前（外のサイトへ、作り手の名前を毎回送らない）。
 _HEADERS = {"User-Agent": "Mozilla/5.0"}
 
@@ -31,7 +34,8 @@ TOOL_DEFINITIONS: "list[dict[str, Any]]" = [
         "name": "get_weather",
         "description": (
             "家のあたりの天気予報を、気象庁とウェザーニュースの 2 つから取る（今日と明日の天気・最高と最低の気温・"
-            "降水確率。明後日から先は週の予報。気象庁は 1 週間先、ウェザーニュースは 2 週間先まで）。週末や数日先を聞かれたときもこれを使う。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
+            "降水確率。明後日から先は週の予報。気象庁は 1 週間先、ウェザーニュースは 2 週間先まで。その先は気象庁の 1 か月予報と 3 か月予報で、平年と比べた傾向）。週末や数日先、来月や 3 か月先までの見通しを"
+            "聞かれたときもこれを使う。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
             "天気・気温・雨・傘を尋ねられたら、検索ではなくこれを使う。"
         ),
         "input_schema": {"type": "object", "properties": {}},
@@ -77,7 +81,14 @@ class WeatherTool:
             logger.warning("天気：ME.md に天気のページが無いので、地点が分からない")
             return "家の地点が分からない（ME.md に天気のページが無い）", False
         started = time.monotonic()
-        jma, wn = await asyncio.gather(self._jma(city, away), self._wn(city, away))
+        # 地域の一覧は 1 度だけ読み、近い日と長期予報の口が同じ結果（読めなかったことも）を使う。
+        area = asyncio.ensure_future(self._area(city, away))
+        jma, wn, month, season = await asyncio.gather(
+            self._jma(area, away),
+            self._wn(city, away),
+            self._long("P1M", "1か月", area, away),
+            self._long("P3M", "3か月", area, away),
+        )
         logger.info(
             "天気：読んだ（気象庁 %d 日・ウェザーニュース %d 日・%.1f 秒）",
             len(jma[1]),
@@ -86,17 +97,22 @@ class WeatherTool:
         )
         if not jma[1] and not wn:
             return "天気予報を読めなかった（気象庁もウェザーニュースも）", False
-        body = ws.summary(jma, wn)
+        body = ws.summary(jma, wn, month + season)
         if away is None:
             return body, True
         return f"【地点】聞いている人がいま居る「{away.name}」のあたり（家ではない）\n{body}", True
 
-    async def _jma(self, city: str, away: "Town | None" = None) -> "tuple[str, list[ws.Day]]":
-        """`away` は家の外の市区町村（家なら None）。"""
+    async def _area(self, city: str, away: "Town | None") -> "ws.Area | None":
+        """気象庁の引き先。`away` は家の外の市区町村（家なら None）。"""
+        if self._areas is None:
+            self._areas = await self._fetch_json(ws.JMA_AREA_URL)
+        return ws.jma_area_of(self._areas or {}, city, away.parent if away else "")
+
+    async def _jma(
+        self, place: "asyncio.Future[ws.Area | None]", away: "Town | None" = None
+    ) -> "tuple[str, list[ws.Day]]":
         try:
-            if self._areas is None:
-                self._areas = await self._fetch_json(ws.JMA_AREA_URL)
-            area = ws.jma_area_of(self._areas or {}, city, away.parent if away else "")
+            area = await place
             if area is None:
                 logger.warning("天気：気象庁の地域の一覧で地点を引けなかった")
                 return "", []
@@ -107,6 +123,25 @@ class WeatherTool:
         except Exception as e:  # noqa: BLE001 読めなければその予報元を「読めなかった」とする
             _warn("気象庁", e, away is not None)
             return "", []
+
+    async def _long(
+        self,
+        term: str,
+        name: str,
+        place: "asyncio.Future[ws.Area | None]",
+        away: "Town | None" = None,
+    ) -> "list[str]":
+        """気象庁の長期予報の行（知-cc）。読めなければ、そう書いた 1 行（近い日の天気はいつもどおり返す）。"""
+        lines: "list[str]" = []
+        try:
+            area = await place
+            if area is not None and area.center:
+                url = ws.JMA_LONG_URL.format(term=term, center=area.center)
+                page = await asyncio.wait_for(self._fetch_json(url), LONG_TIMEOUT_SEC)
+                lines = ws.jma_long(name, page, area.center)
+        except Exception as e:  # noqa: BLE001
+            _warn(f"気象庁の{name}予報", e, away is not None)
+        return lines or [f"  {name}：読めなかった"]
 
     async def _wn(self, city: str, away: "Town | None" = None) -> "list[ws.Day]":
         try:
