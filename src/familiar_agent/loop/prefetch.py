@@ -27,7 +27,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from ..config import DriveConfig
-from ..core import dates_from_now, state_json
+from ..core import dates_from_now, not_interested, state_json
 from ..core.helpers import strip_code_fence
 from ..store import clock
 
@@ -171,11 +171,20 @@ async def keep(agent, results: str, *, now: datetime) -> bool:
     if got is None or any(x["what"] == what for x in known):
         logger.info("先回りして調べた結果：知らせる値打ちは無い")
         return False
+    # 判定を待つあいだに断られることもあるので、置く直前に読む（記-ap）。読めないときも置かない。
+    left_out = await asyncio.to_thread(not_interested.load)
+    if (
+        left_out is None
+        or await not_interested.about(backend, what, not_interested.topics(left_out)) is not False
+    ):
+        logger.info("先回りして調べた結果：家族が興味を示さなかった話題なので置かない")
+        return False
     hours = got[1]
     item = {
         "what": what,
         "at": now.isoformat(),
         "until": (now + timedelta(hours=hours)).isoformat(),
+        "found": True,  # 自分から調べたもの（頼まれて覚えた試合の終わりと分ける・記-ap）
     }
     if not await asyncio.to_thread(_append, item, now, DriveConfig().prefetch_max_items):
         return False
@@ -208,6 +217,27 @@ def _append(item: dict, now: datetime, keep_n: int) -> bool:
 def put(item: dict, now: datetime) -> bool:
     """ほかの見張りが知らせ待ちに 1 件載せる口（サッカーの試合の終わり・知-by 段 2）。上限は先回りの知らせと同じ。"""
     return _append(item, now, DriveConfig().prefetch_max_items)
+
+
+async def drop_refused(backend) -> None:
+    """知らせ待ちのうち、いま断られた話題のことを知らせ済みにして、声にしない（記-ap）。"""
+    items = await asyncio.to_thread(_items)
+    rows = await asyncio.to_thread(not_interested.load)
+    left_out = not_interested.topics(rows or [])
+    waiting = [x["what"] for x in items or [] if x.get("found") and not x.get("told")]
+    gone = {w for w in waiting if await not_interested.about(backend, w, left_out) is not False}
+    if gone:
+        await asyncio.to_thread(_mark_told, gone)
+
+
+def _mark_told(whats: "set[str]") -> None:
+    with _LOCK:
+        items = _items() or []
+        hit = [x for x in items if x.get("what") in whats]
+        for x in hit:
+            x["told"] = True
+        if hit and state_json.write(STATE_KEY, items):
+            logger.info("先回りの知らせ：断られた話題の %d 件を知らせないことにした", len(hit))
 
 
 def take_due(*, now: datetime) -> "list[str]":

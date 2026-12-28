@@ -52,6 +52,8 @@ class Turn:
     talking: bool = False
     #: 家族の言葉への答えなら、声になったあと Jev が出す「満足してもらえる見込み」（決定 151）。背景で埋まる。
     predicted: "float | None" = None
+    #: 家族の言葉なら、だれが言ったか（分からなければ空・記-ap）。
+    who: str = ""
 
 
 @dataclass

@@ -41,6 +41,7 @@ from ..voice_guard import get_shared_voice_guard
 from ..core import (
     device_owed,
     football_sources,
+    not_interested,
     dates_from_now,
     family_now,
     final_version,
@@ -3930,6 +3931,10 @@ class InformationProcessing:
                 task := asyncio.get_running_loop().create_task(self._settle_reactions(turns))
             )
             task.add_done_callback(writes.discard)
+            writes.add(
+                read := asyncio.get_running_loop().create_task(self._note_not_interested(turns))
+            )
+            read.add_done_callback(writes.discard)
 
     async def _settle_reactions(self, turns: "list[Turn]") -> None:
         """窓の会話のパジュの声ごとに、反応を声の記録に結ぶ（記-al 段 1・2026-12-13 本人の決定）。
@@ -4377,6 +4382,38 @@ class InformationProcessing:
         except Exception:  # noqa: BLE001
             logger.warning("event-loop 前の手応えを残せなかった", exc_info=True)
 
+    async def _note_not_interested(self, turns: "list[Turn]") -> None:
+        """静かになった会話から、家族が興味を示さなかった話題と、また聞いてきた話題を覚える（記-ap・`core/not_interested`）。"""
+        backend = getattr(self._agent, "_utility_backend", None)
+        if backend is None or backend is self._agent.backend:
+            return  # 軽量LLM が無ければ聞かない（主LLM で毎回聞かない）
+        try:
+            rows = await asyncio.to_thread(not_interested.load)
+            if rows is None:
+                return
+            raw = await wait_within(
+                backend.complete(
+                    not_interested.prompt(rows, turns, self._me()),
+                    max_tokens=not_interested.MAX_TOKENS,
+                ),
+                not_interested.TIMEOUT_SEC,
+            )
+            read = not_interested.parse(raw, turns)
+            if read is None:
+                logger.warning("event-loop 話題ごとの反応の返りを読めなかった（%s）", chars(raw))
+            elif read:
+                grew = await asyncio.to_thread(not_interested.note, read, clock.now_utc())
+                if grew:
+                    await prefetch.drop_refused(backend)
+        except Exception:  # noqa: BLE001
+            logger.warning("event-loop 興味を示さなかった話題を読めなかった", exc_info=True)
+
+    def _not_interested_frame(self) -> str:
+        """`[家族が興味を示さなかった話題]`：自分から動く求めで、調べず、話しかけない話題（記-ap）。"""
+        if self._req.trigger_kind != "情動":
+            return ""
+        return not_interested.frame(not_interested.load() or [], talking=self._talking())
+
     def _feedback_frame(self) -> str:
         """`[前の手応え]`：話しかけてよいとき（bond）に、前に返事があった話と返事がなかった話（記-al 段 3）。"""
         if not self._talking():
@@ -4397,7 +4434,12 @@ class InformationProcessing:
 
         `[前の手応え]`（記-al 段 3）：前に自分から話しかけた声に返事があったか。
         """
-        frames = (self._feedback_frame(), self._music_suggestion_frame(), self._game_frame())
+        frames = (
+            self._feedback_frame(),
+            self._music_suggestion_frame(),
+            self._game_frame(),
+            self._not_interested_frame(),
+        )
         return "\n\n".join(f for f in frames if f)
 
     def _music_suggestion_frame(self) -> str:
@@ -5029,7 +5071,7 @@ class InformationProcessing:
             who or "相手",
             text,
             obs_id,
-            turn=Turn(paju=False, obs_id=obs_id, text=text),
+            turn=Turn(paju=False, obs_id=obs_id, text=text, who=who or ""),
         )  # 窓の会話（環-ar 段 A）
         logger.info("event-loop 調べているあいだの言葉を求めに添える：%s", chars(text))
         if trigger.future is not None and not trigger.future.done():
@@ -5107,7 +5149,12 @@ class InformationProcessing:
             self._current_speaker_name() or "相手",
             utterance,
             origin,
-            turn=Turn(paju=False, obs_id=origin, text=utterance),
+            turn=Turn(
+                paju=False,
+                obs_id=origin,
+                text=utterance,
+                who=self._current_speaker_name() or "",
+            ),
         )
         return await self._iterate()
 
@@ -5474,7 +5521,9 @@ class InformationProcessing:
             lifted=self._req.lifted,  # 出-dz
             heard_while_silent=len(self._req.heard_while_silent),
             talking=self._talking(),
-            suggestion_ctx=self._suggestion_frame() if self._talking() else "",  # 知-aq
+            suggestion_ctx=self._suggestion_frame()
+            if self._talking()
+            else self._not_interested_frame(),  # 知-aq・記-ap
             # 「いま何の曲？」に答えるときだけ読む（出-bf）。端末の求めには家の音楽を見せない（端-c c6b・端末の Spotify は別物）
             music_status=self._no_music if self._req_device() else self._music_status,
             # 鳴っているあいだは曲名の無い play_music を使わない（知-bq）。端末の求めでは家で鳴っていても端末の Spotify を開く
