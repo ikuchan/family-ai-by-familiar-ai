@@ -1383,7 +1383,7 @@ class Arbiter:
         elif misheard:
             outcome = um.Outcome("ask_back", why="名前で呼ばれたのに成立しない言葉→聞き返す")
         elif m in offered:
-            acts = got.get(f"action_{m}")
+            acts = um.cl_as_full(got.get(f"action_{m}"))
             if re_asked and m == "research":
                 # 聞き直しは前の答えに納得していないので、記憶から答える動作は外す（見直しの指摘・2026-12-21）。
                 acts = um.trim(
@@ -1405,7 +1405,7 @@ class Arbiter:
         final = outcome.final
         if reread:
             outcome = um.Outcome(final, outcome.name, f"{reread}・{outcome.why}")
-        acts = got.get(f"action_{m}")
+        acts = um.cl_as_full(got.get(f"action_{m}"))
         if inp.music_playing:
             # 鳴っているあいだは、曲名の無い play_music を見立てにしない（「はい」でかけ直さない・知-bq）。
             acts = um.without(acts, "play_music")

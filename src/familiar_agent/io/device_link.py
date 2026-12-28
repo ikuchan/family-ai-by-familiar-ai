@@ -213,6 +213,7 @@ class _Link:
         self.tasks: set[asyncio.Task] = set()  # 送りの鎖（閉じるときに止める）
         self._last: "asyncio.Task | None" = None
         self.busy = False  # 最後に知らせた「話せない」（変わったときだけ送る）
+        self.heard = False  # このつながりで言葉を受けたか（声で返すかは、受けた言葉が決める）
         self.voicing: set[asyncio.Task] = set()  # 作って送っている返事の声（やめるときに止める）
 
     def send(self, data: dict) -> None:
@@ -348,6 +349,13 @@ class DeviceLink:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(runner.cleanup(), 3.0)
 
+    def ready(self, device: str) -> bool:
+        """遅れた答えを送れるか：つながっていて（アプリは画面を開いているあいだだけつなぐ）、入口を待つ言葉も、ほかの所での会話も無い。"""
+        link = self._links.get(device)
+        if link is None or link.ws.closed or self._pending.get(device):
+            return False
+        return not self._busy_for(device)
+
     def send(self, device: str, kind: str, payload: dict) -> None:
         """受け手（同期）：その端末へ送る。つながっていなければ捨てる（家では鳴らさない）。"""
         link = self._links.get(device)
@@ -361,10 +369,12 @@ class DeviceLink:
         payload = dict(payload)
         # 録音で返す知らせ（残高切れ・利用額の上限・環-z・2026-12-21）。録音の名前は端末へ送らない。
         recorded = str(payload.pop("recorded", "") or "") if kind == "say" else ""
+        # 遅れた答え（環-bj）。開き直したばかりなら字だけにする（声で返すかの、いまの選びをまだ聞いていない）。
+        quiet = bool(payload.pop("late", False)) and not link.heard
         link.send({"type": kind, **payload})
         text = str(payload.get("text") or "").strip() if kind == "say" else ""
         voice = self._reply_voices.get(device)
-        if text and voice and (recorded or self._synth is not None):
+        if text and voice and not quiet and (recorded or self._synth is not None):
             source = _recorded_chunks(recorded) if recorded else None
             task = link.then(
                 "voice",
@@ -589,6 +599,7 @@ class DeviceLink:
         else:
             self._reply_voices.pop(device, None)
         link.hush()
+        link.heard = True
         self._pending[device] = self._pending.get(device, 0) + 1
         task: asyncio.Task = asyncio.get_running_loop().create_task(
             self._locate_then_push(device, text, speaker, place)

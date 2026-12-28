@@ -169,6 +169,11 @@ ACTIONS: "dict[str, str]" = {
         "高度な別のモデルに、時間をかけてじっくり調べて考えてもらう。深く考えて調べることをはっきり頼まれたとき"
         "（しっかり考えて・じっくり調べて・時間をかけていいから詳しく、など）"
     ),
+    # cl に頼む（環-bj・2026-12-28 本人「clにっていうのが面倒」）。選ばれたら `cl_as_full` で主LLM に渡す。
+    "ask_cl": (
+        "cl（この家のサーバの助手）に頼む。メールを読む・探す・まとめる・下書きを作る、ドライブのファイルを探す、"
+        "予定を新しく入れる、このパソコンの様子を見ることを頼まれたとき"
+    ),
     "recall": (
         "自分の記憶を探す。家族のことや前にあったこと・前の会話を尋ねられ、直前のやりとりに答えが無いとき"
     ),
@@ -209,8 +214,9 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
     ),
     # 黙る（`silent`）は並べない（出-cn）。「黙って」と字面が合い、黙る依頼より選ばれた（実験 3 で外すと 18 回中 18 回 quiet）。
     "speaking": ("quiet", "lift_quiet", "pass", "ask_back"),
-    "look": ("look", "see", *_COMMON),
+    "look": ("ask_cl", "look", "see", *_COMMON),
     "research": (
+        "ask_cl",
         "set_destination",
         "get_weather",
         "get_football",
@@ -221,6 +227,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
         *_COMMON,
     ),
     "家族の情報源": (
+        "ask_cl",
         "family_schedule",
         "house_rules",
         "notion_search",
@@ -230,7 +237,7 @@ ACTIONS_BY_MEANING: "dict[str, tuple[str, ...]]" = {
         *_COMMON,
     ),
     "answerable": ("reply_full", "reply_light", *_COMMON),
-    "other": ("set_destination", "reply_light", "reply_full", *_COMMON),
+    "other": ("ask_cl", "set_destination", "reply_light", "reply_full", *_COMMON),
     "off_context": ("silent",),  # 名前が無ければいつも黙る（出-db 段 B）。2 回目は聞かない
     "unformed": ("silent",),
 }
@@ -271,6 +278,7 @@ def offered(*, music: bool, camera: bool, suggesting: bool = False) -> "list[str
 _HOUSE_TOOLS = frozenset({"family_schedule", "house_rules", "notion_search", "journal", "vault"})
 #: 使えるときだけ並べる動作（繋がっている家の記録の道具と、深く調べる・出-dh）。使えるかは呼び手が `tools` で渡す。
 _WHEN_AVAILABLE = _HOUSE_TOOLS | {
+    "ask_cl",
     "deep_research",
     "get_weather",
     "get_football",
@@ -463,6 +471,20 @@ def without(answer: "dict[str, Any] | None", key: str) -> "dict[str, Any]":
     if choice not in probs:
         choice = max(probs, key=lambda k: probs[k])
     return {**(answer or {}), "choice": choice, "confidence": probs[choice], "probabilities": probs}
+
+
+def cl_as_full(answer: "dict[str, Any] | None") -> "dict[str, Any] | None":
+    """「cl に頼む」を「考えて返す」に読み替える（環-bj）。頼みの文は調停では書けず、道具を持つ主LLM が書くため。"""
+    probs = _probs(answer)
+    if answer is None or "ask_cl" not in probs:
+        return answer
+    probs["reply_full"] = probs.get("reply_full", 0.0) + probs.pop("ask_cl")
+    choice = str(answer.get("choice") or "")
+    return {
+        **answer,
+        "choice": "reply_full" if choice == "ask_cl" else choice,
+        "probabilities": probs,
+    }
 
 
 def _probs(answer: "dict[str, Any] | None") -> "dict[str, float]":

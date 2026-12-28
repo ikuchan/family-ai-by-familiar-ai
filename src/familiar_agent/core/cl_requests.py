@@ -41,6 +41,9 @@ FRESH = timedelta(seconds=40)
 #: 知らせ待ちに載せる文の頭と、長さの上限（字・仮）と、知らせ待ちに残す長さ（仮）。
 TOLD_AS = "頼まれて cl に聞いた答え"
 LOST_AS = "cl に頼んだことが届かなかった"
+#: 端末へそのまま送る文（主LLM を通らず、読み上げもされるので、主LLM の書いた頼みの文は添えない）。
+DEVICE_TOLD = "さっき頼まれたことの答えです。"
+DEVICE_LOST = "さっき頼まれたことが、cl に届かなかったみたいです。もう一度頼んでください。"
 TELL_MAX = 300
 TELL_WITHIN = timedelta(hours=12)
 _LOCK = threading.Lock()
@@ -125,15 +128,25 @@ def _alive(items: "list[dict]", now: datetime) -> "list[dict]":
     return [x for x in items if (t := _at(x)) is not None and now - t < KEEP]
 
 
-def remember(request_id: str, request: str, now: datetime) -> bool:
-    """答えの出ていない頼みを覚える。書けたら真。"""
-    item = {"id": request_id, "request": str(request)[:REQUEST_HEAD], "at": now.isoformat()}
+def remember(
+    request_id: str, request: str, now: datetime, *, device: str = "", person: str = ""
+) -> bool:
+    """答えの出ていない頼みを覚える。書けたら真。`device`・`person` は頼んだ端末の名前と人の id（家は空）。"""
+    item = {
+        "id": request_id,
+        "request": str(request)[:REQUEST_HEAD],
+        "at": now.isoformat(),
+        "device": device,
+        "person": person,
+    }
     with _LOCK:
         try:
             items = _alive(_read(), now)
         except RuntimeError:
             return False
         items.append(item)
+        if len(items) > MAX_ITEMS:
+            logger.warning("cl：頼み中が多いので、古い %d 件を捨てた", len(items) - MAX_ITEMS)
         return state_json.write(STATE_KEY, items[-MAX_ITEMS:])
 
 
@@ -162,8 +175,23 @@ def forget(ids: "list[str]", now: datetime) -> bool:
         return state_json.write(STATE_KEY, [x for x in items if x["id"] not in set(ids)])
 
 
-def told(request: str, answer: str) -> str:
-    """知らせ待ちに載せる、答えの文。"""
+def _hold(request_id: str, answer: str) -> None:
+    """端末へ送れるまで、来た答えを頼み中の行に持つ（待つあいだに cl が起動し直すと、口は答えを忘れる）。"""
+    with _LOCK:
+        try:
+            items = _read()
+        except RuntimeError:
+            return  # 次の回にまた引く
+        for x in items:
+            if x["id"] == request_id:
+                x["answer"] = answer
+        state_json.write(STATE_KEY, items)
+
+
+def told(request: str, answer: str, *, device: str = "") -> str:
+    """知らせ待ちに載せる、答えの文。端末（`device`）へは、そのまま声になる文にする。"""
+    if device:
+        return f"{DEVICE_TOLD}{answer}"[:TELL_MAX]
     return f"{TOLD_AS}（頼み：{str(request)[:40]}）：{answer}"[:TELL_MAX]
 
 
@@ -173,26 +201,36 @@ def lost(request: str) -> str:
 
 
 async def settle(now: datetime) -> "list[dict]":
-    """頼み中の返事を引き、知らせの文（`id`・`what`）を返す。外すのは、知らせ待ちに載せたあとに呼び手が `forget` で行う。
+    """頼み中の返事を引き、知らせの文（`id`・`what`・頼んだ端末 `device` と人 `person`）を返す。外すのは、知らせ待ちに載せたあとに呼び手が `forget` で行う。
 
     終わりの形（コード規約「待ちの列の終わりの形」）：答えが来た→知らせる（閉じる）。口が知らない番号（404）→二度と答えが
-    来ないので「届かなかった」を知らせる（閉じる）。つながらない→外の障害なので、その回をやめて次の回に回す。
+    来ないので「届かなかった」を知らせる（閉じる）。つながらない→外の障害なので、その回はもう引かず、次の回に回す。
     """
     items = await asyncio.to_thread(pending, now)
     out: list[dict] = []
+    down = False
     for x in items:
         at = _at(x)
         if at is not None and now - at < FRESH:
             continue  # 道具がまだその場で答えを待っているかもしれない（2 度知らせない）
+        to = {k: str(x.get(k) or "") for k in ("id", "device", "person")}
+        if x.get("answer"):
+            out.append({**to, "what": told("", str(x["answer"]), device=to["device"])})
+            continue
+        if down:
+            continue
         try:
             got = await replies(str(x["id"]))
         except Unreachable:
             logger.info("cl：口につながらないので、頼み中 %d 件は次の回に引く", len(items))
-            return out
+            down = True  # もう持っている答えは、このあとも届ける
+            continue
         if got is None:
-            out.append({"id": x["id"], "what": lost(x.get("request", ""))})
+            out.append({**to, "what": DEVICE_LOST if to["device"] else lost(x.get("request", ""))})
             continue
         answer = answer_of(got)
         if answer is not None:
-            out.append({"id": x["id"], "what": told(x.get("request", ""), answer)})
+            if to["device"]:
+                await asyncio.to_thread(_hold, to["id"], answer[:TELL_MAX])
+            out.append({**to, "what": told(x.get("request", ""), answer, device=to["device"])})
     return out

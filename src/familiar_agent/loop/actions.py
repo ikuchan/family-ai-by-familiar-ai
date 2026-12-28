@@ -68,7 +68,7 @@ _FULL_ACTIONS = (
     "get_weather",  # 天気を取る（知-bx）。調停の候補にも載る
     "get_football",  # サッカーの試合を取る（知-by）。調停の候補にも載る
     "get_news",  # ニュースの見出しを見る（知-ca）。調停の候補にも載る
-    "ask_cl",  # cl に頼む（環-bj）。主LLM だけに渡す（調停の候補には載せない）
+    "ask_cl",  # cl に頼む（環-bj）。呼ぶのは主LLM だけ（調停が選んだら、主LLM に考えさせる）
 )
 #: 思い出し方を変える道具（出-ah）。`recall` と同じく、その場で引いて完了として返る。
 _WIDEN_ACTIONS = (
@@ -125,8 +125,6 @@ _HOME_ONLY_ACTIONS = (
     *_STOPWATCH_ACTIONS,
     *(a for a in _ALARM_ACTIONS if a not in _DEVICE_CLOCK_ACTIONS),
     *_PRINT_ACTIONS,
-    # 端末で押した話者は確かめていない（端-b 段 1-ろ-3）。頼んだ人を cl に添えるので、確かめた家の話者だけで頼む（仮）。
-    *_CL_ACTIONS,
     *(a for a in _MUSIC_ACTIONS if a not in _DEVICE_MUSIC_ACTIONS),
     *_CONFIRM_ACTIONS,
 )

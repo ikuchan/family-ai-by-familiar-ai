@@ -176,16 +176,17 @@ capabilities:
     detail: >
       `ask_cl` sends a request to cl through its channel (`mcp/cl_channel`, a Unix socket under
       XDG_RUNTIME_DIR). cl can do long research over many pages, use the owner's connected tools
-      (Gmail, Google Calendar, Drive, Notion) and work on this machine. Only the main LLM is given it,
-      and only for requests heard at home. The requester is added by the machine from the current
-      speaker; if the speaker is not known nothing is sent. Writing (sending, creating, changing,
+      (Gmail, Google Calendar, Drive, Notion) and work on this machine. Only the main LLM calls it,
+      for requests heard at home or sent from a family device; the family need not say "cl". The requester
+      is added by the machine from the current speaker (on a device, the name pressed there); if the speaker is not known nothing is sent. Writing (sending, creating, changing,
       deleting) is meant only for the owner's requests (the family calendar may be written for anyone),
       but this is left to cl and is not enforced by Paju, except that sending, forwarding or replying
       to mail is refused for anyone: Paju asks the judge first and says it cannot, offering a draft instead,
       and cl's own hook (`paju-guard` in ObsidianMemo) blocks the send tools for channel requests. If the answer comes within 20 seconds it is
       returned at once; otherwise the request is remembered (`core/cl_requests.py`), the T loop asks cl
       every 30 seconds, and the answer goes on the prefetched-notice list so it is told to whoever is
-      near (or when someone comes). Only then may Paju say it will tell the answer later. If cl is not
+      near (or when someone comes). A request from a device is answered on that device only, once its app is
+      open, and never at home. Only then may Paju say it will tell the answer later. If cl is not
       running, Paju says it cannot ask. Implemented in `tools/ask_cl.py`.
     enabled: true
   - id: deferred_search

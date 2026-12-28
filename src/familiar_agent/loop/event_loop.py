@@ -2935,7 +2935,7 @@ class InformationProcessing:
         "get_football": lambda ip: _football_def(ip._agent),
         # ニュースの見出し（知-ca）。器が無ければ渡さない。
         "get_news": lambda ip: _news_def(ip._agent),
-        # cl に頼む（環-bj）。器が無い・口の場所が無ければ渡さない。主LLM だけ（`_extra_actions` に載せない）。
+        # cl に頼む（環-bj）。器が無い・口の場所が無ければ渡さない。
         "ask_cl": lambda ip: _cl_def(ip._agent),
         # ストップウォッチ（知-u）。器（`agent._stopwatch_tool`）が無ければ渡さない。
         # 音楽（知-aa）。器が無ければ空（`spotifyd` が居ない機体では渡さない）。
@@ -3013,7 +3013,10 @@ class InformationProcessing:
         )
 
     def _one_speaker(self) -> bool:
-        """この求めで話した人が 1 人だけか（名前と呼び方の違いは同じ人とみなす）。端末の求めは、端末で押した人だけなので真。"""
+        """この求めで話した人が 1 人だけか（名前と呼び方の違いは同じ人とみなす）。端末の求めは、別の名前を押して言い足した人が居なければ真。"""
+        device = self._device_speaker()
+        if device is not None:
+            return not (self._req.added_askers - {device[1]})
         md = getattr(self._agent, "_family_md", "")
         same = {
             alias: m["name"]
@@ -3042,6 +3045,7 @@ class InformationProcessing:
                     "get_weather",  # 天気（知-bx）。器が無ければ `_ACTIONS` が空を返して載らない
                     "get_football",  # サッカーの試合（知-by）。見ているサッカーが無ければ載らない
                     "get_news",  # ニュースの見出し（知-ca）
+                    *_CL_ACTIONS,  # cl に頼む（環-bj）。選ばれたら主LLM に考えさせる
                     "house_rules",
                     "family_schedule",
                     "notion_search",
@@ -3246,6 +3250,8 @@ class InformationProcessing:
             if self._req.device
             else None
         )
+        if self._req.speaker is not None:
+            self._note_device_person(self._req.device, self._req.speaker[0])
         self._pending_speaker = ""
         # 端末が添えた居場所も求めが持つ（ログにも DB にも書かない・家の求めでは空）
         self._req.place = getattr(self, "_pending_place", None) if self._req.device else None
@@ -4105,6 +4111,32 @@ class InformationProcessing:
         except Exception:  # noqa: BLE001
             logger.exception("event-loop 端末へ送れなかった（%s）", kind)
 
+    def _note_device_person(self, device: str, person: "str | None") -> None:
+        """その端末で最後に名前を押した人を覚える（共用の端末で、別の人に答えを見せないため・環-bj）。"""
+        self.__dict__.setdefault("_device_last", {})[device] = person or ""
+
+    def device_ready(self, device: str, person: str) -> bool:
+        """端末へ、`person` が頼んだことの遅れた答えを送れるか（環-bj）。
+
+        その端末の求めが開いていれば、返事と取り違えるので送らない。最後に使ったのが別の人なら、頼んだ人が使うまで待つ。
+        """
+        if self.__dict__.get("_device_last", {}).get(device, person) != person:
+            return False
+        link = getattr(self._agent, "_device_link", None)
+        if link is None or not link.ready(device):
+            return False
+        return not (self._req_device() == device and self._device_speaker() is not None)
+
+    async def tell_device_later(self, device: str, text: str, person: str) -> None:
+        """端末から cl に頼んだことの、遅れて来た答えを、その端末へ送る（環-bj）。家では言わない。
+
+        続けて「詳しく」と聞かれたときに分かるよう、言った事実を、頼んだ人（`person`）だけの面で記憶に書く。
+        """
+        self._to_device("say", {"text": text, "display": text, "late": True}, device=device)
+        self._to_device("closed", {}, device=device)  # 声が続かなくても、アプリの耳を戻す
+        face = dict(writer_id=AGENT_SELF_ID, participants=[person] if person else [])
+        await self._write_said(f"自分が答えた：{text}", "発話", face, aborted=True)
+
     def _notify_request_state(self, open_: bool) -> None:
         listener = getattr(self, "_on_request_state", None)  # 殻だけの器（テスト）でも落ちない
         if listener is None:
@@ -4878,6 +4910,9 @@ class InformationProcessing:
                 len(self._req.added)
             )  # 届いたときに鳴っていた（環-aw 第 1 段 項目 9）
         who = self._current_speaker_name() if trigger.asker is None else trigger.asker
+        if device := self._req_device():
+            person, who = self._resolve_device_speaker(trigger.speaker)
+            self._note_device_person(device, person)
         self._req.added.append((obs_id, text))
         self._req.added_askers.add(who)
         self._talk_line(

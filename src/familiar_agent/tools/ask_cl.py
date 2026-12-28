@@ -43,6 +43,7 @@ TOOL_DEF: "dict[str, Any]" = {
     "description": (
         "このサーバで動いている cl（Claude Code のセッション）に頼む。cl は、何ページも読んで比べる調べもの、"
         "持ち主がつないだ道具（Gmail・Google カレンダー・ドライブ・Notion）を読む・使うこと、この機械での作業ができる。"
+        "家族が cl と言わなくても、メール、ドライブ、予定を新しく入れること、この機械の様子を頼まれたら使う。"
         "ふつうの調べもの（search_deferred）や家の予定・記録の道具で足りるときは使わない。"
         "頼んだ人は機械が添える（書かない）。答えが 20 秒ほどで来ればそのまま返る。来なければ、"
         "覚えた印のある返りのときだけ「あとで知らせる」と言ってよい。"
@@ -69,11 +70,13 @@ class AskClTool:
         *,
         speaker: "Callable[[], str]",
         judge: Any,
+        device: "Callable[[], tuple[str, str]]" = lambda: ("", ""),
         wait_sec: float = WAIT_SEC,
         poll_sec: float = POLL_EVERY_SEC,
     ) -> None:
         self._speaker = speaker
         self._judge = judge  # 判定の相手（メールを送る頼みかを聞く）。必ず渡す（渡し忘れで守りが抜けないように・見直しの指摘）
+        self._device = device  # いまの求めの端末と人の id（家は空）。遅れた答えを返す先
         self._wait_sec = wait_sec
         self._poll_sec = poll_sec
 
@@ -108,6 +111,7 @@ class AskClTool:
         except Exception:  # noqa: BLE001
             logger.warning("cl：話し手を読めなかったので頼まない", exc_info=True)
             who = ""
+        device, person = self._device()  # 送るのを待つあいだに求めが替わりうるので、先に読む
         if not who:
             logger.info("cl：話し手が分からないので頼まない（%s）", chars(request))
             return NO_SPEAKER, False
@@ -123,7 +127,9 @@ class AskClTool:
             return NO_CL, False
         logger.info("cl：頼んだ（%s）", chars(request))
         # 送ったらすぐ覚える（待ちのあいだに止められても、cl は仕事を続けるので、答えを拾えるように・見直しの指摘）。
-        kept = await asyncio.to_thread(cr.remember, request_id, request, clock.now_utc())
+        kept = await asyncio.to_thread(
+            cr.remember, request_id, request, clock.now_utc(), device=device, person=person
+        )
         taken = False
         seen: "list[dict]" = []
         while True:
@@ -156,9 +162,10 @@ class AskClTool:
                 "cl に頼んだが、答えはまだ来ていない。覚えられなかったので、あとで知らせられない",
                 True,
             )
-        if taken:
-            return (
-                f"{WATCH_MARK}cl が受けた。答えはまだ。答えが来たら、そばに居る家族に知らせる",
-                True,
-            )
-        return f"{WATCH_MARK}cl からまだ返事が無い。答えが来たら、そばに居る家族に知らせる", True
+        to = (
+            "この端末のアプリに送る（開いているときに届く）"
+            if device
+            else "そばに居る家族に知らせる"
+        )
+        so_far = "cl が受けた。答えはまだ" if taken else "cl からまだ返事が無い"
+        return f"{WATCH_MARK}{so_far}。答えが来たら、{to}", True

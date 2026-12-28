@@ -438,7 +438,7 @@ class Tonic:
         """cl に頼んで答えの来ていない頼みの返事を引き、来たら先回りの知らせ待ちに載せる（環-bj・`設計方針_clに頼む`）。
 
         `cl_requests.POLL_SEC` に 1 回。知らせるのは先回りの知らせ（記-ag）の配り方のまま（居れば知らせ、居なければ来たときに、
-        古くなれば捨てる・2026-12-18 本人「だれか居れば伝える」）。cl が居なければ次の回にまた引く。
+        古くなれば捨てる・2026-12-18 本人「だれか居れば伝える」）。端末からの頼みは、その端末へ返す。cl が居なければ次の回にまた引く。
         """
         last = getattr(self, "_cl_polled_at", None)
         if last is not None and now - last < cl_requests.POLL_SEC:
@@ -450,8 +450,21 @@ class Tonic:
         except Exception:  # noqa: BLE001
             logger.warning("cl：頼み中の返事を確かめられなかった", exc_info=True)
             return
+        sent: set[str] = self.__dict__.setdefault("_cl_sent", set())  # 端末へ送った頼み
+        gone: list[str] = []
         told: list[str] = []
         for n in notices:
+            if n["device"]:
+                # 端末からの頼みは、その端末へ返す。つながるまで頼み中のまま残し、家では言わない（2026-12-28 本人）。
+                # 送るのは 1 度だけ（頼み中から外せないと、同じ答えを毎回読み上げる）。
+                if n["id"] in sent:
+                    gone.append(n["id"])
+                elif self._ip.device_ready(n["device"], n["person"]):
+                    sent.add(n["id"])
+                    gone.append(n["id"])
+                    await self._ip.tell_device_later(n["device"], n["what"], n["person"])
+                    logger.info("cl：頼みの答えを、頼んだ端末へ送った")
+                continue
             item = {
                 "what": n["what"],
                 "at": at.isoformat(),
@@ -462,9 +475,10 @@ class Tonic:
                 told.append(n["id"])
             else:
                 logger.warning("cl：答えを知らせ待ちに載せられなかった（次の回にまた）")
+        if told or gone:
+            if not await asyncio.to_thread(cl_requests.forget, told + gone, at):
+                logger.warning("cl：知らせた頼みを頼み中から外せなかった（次の回にまた）")
         if told:
-            if not await asyncio.to_thread(cl_requests.forget, told, at):
-                logger.warning("cl：知らせ待ちに載せた頼みを頼み中から外せなかった（次の回にまた）")
             logger.info("cl：頼みの答え %d 件を知らせ待ちに載せた", len(told))
 
     def _notes_due(self, *, now: float) -> bool:
