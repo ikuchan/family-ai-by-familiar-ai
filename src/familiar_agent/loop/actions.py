@@ -215,7 +215,11 @@ def _query_label(action: str, tool_input: dict) -> str:
             return f"行き先を画面に出す「{what}」"
         return "行き先を画面から消す" if tool_input.get("clear") is True else "行き先を画面に出す"
     if action in _WEATHER_ACTIONS:
-        return "天気予報を見る"
+        # 場所ごとに別の見出し（同じ求めで 2 つの場所を続けて見ることがある・知-ce）。
+        place = str(tool_input.get("place") or "").strip()
+        if place in ("", "不明"):
+            place = str(tool_input.get("called") or "").strip()
+        return f"天気予報を見る「{place}」" if place else "天気予報を見る"
     if action in _FOOTBALL_ACTIONS:
         # 対象と取るものごとに別の見出し（同じ求めで結果と順位を続けて引くことがある）。
         what = "・".join(

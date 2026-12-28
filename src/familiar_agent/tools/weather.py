@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Callable
 from datetime import date
@@ -18,7 +19,9 @@ from typing import Any
 import aiohttp
 
 from ..core import weather_sources as ws
+from ..core import device_place
 from ..core.device_place import Town
+from ..io.reverse_geo import MUNI_URL
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +36,26 @@ TOOL_DEFINITIONS: "list[dict[str, Any]]" = [
     {
         "name": "get_weather",
         "description": (
-            "家のあたりの天気予報を、気象庁とウェザーニュースの 2 つから取る（今日と明日の天気・最高と最低の気温・"
+            "天気予報を、気象庁とウェザーニュースの 2 つから取る（今日と明日の天気・最高と最低の気温・"
             "降水確率。明後日から先は週の予報。気象庁は 1 週間先、ウェザーニュースは 2 週間先まで。その先は気象庁の 1 か月予報と 3 か月予報で、平年と比べた傾向）。週末や数日先、来月や 3 か月先までの見通しを"
-            "聞かれたときもこれを使う。端末から話している人が家の外に居れば、その人がいま居るあたりの天気を取る。"
+            "聞かれたときもこれを使う。場所を言わなければ家のあたり（端末から話している人が家の外に居れば、その人がいま居るあたり）。"
+            "場所を言って聞かれたら、その場所のある市区町村を place に書く。"
             "天気・気温・雨・傘を尋ねられたら、検索ではなくこれを使う。"
         ),
-        "input_schema": {"type": "object", "properties": {}},
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "place": {
+                    "type": "string",
+                    "description": "聞かれた場所のある市区町村（〇〇県〇〇市のように都道府県から）。"
+                    "県だけなら県庁のある市。同じ名前の場所がいくつもあって決められなければ「不明」。場所を言われていないとき、「家」「ここ」「外」のときは書かない",
+                },
+                "called": {
+                    "type": "string",
+                    "description": "言われたとおりの場所の名前（「お台場」）。place と一緒に必ず書く",
+                },
+            },
+        },
     },
 ]
 
@@ -60,19 +77,48 @@ class WeatherTool:
             None  # 地域の一覧（大きく、変わらないので 1 度だけ読む）
         )
 
+        self._towns: "dict[str, Town]" = {}  # 市区町村の一覧（場所を言って聞かれたときに読む）
+
     def get_tool_definitions(self) -> "list[dict[str, Any]]":
         """地点が分からなければ空（調停にも主LLM にも載せない。載せても必ず失敗する）。"""
         if not ws.city_code_of(self._me_md()):
             return []
         return [dict(d) for d in TOOL_DEFINITIONS]
 
-    async def call(self, *, town: "Town | None" = None) -> "tuple[str, bool]":
+    async def call(
+        self, tool_input: "dict[str, Any] | None" = None, *, town: "Town | None" = None
+    ) -> "tuple[str, bool]":
         """（返りの文, 読めたか）。2 つとも読めなければ偽。
+
+        `tool_input`：場所を言って聞かれたときの市区町村（`place`）と、言われたとおりの名前（`called`・知-ce）。`town` より先に見る。
+        どこか決まらなければ予報を返さず、聞き返すよう書く（家の予報をよその天気として言わないため）。
 
         `town`：端末から話している人がいま居る市区町村（2026-12-13 本人「はい」）。家と別の市区町村ならそこの天気を引き、返りの
         頭に「家ではない」と書く（道具の説明は「家のあたり」なので、書かなければ家の天気と読まれる）。家と同じ市区町村（政令市の
         区なら親の市も見る）なら家の天気として返す（端末の人が家に居るとき「家ではない」と書かない）。
         """
+        asked = str((tool_input or {}).get("place") or "").strip()
+        named = (tool_input or {}).get("called")  # 書いていなければ None（空と分ける）
+        called = str(named or "").strip()
+        if named is not None and _NO_PLACE.fullmatch(called):
+            # 言われた名前が場所でなければ、場所を言われていない（家の予報）。市区町村が書いてあっても、書き手が作ったもの
+            asked = ""
+        elif _NO_PLACE.fullmatch(asked):
+            # 名前だけあるか、「不明」とだけ書いてあれば、場所は言われているので聞き返す
+            asked = "不明" if called or asked == "不明" else ""
+        called = called or ("聞かれた場所" if asked == "不明" else asked)
+        if asked:
+            try:
+                town = device_place.town_called(await self._municipalities(), asked)
+            except Exception as e:  # noqa: BLE001 読めなければ、家の予報で代えずに失敗とする
+                logger.warning("天気：市区町村の一覧を読めなかった（%s）", type(e).__name__)
+                return "聞かれた場所の天気予報を読めなかった", False
+            if town is None:
+                logger.info("天気：聞かれた場所の市区町村が決まらないので、予報を取らない")
+                return (
+                    f"「{called}」がどこの市区町村か決まらず、予報を取っていない。どこの都道府県のどのあたりかを聞き返す",
+                    True,
+                )
         home = ws.city_code_of(self._me_md())
         at_home = town is not None and bool(home) and home in (town.city, town.parent)
         away = town if town and town.name and not at_home else None
@@ -98,9 +144,23 @@ class WeatherTool:
         if not jma[1] and not wn:
             return "天気予報を読めなかった（気象庁もウェザーニュースも）", False
         body = ws.summary(jma, wn, month + season)
+        if asked and town is not None:
+            home_or_not = "家のある所" if away is None else "家ではない"
+            head = (
+                f"【地点】聞かれた「{called}」は「{town.name}」とみて、そこの予報（{home_or_not}）"
+            )
+            return f"{head}\n{body}", True
         if away is None:
             return body, True
         return f"【地点】聞いている人がいま居る「{away.name}」のあたり（家ではない）\n{body}", True
+
+    async def _municipalities(self) -> "dict[str, Town]":
+        """国土地理院の市区町村の一覧（大きく、変わらないので 1 度だけ読む）。"""
+        if not self._towns:
+            self._towns = device_place.municipalities(await self._fetch_text(MUNI_URL))
+            if not self._towns:
+                raise ValueError("市区町村の一覧が読めない")
+        return self._towns
 
     async def _area(self, city: str, away: "Town | None") -> "ws.Area | None":
         """気象庁の引き先。`away` は家の外の市区町村（家なら None）。"""
@@ -113,7 +173,7 @@ class WeatherTool:
     ) -> "tuple[str, list[ws.Day]]":
         try:
             area = await place
-            if area is None:
+            if area is None or not area.class10:
                 logger.warning("天気：気象庁の地域の一覧で地点を引けなかった")
                 return "", []
             forecast = await self._fetch_json(ws.JMA_FORECAST_URL.format(office=area.office))
@@ -152,6 +212,14 @@ class WeatherTool:
         except Exception as e:  # noqa: BLE001
             _warn("ウェザーニュース", e, away is not None)
             return []
+
+
+#: 場所の名前でない言い方。書き手は「家のあたりは明日雨？」に「不明・家のあたり」と書く（指示の文では直らなかった・知-ce）。
+_NO_PLACE = re.compile(
+    r"(?:不明|近所|(?:(?:今日|明日|明後日|あさって|今週|来週|週末|今月|来月|今|いま)の?)?(?:天気)?|"
+    r"(?:お?家|お?うち|自宅|ここ|こっち|こちら|外|今いる(?:所|ところ|場所))"
+    r"(?:の(?:あたり|辺り?|近く|近所|周り|まわり|周辺|ほう|方))?|この(?:あたり|辺り?|近く|近所|周辺))?"
+)
 
 
 def _warn(source: str, e: Exception, away: bool) -> None:

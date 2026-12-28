@@ -195,7 +195,7 @@ def jma_area_of(areas: "dict[str, Any]", city: str, parent: str = "") -> "Area |
     `parent` は政令市の区の親の市のコード（端末の居場所・`core/device_place.Town`）。国土地理院は政令市では区のコードを返すが、
     気象庁の一覧は政令市の区や分かれた町を持たない（「横浜市北部」のように市の中を分けて持つ）。そこでコードごとに（区、親の
     市の順）、一覧の行そのもの、無ければコードの頭が同じ行で引く。頭が同じ行が別の一次細分区域にまたがるなら決めない（東部と
-    西部を取り違えるため。気象庁は読まず、もう 1 つの予報元で答える）。
+    西部を取り違えるため。近い日の予報は、もう 1 つの予報元で答える）。長期予報の地方だけは、1 つに決まれば返す。
     """
     try:
         c20s = areas["class20s"]
@@ -204,7 +204,13 @@ def jma_area_of(areas: "dict[str, Any]", city: str, parent: str = "") -> "Area |
                 return _area_of(areas, c20s[f"{code}00"])
             found = {_area_of(areas, c20) for key, c20 in c20s.items() if key.startswith(code)}
             if found:
-                return found.pop() if len(found) == 1 else None
+                if len(found) == 1:
+                    return found.pop()
+                # 区域は決めないが、長期予報の地方はどの区域でも同じなら使える（仙台市や神戸市・知-ce）
+                centers = {a.center for a in found if a}
+                if len(centers) == 1 and (center := centers.pop()):
+                    return Area(office="", class10="", center=center)
+                return None
     except (KeyError, TypeError):
         return None
     return None

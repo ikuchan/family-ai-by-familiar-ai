@@ -208,7 +208,9 @@ _EXTRA_ACTIONS: dict[str, tuple[str, str]] = {
     # 天気（知-bx）。気象庁とウェザーニュースの予報を読む。検索に任せない。
     "get_weather": (
         "天気予報を見る",
-        '"get_weather"（気象庁とウェザーニュースの天気予報を見る。3 か月先までの見通しも。query は要らない）',
+        '"get_weather"（気象庁とウェザーニュースの天気予報を見る。3 か月先までの見通しも。'
+        '場所を言われたら tool_input に {"place": "その場所のある市区町村（〇〇県〇〇市）。県だけなら県庁のある市。同じ名前の場所がいくつもあって決められなければ「不明」", '
+        '"called": "言われたとおりの場所の名前"}。「大阪は？」「そこは？」のように前の天気の話の続きなら、場所を窓の会話から補う。天気を聞く言葉で場所を言われていないとき、「家」「ここ」「外」としか言われていないときは、予定や記憶に場所があっても {} だけを書く）',
     ),
     # サッカーの試合（知-by）。家族が見ている大会と代表の結果・日程・順位。検索に任せない。
     "get_football": (
@@ -1917,6 +1919,9 @@ def _writer_needs(inp: ArbiterInput, data: dict) -> "list[str]":
         fixed = action in _EXTRA_ACTIONS and bool(_EXTRA_ACTIONS[action][0])
         if action == "look" or action in _TOOL_ACTIONS:
             needs.append("tool_input")
+        elif action == "get_weather":
+            if inp.origin == "発話":  # 場所を言って聞かれたか（知-ce）。自分から見るのは家の天気
+                needs.append("tool_input")
         elif action not in _NO_WORDS_ACTIONS and not fixed:
             needs.append("query")
         if action == "search_deferred":
@@ -2395,4 +2400,8 @@ async def _writer_call(arbiter: "Arbiter", inp: ArbiterInput, data: dict, needs:
         logger.warning("調停の文章を読めなかった: %s", chars(reply))
         return None
     logger.info("調停の文章 %.2f 秒（%s）", time.monotonic() - started, "・".join(needs))
+    if "tool_input" in needs and "tool_input" not in got and "place" in got:
+        got["tool_input"] = {k: got[k] for k in ("place", "called") if k in got}  # 包まずに書いた
+    if data.get("action") == "get_weather" and got.get("tool_input") == {"place": "不明"}:
+        got["tool_input"] = {}  # 言われた名前が無い＝場所を言われていない（知-ce）
     return {k: got[k] for k in needs if k in got}

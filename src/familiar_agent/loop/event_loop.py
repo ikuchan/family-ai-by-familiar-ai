@@ -2252,7 +2252,11 @@ class InformationProcessing:
                 # 端末から話している人が家の外に居れば、その人がいま居る市区町村の天気（2026-12-13 本人「はい」）。
                 # コードは道具の入力（`tool_input`）を通さない（入力はログに出る）
                 here = self._device_place()
-                out, ok = await tool.call(**({"town": here.town} if here and here.town else {}))
+                out, ok = await tool.call(
+                    # 場所を言って聞かれた（知-ce）。名前だけでも渡し、道具が聞き返す
+                    *((tool_input,) if tool_input else ()),
+                    **({"town": here.town} if here and here.town else {}),
+                )
                 failed = not ok
             self._triggers.put_nowait(
                 Trigger(

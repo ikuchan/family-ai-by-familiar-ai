@@ -83,6 +83,38 @@ def municipalities(table: str) -> "dict[str, Town]":
     }
 
 
+_PREF = re.compile(r"^(?:北海道|東京都|(?:京都|大阪)府|.{2,3}?県)")
+
+
+def town_called(towns: "dict[str, Town]", said: str) -> "Town | None":
+    """言われた市区町村の名前（「都道府県＋市区町村」）から引く。都道府県が無ければ、1 つに決まるときだけ。決まらなければ None。
+
+    郡の名前は付いていてもよい（一覧には無い）。区だけの名前は、政令市の区とも突き合わせる（「北区」を東京と決めない）。
+    """
+    name = "".join(said.split()).replace("ヶ", "ケ")
+    if name in ("東京", "東京都"):
+        name = "東京都新宿区"  # 都庁のある区（ほかの県は、書き手が県庁のある市を書く）
+    pref = _PREF.match(name)
+    head, tail = (pref.group(), name[pref.end() :]) if pref else ("", name)
+    if not tail:
+        return None
+    for t in (tail, re.sub(r"^.{1,4}?郡", "", tail)):
+        ends = (t, f"市{t}") if t.endswith("区") and "市" not in t else (t,)
+        found = [
+            x
+            for x in towns.values()
+            if x.name.startswith(head)
+            and (
+                (rest := _PREF.sub("", x.name.replace("ヶ", "ケ"))) == t
+                or (len(ends) > 1 and rest.endswith(ends[1]))
+            )
+        ]
+        if found:
+            # 一覧に同じ名前が 2 行ある市町村（富谷市と、北方領土にもある泊村）は、コードの小さいほうがいまの市町村
+            return min(found, key=lambda x: x.city) if len({x.name for x in found}) == 1 else None
+    return None
+
+
 def where(*, in_car: bool, town: "Town | None") -> "Where | None":
     """居場所の一言と市区町村。市区町村が引けなければ車の中だけ。何も分からなければ None。"""
     if town is not None and town.name:
