@@ -39,6 +39,7 @@ from ..store.relations import KIND_EXCHANGE, KIND_REACTION, KIND_REVISION
 from ..io.dif import DIF
 from ..voice_guard import get_shared_voice_guard
 from ..core import (
+    device_owed,
     football_sources,
     dates_from_now,
     family_now,
@@ -52,6 +53,7 @@ from ..core import (
 from ..core.aio import spawn_outside, wait_within
 from ..core.completion_kind import NOT_OPENED, REPLACED_BY_REACTION, not_run
 from ..core.drive_autonomy import PATROL_AXES, TALKING_AXES
+from ..core.football_watch import WATCH_MARK
 from ..core.reaction_cue import TIMEOUT_RECORDING, TIMEOUT_WORDS
 from ..core.silence_hold import Heard
 from ..core.speaker_claim import aliases_of
@@ -232,6 +234,8 @@ CHECK_FAILED_REASON_OTHER = "調べた結果や覚えていることからは、
 CHECK_FAILED_WORDS = "ごめんね、ちゃんと確かめられなかった。"
 #: 説明のあとに機械が付ける問い（2026-12-25・本人の決定）。申し出として預け、「はい」なら主LLM が調べ直す。
 LOOK_AGAIN_TEXT = "もう一度調べてみてもいい？"
+#: 画面を閉じる（パジュを止める）ときの打ち切りの理由。本人が止めた求めと分ける。
+CLOSED_BY_SHUTDOWN = "画面を閉じた"
 #: 調べながら話した途中のひとこと（環-bd 段 1）があれば、時間切れの答えの頼みに足す欄。
 TIMEOUT_SAID_BLOCK = "\n[もう言ったこと]\n{said}\n\nもう言ったことは繰り返さない。\n"
 #: 複数来ていたらこの順に採る。**人の言葉が最優先**である（環-f-い-2）。機器が情動より
@@ -335,6 +339,11 @@ def heard_note(kind: str, at: "datetime | None") -> str:
     if kind != "発話" or at is None:
         return ""
     return f'\n(heard :datetime "{clock.now_local_str(at)}")'
+
+
+def _has_more(text: str) -> bool:
+    """答えに「続きがあります」があるか（「続きがありません」と「手続きがあります」は数えない）。"""
+    return re.search(r"(?<!手)続きがあ(?!りませ)", text) is not None
 
 
 def _is_silence_mark(text: str) -> bool:
@@ -1073,6 +1082,8 @@ class InformationProcessing:
                     f"。聞かれていたのは「{self._req.request_text}」。"
                     "前の結果を根拠にせず、調べ直して答える"
                 )
+            if self._req.owed_text:
+                accepted += f"。答えるのは「{self._req.request_text}」"
             iter_ctx = (iter_ctx + "\n\n" + accepted) if iter_ctx else accepted
         return build_event_system_prompt(
             self_understanding=load_summary() or getattr(agent, "_me_md", ""),
@@ -3285,6 +3296,8 @@ class InformationProcessing:
         self._req.accepted_offer = ""  # 器は求めをまたいで使い回す（出-dj）
         self._req.re_asked = False
         self._req.look_again = False
+        self._req.owed_text = self._req.owed_id = ""
+        self._req.device_got = False
         self._req.re_asked_lookups = 0
         self._req.said_on_the_way = []  # 閉じる所に届かなかった求めのひとことを持ち越さない（環-bd 段 2）
         self._req.trigger_kind = kind
@@ -3323,6 +3336,9 @@ class InformationProcessing:
         self._pending_heard = []
         # 確認待ち（出-y）。この求めの W の最上部に載せる。預かりが無い・寿命切れなら空。
         self._req.confirm_frame = self._confirm_frame()
+        await (
+            self._owe_device_answer()
+        )  # 記録を書く前に覚える（書くのは遅いことがあり、そのあいだに落ちると残らない）
         # **人の言葉は、その人がやったことである。** `actor` の面（`situated_memories`）は
         # 話者に立てる。想起は `_active_memory()`＝話者の面を引くので、`__self__` の面に
         # しか立てないと、**その人の面にはその人が言ったことが1件も無くなる**。
@@ -4102,8 +4118,11 @@ class InformationProcessing:
 
     def _to_device(self, kind: str, payload: dict, *, device: "str | None" = None) -> None:
         """端末へ送る（`device` を渡さなければ、いまの求めの端末）。送り先が無い・落ちたら、ログに残して続ける（家では鳴らさない）。"""
+        current = device is None
         device = self._req_device() if device is None else device
         if kind == "say":
+            if current:  # ほかの端末へ遅れた答えを送っても、この求めの返事が届いたことにしない
+                self._req.device_got = self.device_since(device) is not None
             # 端末は返事が届くと考え中の合図を止めるので、合図の輪がもう一度送れるよう数える（端-c c4）
             self._device_says = getattr(self, "_device_says", 0) + 1
         listener = getattr(self, "_on_device", None)  # 殻だけの器（テスト）でも落ちない
@@ -4119,6 +4138,80 @@ class InformationProcessing:
         """その端末で最後に名前を押した人を覚える（共用の端末で、別の人に答えを見せないため・環-bj）。"""
         self.__dict__.setdefault("_device_last", {})[device] = person or ""
 
+    def device_since(self, device: str) -> "datetime | None":
+        """端末がつながった時刻（つながっていない・口が無いなら None）。"""
+        link = getattr(self._agent, "_device_link", None)
+        return None if link is None else link.since(device)
+
+    async def _owe_device_answer(self, last: "str | None" = None) -> None:
+        """端末から聞かれたことを、答えを送れるまで覚える（環-br・`core/device_owed`）。家の求めでは何もしない。
+
+        言い足しも一緒に覚える。`last`＝言い足した人（聞いた人と違うことがある）。
+        """
+        device, speaker = self._req_device(), self._device_speaker()
+        if not device or speaker is None:
+            return
+        words = [self._req.owed_text or self._req.request_text, *(t for _, t in self._req.added)]
+        names = "|".join(re.escape(n) for n in self._agent.config.agent_names or [] if n)
+        if names:  # 確かめる文に、呼びかけの名前を入れない
+            words = [re.sub(rf"^(?:{names})(?:[、,。！!？?\s]+|$)", "", w) for w in words]
+        text = "／".join(w for w in words if w)
+        person, item_id, now = speaker[0] or "", self._req.owed_id, clock.now_utc()
+
+        def job() -> str:
+            device_owed.note_person(device, person if last is None else last)
+            if not text or device_owed.asked(device, person, now) is not None:
+                # 「答えますか？」への答え（「はい」「いいえ」）は、聞かれたこととして覚えない
+                return item_id
+            return device_owed.owe(device, person, device_owed.QUESTION, text, now, item_id)
+
+        self._req.owed_id = await asyncio.to_thread(job)
+
+    async def _settle_owed(
+        self, outcome: str, text: str, *, gen: "int | None", unanswered: bool
+    ) -> None:
+        """端末の求めを閉じる最初に、覚えた問いを片づける（環-br）。返せていないなら残す。
+
+        残すのは、つながっていないあいだに言ったときと、答えられずに黙ったとき（`unanswered`＝時間切れ、主LLM の失敗）。謝る
+        一言でも届いたら、返せたとする（もう一度聞けばよいと相手に分かる）。「続きがあります」の直後の言葉に黙ったなら、続きを
+        覚える（本人「イ」）。打ち切られた求めでは何もしない（器はもう次の求めのもの。止めた問いは `abort_current` が消す）。
+        """
+        device = self._req_device()
+        if not device or (gen is not None and gen != self._request_generation):
+            return
+        said = outcome == "発話"
+        # cl に頼んで待っている答えは、来たら端末へ届く（`cl_requests`）。返せていないとは数えない
+        handed = any(
+            lk.action in _CL_ACTIONS and WATCH_MARK in (lk.result or "") for lk in self._req.lookups
+        )
+        if not handed and ((said and not self._req.device_got) or (not said and unanswered)):
+            return
+        now, who, item_id = clock.now_utc(), self._addressee()[0] or "", self._req.owed_id
+        more = self.__dict__.setdefault("_device_more", {})
+        left = more.pop(device, None)
+        if said or (left is not None and now - left[3] > device_owed.ANSWER_WITHIN):
+            left = None  # 続きの話は済んだ。または、ずっと前の答えなので、いまの沈黙とは関係ない
+        if said and any(lk.action in _CL_ACTIONS for lk in self._req.lookups) and _has_more(text):
+            more[device] = (who, self._req.request_text, text, now)
+
+        def job() -> None:
+            if left is not None:
+                person, request, answer, _ = left
+                rest = (
+                    f"cl に頼んだ「{request[:100]}」の答え「{answer[:300]}」の続きを、"
+                    "cl に頼んで詳しく教えて"
+                )
+                device_owed.owe(device, person, device_owed.MORE, rest, now)
+            if item_id:
+                device_owed.clear(item_id)
+
+        await asyncio.to_thread(job)
+
+    def device_heard_more(self, device: str) -> bool:
+        """いま「続きがあります」と伝えたばかりか（次の「はい」は続きへの答えなので、別の問いを重ねない・環-br）。"""
+        got = self.__dict__.get("_device_more", {}).get(device)
+        return got is not None and clock.now_utc() - got[3] <= device_owed.ANSWER_WITHIN
+
     def device_ready(self, device: str, person: str) -> bool:
         """端末へ、`person` が頼んだことの遅れた答えを送れるか（環-bj）。
 
@@ -4131,13 +4224,22 @@ class InformationProcessing:
             return False
         return not (self._req_device() == device and self._device_speaker() is not None)
 
-    async def tell_device_later(self, device: str, text: str, person: str) -> None:
-        """端末から cl に頼んだことの、遅れて来た答えを、その端末へ送る（環-bj）。家では言わない。
+    async def tell_device_later(
+        self, device: str, text: str, person: str, *, request: str = ""
+    ) -> None:
+        """端末から cl に頼んだこと（`request`）の、遅れて来た答えを、その端末へ送る（環-bj）。家では言わない。
 
         続けて「詳しく」と聞かれたときに分かるよう、言った事実を、頼んだ人（`person`）だけの面で記憶に書く。
         """
         self._to_device("say", {"text": text, "display": text, "late": True}, device=device)
         self._to_device("closed", {}, device=device)  # 声が続かなくても、アプリの耳を戻す
+        if request and _has_more(text):
+            self.__dict__.setdefault("_device_more", {})[device] = (
+                person,
+                request,
+                text,
+                clock.now_utc(),
+            )
         face = dict(writer_id=AGENT_SELF_ID, participants=[person] if person else [])
         await self._write_said(f"自分が答えた：{text}", "発話", face, aborted=True)
 
@@ -4162,7 +4264,7 @@ class InformationProcessing:
             return
         logger.info("event-loop %s により求めを打ち切る", reason)
         # 打ち切りは画面の仕事から呼ばれ、待つあいだに次の求めが始まることがある。端末は待つ前に控える。
-        hushed = self._req_device()
+        hushed, owed_id = self._req_device(), getattr(self._req, "owed_id", "")
         if hushed:
             # 作っている返事の声もやめる（端-c c5・端末へは送らない）。閉じたと知らせたあと（閉じる途中）でもやめるので、
             # 宛先はいまの求めの端末から取る。待つ前に渡す（待つあいだに同じ端末の次の求めが始まると、その声までやめる）。
@@ -4172,6 +4274,9 @@ class InformationProcessing:
             await self._abort_lookups()
         finally:
             self._tell_device_closed(device)  # 印を立てたので、待つあいだに落ちても必ず送る
+        if hushed and owed_id and reason != CLOSED_BY_SHUTDOWN:
+            # 停止ボタンで止めた問いは、あとで「答えますか？」と聞かない。パジュを止めるときは、起動し直したあとに聞く（環-br）
+            await asyncio.to_thread(device_owed.clear, owed_id)
         self._notify_request_state(False)
 
     def set_output(self, on_text, on_action=None) -> None:
@@ -4919,6 +5024,7 @@ class InformationProcessing:
             self._note_device_person(device, person)
         self._req.added.append((obs_id, text))
         self._req.added_askers.add(who)
+        await self._owe_device_answer(last=person or "" if device else None)
         self._talk_line(
             who or "相手",
             text,
@@ -5142,8 +5248,11 @@ class InformationProcessing:
         heard = await self._take_heard_check(ws)
         offer, offer_deep = await self._take_offer(ws)
         look_again = str((offer_deep or {}).get("look_again") or "")
-        if look_again:
-            offer_deep = None  # 深く調べるの入力ではない（もう一度調べてよいかの問い・2026-12-25）
+        owed, gen = (offer_deep or {}).get("owed"), self._request_generation
+        if look_again or owed:
+            offer_deep = (
+                None  # 深く調べるの入力ではない（もう一度調べてよいか・返せていないことの問い）
+            )
         pi_ctx = await self._pi_for_arbiter(ws.returned_lookups)
         try:
             decision = await self._arbiter().decide(
@@ -5198,6 +5307,16 @@ class InformationProcessing:
                 self._req.look_again = True
                 self._req.re_asked = True
                 self._req.re_asked_lookups = len(self._req.lookups)
+            if (
+                owed and gen == self._request_generation
+            ):  # 判断のあいだに停止ボタンで止めたら戻さない
+                # 「はい」の求めを、返せていなかった問いの求めにする（環-br）。また切れたら、元の問いをもう一度確かめる
+                self._req.owed_text = str(owed.get("text") or "")
+                self._req.request_text = device_owed.asked_text(owed, clock.now_utc())
+                self._req.owed_id = str(owed.get("id") or "")
+                await asyncio.to_thread(device_owed.reopen, self._req.owed_id, clock.now_utc())
+        elif owed:
+            await asyncio.to_thread(device_owed.clear, str(owed.get("id") or ""))  # 別の言葉だった
         if decision.branch == "light" and decision.text:
             # 書き手が文を書いた回だけ、渡した W の記録の番号を 1 行残す（記-an 決定 (8)・軽い道で答えた回を分ける）。
             # 書き手を呼ばなかった回に出すと、見ていない W を「書き手に渡した」と読ませる（見直しの指摘）。
@@ -5389,6 +5508,15 @@ class InformationProcessing:
         """
         if self._req.trigger_kind != "発話" or ws.returned_actions or ws.returned_lookups:
             return "", None
+        if (device := self._req_device()) and (speaker := self._device_speaker()) is not None:
+            # 端末に確かめた「まだ答えていません。答えますか？」への答え（環-br）。機体の窓が閉じたあとに届くことがあるので、
+            # 窓の番号では見ない（同じ人の、10 分以内の次の言葉）。
+            asked = await asyncio.to_thread(
+                device_owed.asked, device, speaker[0] or "", clock.now_utc()
+            )
+            if asked is not None:
+                question, item = asked
+                return question, {"owed": item}
         # 門が決めた求めの窓の番号で見る（`_begin_request`）。判断までに窓が切れても、窓で受けた返事なら使う（決定ゲ）。
         # 返りは申し出た文と、はいなら深く調べる入力（出-dh 段 2・深く調べるの問いのときだけ）。
         held = await self._paju().take_offer(session=self._req.window_session)
@@ -5654,7 +5782,7 @@ class InformationProcessing:
             # 調べものを使い切ったら、深く調べるかを問う（出-dh 段 2）。後始末が器を片づける前に材料を控え、答えを書き残して
             # から問う（窓の会話が答え → 問いの順になる）。そのあいだに打ち切られていたら問わない。
             deep = self._deep_offer_material() if outcome == "発話" else None
-            await self._finish(spoken, decision.memories, outcome, gen=gen)
+            await self._finish(spoken, decision.memories, outcome, gen=gen, unanswered=not text)
             if deep is not None and (gen is None or gen == self._request_generation):
                 await self._offer_deep(deep, gen=gen)
             return spoken
@@ -5678,7 +5806,8 @@ class InformationProcessing:
             text and not self._req_device()
         ):  # 声にしない独り言は、端末へは送らない（端末は届いた字を声にする）
             self._emit(text)
-        await self._finish(text, decision.memories, "沈黙", gen=gen)
+        # 黙ると決めたときは印で来る。印も文も無いのは、主LLM が落ちたか空で返したとき。
+        await self._finish(text, decision.memories, "沈黙", gen=gen, unanswered=not text)
         return text
 
     async def _send_back_for_say(self, decision: Decision, text: str, *, utterance: str) -> bool:
@@ -5874,7 +6003,8 @@ class InformationProcessing:
                     for r in memories
                     if r.mi.obs_id == self._req.request_id
                     and r.mi.content
-                    and not self._req.look_again  # 記録は「はい」なので、元の問いを渡す
+                    # 記録は「はい」なので、元の問いを渡す
+                    and not (self._req.look_again or self._req.owed_text)
                 ),
                 self._req.request_text,
             ),
@@ -8725,6 +8855,7 @@ class InformationProcessing:
         *,
         gen: "int | None" = None,
         timed_out: bool = False,
+        unanswered: bool = False,
     ) -> None:
         """求めが閉じた反復の後始末：総括ログと永続化。
 
@@ -8734,11 +8865,13 @@ class InformationProcessing:
 
         `timed_out`＝考えすぎて時間切れで閉じた（環-aw 第 1 段 項目 8）。結末とは別に持つ——言った答えは結末 `発話` の
         まま「自分が答えた」として残し、最終版と終了のログにだけ時間切れと書く。
+        `unanswered`＝黙ると決めたのではなく、主LLM が落ちるなどで答えが無い（端末の問いを覚えたままにする・環-br）。
 
         **ここでは何も畳まない。** 求めの版チェーンは `_write_version` が `改訂` で畳み、
         自分が答えた記録は鎖の外にある。要約と内省は背景で遅れて来て、その記録を supersede
         する。
         """
+        await self._settle_owed(outcome, text, gen=gen, unanswered=timed_out or unanswered)
         await self._settle_versions(gen=gen)  # 裏で書いている版を待ってから閉じる（出-bz-ろ）
         agent = self._agent
         logger.info(

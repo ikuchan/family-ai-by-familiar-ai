@@ -40,7 +40,7 @@ from .rest import run_rest_pass
 from ..core.music_state import playing as music_playing
 from ..core import credit
 from ..core import football_watch
-from ..core import cl_requests
+from ..core import cl_requests, device_owed
 from ..core.redact import tag
 from ..store import clock
 
@@ -459,10 +459,16 @@ class Tonic:
                 # 送るのは 1 度だけ（頼み中から外せないと、同じ答えを毎回読み上げる）。
                 if n["id"] in sent:
                     gone.append(n["id"])
-                elif self._ip.device_ready(n["device"], n["person"]):
+                elif not await asyncio.to_thread(
+                    device_owed.waiting, n["device"], at
+                ) and self._ip.device_ready(n["device"], n["person"]):
+                    # 「答えますか？」の答えを待つあいだは重ねない（「はい」がどちらへの答えか分からなくなる・環-br）。
+                    # 端末は送る直前に見る（待つあいだに切れると、答えが消える）
                     sent.add(n["id"])
                     gone.append(n["id"])
-                    await self._ip.tell_device_later(n["device"], n["what"], n["person"])
+                    await self._ip.tell_device_later(
+                        n["device"], n["what"], n["person"], request=n.get("request", "")
+                    )
                     logger.info("cl：頼みの答えを、頼んだ端末へ送った")
                 continue
             item = {
@@ -480,6 +486,32 @@ class Tonic:
                 logger.warning("cl：知らせた頼みを頼み中から外せなかった（次の回にまた）")
         if told:
             logger.info("cl：頼みの答え %d 件を知らせ待ちに載せた", len(told))
+
+    async def _maybe_ask_owed(self, now: float) -> None:
+        """端末に返せていないことがあり、そのあと端末がつながり直していたら、答えるかを 1 回だけ確かめる（環-br・`core/device_owed`）。"""
+        last = getattr(self, "_owed_checked_at", None)
+        if last is not None and now - last < device_owed.POLL_SEC:
+            return
+        self._owed_checked_at = now
+        at = clock.now_utc()
+        try:
+            for item in await asyncio.to_thread(device_owed.due, at):
+                device, person = str(item.get("device")), str(item.get("person") or "")
+                since = self._ip.device_since(device)
+                # つながったままなら聞かない（黙ったその場では聞き返さない・本人「イ」）。
+                if since is None or since.isoformat() <= str(item.get("back") or item.get("at")):
+                    continue
+                if not self._ip.device_ready(device, person) or self._ip.device_heard_more(device):
+                    continue
+                if await asyncio.to_thread(device_owed.mark_asked, item, at):
+                    if not self._ip.device_ready(device, person):  # 書くあいだに切れた・話し始めた
+                        await asyncio.to_thread(device_owed.reopen, str(item.get("id")), at)
+                        return
+                    await self._ip.tell_device_later(device, device_owed.question(item, at), person)
+                    logger.info("端末に返せていないこと（%s）を確かめた", item.get("kind"))
+                return  # 1 回に 1 つ。残りは次の回に
+        except Exception:  # noqa: BLE001
+            logger.warning("端末に返せていないことを確かめられなかった", exc_info=True)
 
     def _notes_due(self, *, now: float) -> bool:
         """パジュ宛てのメモを読む頃合いか（`notes_watch.INTERVAL_SEC` に 1 回・知-g-ろ）。"""
@@ -684,6 +716,7 @@ class Tonic:
                 # 試合の終わりを先回りの知らせより先に見る（載せた知らせを、知らせる頃合いならこの周のうちに知らせる）。
                 await self._maybe_poll_football(now)
                 await self._maybe_poll_cl(now)
+                await self._maybe_ask_owed(now)
                 await self._maybe_tell_prefetched()
                 await self._maybe_check_notes(now)
                 await self._maybe_check_schedule(now)

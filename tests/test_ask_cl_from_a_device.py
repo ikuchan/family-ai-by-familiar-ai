@@ -90,7 +90,10 @@ def test_a_home_request_is_still_told_at_home(cl, state, monkeypatch):  # noqa: 
 
 def _ip(connected: bool):
     a = _agent(stream_returns=[])
-    a._device_link = SimpleNamespace(ready=lambda name: connected and name == "phone")
+    a._device_link = SimpleNamespace(
+        ready=lambda name: connected and name == "phone",
+        since=lambda name: NOW if connected else None,
+    )
     ip = InformationProcessing(a)
     sent: list = []
     ip.set_device_listener(lambda *args: sent.append(args))
@@ -298,3 +301,19 @@ def test_a_saved_answer_is_told_even_while_cl_is_down(cl, state, monkeypatch):  
     monkeypatch.setattr(cr, "replies", AsyncMock(side_effect=cr.Unreachable("x")))
     _, told = _poll(monkeypatch, ready=True)
     assert told.await_count == 1 and [x["id"] for x in state[cr.STATE_KEY]] == ["先の頼み"]
+
+
+def test_a_late_answer_is_not_laid_over_a_question(cl, state, monkeypatch):  # noqa: F811
+    """「答えますか？」の答えを待つあいだは送らない（「はい」がどちらへの答えか分からなくなる・環-br）。"""
+    from familiar_agent.core import device_owed
+
+    _asked(cl, monkeypatch, "phone")
+    later = NOW + cr.FRESH + timedelta(seconds=1)
+    device_owed.owe("phone", "papa-id", device_owed.QUESTION, "明日の天気は？", later)
+    [x] = device_owed.due(later)
+    device_owed.mark_asked(x, later)
+    _, told = _poll(monkeypatch, ready=True)
+    assert told.await_count == 0
+    device_owed.clear(x["id"])
+    _, told = _poll(monkeypatch, ready=True)
+    assert told.await_count == 1

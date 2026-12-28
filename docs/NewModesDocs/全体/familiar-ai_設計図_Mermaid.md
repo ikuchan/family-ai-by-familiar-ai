@@ -212,7 +212,7 @@ flowchart TD
   CORE -->|15| C
   CORE -->|28| DIF
   CORE -->|22| GMD
-  CORE -->|39| O
+  CORE -->|40| O
   CORE -->|22| RES
   CORE -->|4| REST
   CORE -->|3| SS
@@ -221,8 +221,8 @@ flowchart TD
   CORE -->|8| W
   DIF -->|2| BOOT
   DIF -->|10| C
-  DIF -->|39| CORE
-  DIF -->|11| O
+  DIF -->|40| CORE
+  DIF -->|12| O
   DIF -->|7| RES
   DIF -->|1| SS
   DIF -->|1| UI
@@ -251,7 +251,7 @@ flowchart TD
   TIF -->|1| AIF
   TIF -->|1| BOOT
   TIF -->|1| C
-  TIF -->|13| CORE
+  TIF -->|14| CORE
   TIF -->|1| DIF
   TIF -->|7| GMD
   TIF -->|2| O
@@ -259,7 +259,7 @@ flowchart TD
   TIF -->|1| SS
   UI -->|6| BOOT
   UI -->|3| C
-  UI -->|9| CORE
+  UI -->|10| CORE
   UI -->|6| DIF
   UI -->|4| GMD
   UI -->|1| RES

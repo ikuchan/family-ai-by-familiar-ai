@@ -180,6 +180,12 @@ class Request:
     re_asked: bool = False
     # 「もう一度調べてみてもいい？」に「はい」と答えた求めか（2026-12-25）。`request_text` は元の問いに置き換えてある。
     look_again: bool = False
+    #: 端末に「まだ答えていません。答えますか？」と確かめ、「はい」と答えた求めの、元の問い（環-br）。
+    owed_text: str = ""
+    #: 端末に返せていないこととして覚えた、この求めの行の番号（環-br・`core/device_owed`）。
+    owed_id: str = ""
+    #: この求めの返事を送ったとき、端末がつながっていたか（環-br）。
+    device_got: bool = False
     # 聞き直しの印を立てたときの調べものの数。これより増えたら（調べ直しを投げたら）1 行を外す（見直しの指摘）。
     re_asked_lookups: int = 0
     accepted_offer_lookups: int = 0

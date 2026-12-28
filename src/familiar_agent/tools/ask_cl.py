@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..core import cl_requests as cr
+from ..core import device_owed
 from ..core.football_watch import WATCH_MARK
 from ..core.redact import chars
 from ..store import clock
@@ -130,6 +131,8 @@ class AskClTool:
         kept = await asyncio.to_thread(
             cr.remember, request_id, request, clock.now_utc(), device=device, person=person
         )
+        if device:  # 続きを頼み直せたので、返せていない「続き」を消す
+            await asyncio.to_thread(device_owed.clear_more, device, person, clock.now_utc())
         taken = False
         seen: "list[dict]" = []
         while True:

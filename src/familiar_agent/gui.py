@@ -2186,7 +2186,10 @@ class FamiliarWindow(QMainWindow):
             self._agent_task.cancel()
         agent = getattr(self, "_agent", None)
         if request_open and agent is not None:
-            self._create_task(agent.interrupt(reason="停止ボタン"))
+            from .loop.event_loop import CLOSED_BY_SHUTDOWN
+
+            why = CLOSED_BY_SHUTDOWN if reason == "shutdown" else "停止ボタン"
+            self._create_task(agent.interrupt(reason=why))
         if reason == "user":
             self._log.append_line("[interrupted]")
         logger.info("GUI turn cancel requested (%s), queue=%d", reason, self._input_queue.qsize())

@@ -40,6 +40,7 @@ import hmac
 import ipaddress
 import json
 import logging
+from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncGenerator, Awaitable, Callable, Coroutine
 
@@ -48,6 +49,7 @@ from aiohttp import WSMsgType, web
 from ..core import device_place
 from . import reverse_geo
 from ..core.redact import chars, tag
+from ..store import clock
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +212,9 @@ class _Link:
 
     def __init__(self, ws: web.WebSocketResponse) -> None:
         self.ws = ws
+        self.since = (
+            clock.now_utc()
+        )  # つながった時刻（返せていないことを確かめるのは、そのあとにつながり直したとき）
         self.tasks: set[asyncio.Task] = set()  # 送りの鎖（閉じるときに止める）
         self._last: "asyncio.Task | None" = None
         self.busy = False  # 最後に知らせた「話せない」（変わったときだけ送る）
@@ -348,6 +353,11 @@ class DeviceLink:
         if runner is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(runner.cleanup(), 3.0)
+
+    def since(self, device: str) -> "datetime | None":
+        """その端末がつながった時刻。つながっていなければ None。"""
+        link = self._links.get(device)
+        return None if link is None or link.ws.closed else link.since
 
     def ready(self, device: str) -> bool:
         """遅れた答えを送れるか：つながっていて（アプリは画面を開いているあいだだけつなぐ）、入口を待つ言葉も、ほかの所での会話も無い。"""

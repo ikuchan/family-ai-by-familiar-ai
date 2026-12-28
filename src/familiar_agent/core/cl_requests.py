@@ -230,7 +230,7 @@ async def settle(now: datetime) -> "list[dict]":
         at = _at(x)
         if at is not None and now - at < FRESH:
             continue  # 道具がまだその場で答えを待っているかもしれない（2 度知らせない）
-        to = {k: str(x.get(k) or "") for k in ("id", "device", "person")}
+        to = {k: str(x.get(k) or "") for k in ("id", "device", "person", "request")}
         when = asked_when(at, now) if to["device"] else ""
         if x.get("answer"):
             out.append({**to, "what": told("", str(x["answer"]), when=when)})
