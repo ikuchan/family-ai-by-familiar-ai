@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 
 import aiohttp
 
+from ..store import clock
 from . import state_json
 
 logger = logging.getLogger(__name__)
@@ -42,8 +43,11 @@ FRESH = timedelta(seconds=40)
 TOLD_AS = "頼まれて cl に聞いた答え"
 LOST_AS = "cl に頼んだことが届かなかった"
 #: 端末へそのまま送る文（主LLM を通らず、読み上げもされるので、主LLM の書いた頼みの文は添えない）。
-DEVICE_TOLD = "さっき頼まれたことの答えです。"
-DEVICE_LOST = "さっき頼まれたことが、cl に届かなかったみたいです。もう一度頼んでください。"
+#: 頭に `asked_when` を付ける。
+DEVICE_TOLD = "頼まれたことの答えです。"
+DEVICE_LOST = "頼まれたことが、cl に届かなかったみたいです。もう一度頼んでください。"
+#: 頼んでからこれより短ければ「さっき」と言う（仮）。
+JUST_NOW = timedelta(hours=1)
 TELL_MAX = 300
 TELL_WITHIN = timedelta(hours=12)
 _LOCK = threading.Lock()
@@ -188,10 +192,23 @@ def _hold(request_id: str, answer: str) -> None:
         state_json.write(STATE_KEY, items)
 
 
-def told(request: str, answer: str, *, device: str = "") -> str:
-    """知らせ待ちに載せる、答えの文。端末（`device`）へは、そのまま声になる文にする。"""
-    if device:
-        return f"{DEVICE_TOLD}{answer}"[:TELL_MAX]
+def asked_when(at: "datetime | None", now: datetime) -> str:
+    """端末へ送る文の頭に付ける、頼んだ時刻（「さっき」「午前8時5分に」「きのうの午後9時に」）。
+
+    端末がつながるまで 24 時間待つので、朝に頼んだ「今日のメール」が夜に届くことがある（2026-12-28 本人「A」）。
+    """
+    if at is None or now - at < JUST_NOW:
+        return "さっき"
+    t, today = at.astimezone(clock.local_tz()), now.astimezone(clock.local_tz()).date()
+    day = "" if t.date() == today else "きのうの"  # `KEEP` が 24 時間なので、おとといは無い
+    minute = f"{t.minute}分" if t.minute else ""
+    return f"{day}{'午前' if t.hour < 12 else '午後'}{t.hour % 12}時{minute}に"
+
+
+def told(request: str, answer: str, *, when: str = "") -> str:
+    """知らせ待ちに載せる、答えの文。端末へは、頼んだ時刻（`when`）を頭に付けて、そのまま声になる文にする。"""
+    if when:
+        return f"{when}{DEVICE_TOLD}{answer}"[:TELL_MAX]
     return f"{TOLD_AS}（頼み：{str(request)[:40]}）：{answer}"[:TELL_MAX]
 
 
@@ -214,8 +231,9 @@ async def settle(now: datetime) -> "list[dict]":
         if at is not None and now - at < FRESH:
             continue  # 道具がまだその場で答えを待っているかもしれない（2 度知らせない）
         to = {k: str(x.get(k) or "") for k in ("id", "device", "person")}
+        when = asked_when(at, now) if to["device"] else ""
         if x.get("answer"):
-            out.append({**to, "what": told("", str(x["answer"]), device=to["device"])})
+            out.append({**to, "what": told("", str(x["answer"]), when=when)})
             continue
         if down:
             continue
@@ -226,11 +244,11 @@ async def settle(now: datetime) -> "list[dict]":
             down = True  # もう持っている答えは、このあとも届ける
             continue
         if got is None:
-            out.append({**to, "what": DEVICE_LOST if to["device"] else lost(x.get("request", ""))})
+            out.append({**to, "what": when + DEVICE_LOST if when else lost(x.get("request", ""))})
             continue
         answer = answer_of(got)
         if answer is not None:
             if to["device"]:
                 await asyncio.to_thread(_hold, to["id"], answer[:TELL_MAX])
-            out.append({**to, "what": told(x.get("request", ""), answer, device=to["device"])})
+            out.append({**to, "what": told(x.get("request", ""), answer, when=when)})
     return out

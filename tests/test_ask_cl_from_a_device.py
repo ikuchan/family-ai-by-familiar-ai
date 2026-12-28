@@ -61,7 +61,7 @@ def test_a_late_answer_goes_to_the_device_and_not_home(cl, state, monkeypatch): 
     home, told = _poll(monkeypatch, ready=True)
     assert home == []
     [call] = told.await_args_list
-    assert call.args == ("phone", cr.DEVICE_TOLD + "三通あります", "papa-id")
+    assert call.args == ("phone", "さっき頼まれたことの答えです。三通あります", "papa-id")
     assert state[cr.STATE_KEY] == []
 
 
