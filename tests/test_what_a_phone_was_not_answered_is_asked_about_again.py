@@ -526,7 +526,7 @@ def test_the_helper_is_read_even_when_the_same_request_was_made_twice(state, clo
     async def evening():
         await _heard(ip, "練習はどう？")
         ip._req.lookups.append(Lookup(1, "ask_cl", "みどりに頼む「練習」", 0, result=twice))
-        await ip._settle_owed("発話", MORE, gen=None, unanswered=False)
+        await _closed(ip, "発話", MORE)
 
     asyncio.run(evening())
     assert ip._device_more["phone"][4] == "みどり"
