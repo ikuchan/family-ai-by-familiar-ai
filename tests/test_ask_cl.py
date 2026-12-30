@@ -26,6 +26,7 @@ NOW = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
 def state(monkeypatch):
     """agent_state の代わり（DB に触れない）。"""
     box: dict = {}
+    monkeypatch.setattr(cr, "_away", False)
     monkeypatch.setattr(cr.state_json, "read_checked", lambda k: (True, box.get(k)))
 
     def write(k, v):
@@ -342,3 +343,108 @@ def test_when_the_judge_does_not_answer_the_request_still_goes_to_cl(cl, state, 
 
     out, ok = asyncio.run(run())
     assert len(asks) == 1 and ok
+
+
+def _rounds(monkeypatch, seconds):
+    """T の輪を `seconds` の時刻に回し、口へ見に行った時刻を返す。"""
+    from familiar_agent.loop.tonic import Tonic
+
+    monkeypatch.setattr(
+        "familiar_agent.store.clock.now_utc", lambda: NOW + cr.FRESH + timedelta(seconds=1)
+    )
+    went: list = []
+    real = cr.settle
+
+    async def settle(now):
+        went.append(t_now[0])
+        return await real(now)
+
+    monkeypatch.setattr(cr, "settle", settle)
+    t, t_now = Tonic.__new__(Tonic), [0.0]
+    for s in seconds:
+        t_now[0] = s
+        asyncio.run(t._maybe_poll_cl(1000.0 + s))
+    return went
+
+
+def test_the_watch_looks_every_second(cl, state, monkeypatch):
+    """来た答えを待たせない（出-fb・2026-12-30 本人「毎秒見る」）。"""
+    monkeypatch.setattr("familiar_agent.store.clock.now_utc", lambda: NOW)
+    asyncio.run(_tool(wait=0.0).call({"request": "長い調べもの"}))
+    assert _rounds(monkeypatch, [0.0, 0.5, 1.0, 1.5, 2.0]) == [0.0, 1.0, 2.0]
+
+
+def test_an_absent_cl_is_logged_once(tmp_path, monkeypatch, state, caplog):
+    """毎秒引いても、つながらないことをログに書くのは変わり目だけ。"""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    _remember()
+    with caplog.at_level("INFO"):
+        assert _rounds(monkeypatch, [0.0, 1.0, 2.0]) == [0.0, 1.0, 2.0]
+    assert caplog.text.count("口につながらない") == 1
+
+
+def test_a_failing_db_is_not_asked_every_second(monkeypatch, state):
+    """DB が落ちているあいだ、毎秒の警告でログを埋めない。"""
+    monkeypatch.setattr(cr.state_json, "read_checked", lambda k: (False, None))
+    assert _rounds(monkeypatch, [0.0, 1.0, 29.0, 31.0]) == [0.0, 31.0]
+
+
+def test_a_slow_cl_does_not_hold_the_t_loop(monkeypatch):
+    """口が遅くても輪は待たず（タイマーを遅らせない）、引く回は 1 本だけ。止めれば引く回も止まる。"""
+    from familiar_agent.loop.tonic import Tonic
+
+    began: list = []
+
+    async def slow(now):
+        began.append(now)
+        await asyncio.sleep(60)
+
+    t = Tonic.__new__(Tonic)
+    t._task = t._cl_task = None
+    monkeypatch.setattr(t, "_maybe_poll_cl", slow)
+
+    async def run():
+        for now in (1.0, 2.0, 3.0):
+            t._start_cl_poll(now)
+            await asyncio.sleep(0)
+        task = t._cl_task
+        await t.close()
+        return task
+
+    assert asyncio.run(run()).cancelled()
+    assert began == [1.0]
+
+
+def test_the_answer_and_the_owed_question_take_turns(monkeypatch):
+    """cl の答えを送り終えてから、返せていないことを確かめる（同時に走ると、続けて届いて「はい」の相手が分からなくなる）。"""
+    from familiar_agent.loop.tonic import Tonic
+
+    steps: list = []
+
+    async def poll(now):
+        steps.append("答え始め")
+        await asyncio.sleep(0.01)
+        steps.append("答え終わり")
+
+    async def ask(now):
+        steps.append("確かめる")
+
+    t = Tonic.__new__(Tonic)
+    t._cl_task = None
+    monkeypatch.setattr(t, "_maybe_poll_cl", poll)
+    monkeypatch.setattr(t, "_maybe_ask_owed", ask)
+
+    async def run():
+        t._start_cl_poll(1.0)
+        await t._cl_task
+
+    asyncio.run(run())
+    assert steps == ["答え始め", "答え終わり", "確かめる"]
+
+
+def test_the_watch_starts_only_after_the_tool_stopped_waiting():
+    """道具がその場で待つあいだに見張りも引くと、同じ答えを 2 度知らせる。"""
+    from familiar_agent.tools import ask_cl
+
+    longest = ask_cl.WAIT_SEC + ask_cl.POLL_EVERY_SEC + cr.HTTP_TIMEOUT_SEC
+    assert longest < cr.FRESH.total_seconds() <= 30

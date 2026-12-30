@@ -166,6 +166,7 @@ class Tonic:
         # 自発の可否は `DRIVE5_AUTONOMOUS`（4 欲求）で決める（旧 15 欲求の系は環-d で撤去）。
         self._cfg = drive_cfg or DriveConfig()
         self._task: asyncio.Task | None = None
+        self._cl_task: asyncio.Task | None = None  # cl の返事を引く回（環-bj）
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -179,6 +180,10 @@ class Tonic:
             except (asyncio.CancelledError, Exception):  # noqa: BLE001
                 pass
             self._task = None
+        if self._cl_task is not None:
+            self._cl_task.cancel()
+            await asyncio.gather(self._cl_task, return_exceptions=True)
+            self._cl_task = None
 
     def scan_presence(self) -> None:
         """顔ぶれの集合を見て、前回との差分を人の出入りとして QD へ積む。
@@ -434,6 +439,21 @@ class Tonic:
                 )
             logger.info("サッカー：終わった %d 試合を知らせ待ちに載せた", len(told))
 
+    def _start_cl_poll(self, now: float) -> None:
+        """cl の返事を引く回を、輪を待たせずに走らせる（口が遅いと、同じ輪のタイマーが遅れる）。前の回が続いていれば走らせない。
+
+        端末に返せていないことを確かめるのも同じ回で順に行う（別々に走らせると、答えと「答えますか？」が続けて届く・環-br）。
+        """
+        if self._cl_task is None or self._cl_task.done():
+            self._cl_task = asyncio.create_task(self._poll_cl_quietly(now))
+
+    async def _poll_cl_quietly(self, now: float) -> None:
+        try:
+            await self._maybe_poll_cl(now)
+            await self._maybe_ask_owed(now)
+        except Exception:  # noqa: BLE001
+            logger.exception("cl：頼みの返事を引く回に失敗した（次の回にまた）")
+
     async def _maybe_poll_cl(self, now: float) -> None:
         """cl に頼んで答えの来ていない頼みの返事を引き、来たら先回りの知らせ待ちに載せる（環-bj・`設計方針_clに頼む`）。
 
@@ -449,6 +469,7 @@ class Tonic:
             notices = await cl_requests.settle(at)
         except Exception:  # noqa: BLE001
             logger.warning("cl：頼み中の返事を確かめられなかった", exc_info=True)
+            self._cl_polled_at = now + cl_requests.RETRY_SEC
             return
         sent: set[str] = self.__dict__.setdefault("_cl_sent", set())  # 端末へ送った頼み
         gone: list[str] = []
@@ -481,9 +502,11 @@ class Tonic:
                 told.append(n["id"])
             else:
                 logger.warning("cl：答えを知らせ待ちに載せられなかった（次の回にまた）")
+                self._cl_polled_at = now + cl_requests.RETRY_SEC
         if told or gone:
             if not await asyncio.to_thread(cl_requests.forget, told + gone, at):
                 logger.warning("cl：知らせた頼みを頼み中から外せなかった（次の回にまた）")
+                self._cl_polled_at = now + cl_requests.RETRY_SEC
         if told:
             logger.info("cl：頼みの答え %d 件を知らせ待ちに載せた", len(told))
 
@@ -715,8 +738,7 @@ class Tonic:
                 await self._maybe_tell_credit()
                 # 試合の終わりを先回りの知らせより先に見る（載せた知らせを、知らせる頃合いならこの周のうちに知らせる）。
                 await self._maybe_poll_football(now)
-                await self._maybe_poll_cl(now)
-                await self._maybe_ask_owed(now)
+                self._start_cl_poll(now)
                 await self._maybe_tell_prefetched()
                 await self._maybe_check_notes(now)
                 await self._maybe_check_schedule(now)

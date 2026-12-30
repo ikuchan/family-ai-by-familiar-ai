@@ -129,7 +129,7 @@ def test_a_device_is_not_ready_while_away_or_waiting_for_a_reply():
 
 
 def test_an_answer_is_not_sent_twice_when_it_cannot_be_forgotten(cl, state, monkeypatch):  # noqa: F811
-    """頼み中から外せなくても、30 秒ごとに同じ答えを読み上げない。"""
+    """頼み中から外せなくても、見に行くたびに同じ答えを読み上げない。"""
     from familiar_agent.loop.tonic import Tonic
 
     _asked(cl, monkeypatch, "phone")

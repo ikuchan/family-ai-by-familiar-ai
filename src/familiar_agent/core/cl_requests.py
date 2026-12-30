@@ -34,11 +34,13 @@ KEEP = timedelta(hours=24)
 MAX_ITEMS = 10
 #: 頼みの文を覚える長さ（字）。知らせの文に添える。
 REQUEST_HEAD = 80
-#: T の輪が返事を引く間（秒・仮）。
-POLL_SEC = 30.0
+#: T の輪が返事を引く間（秒・2026-12-30 本人「毎秒見る」）。
+POLL_SEC = 1.0
+#: DB の読み書きに失敗した回のあと、次に引くまで（秒・仮）。毎秒くり返すと、警告でログが埋まる。
+RETRY_SEC = 30.0
 #: 頼んでからこの間は見張りが引かない。道具がその場で答えを待っているあいだに、見張りも同じ答えを知らせ待ちに載せないため
-#: （道具の待ち `tools.ask_cl.WAIT_SEC` より長く）。
-FRESH = timedelta(seconds=40)
+#: （道具の待ち `tools.ask_cl.WAIT_SEC` と、最後の 1 回の受け渡しを足した長さより長く）。
+FRESH = timedelta(seconds=30)
 #: 知らせ待ちに載せる文の頭と、長さの上限（字・仮）と、知らせ待ちに残す長さ（仮）。
 TOLD_AS = "頼まれて cl に聞いた答え"
 LOST_AS = "cl に頼んだことが届かなかった"
@@ -51,6 +53,8 @@ JUST_NOW = timedelta(hours=1)
 TELL_MAX = 300
 TELL_WITHIN = timedelta(hours=12)
 _LOCK = threading.Lock()
+#: 前の回に口につながらなかったか（毎秒引くので、ログには変わり目だけ書く）。
+_away = False
 
 
 class Unreachable(Exception):
@@ -155,12 +159,9 @@ def remember(
 
 
 def pending(now: datetime) -> "list[dict]":
-    """頼み中（古くなったものは外して書き直す）。読めなければ空。"""
+    """頼み中（古くなったものは外して書き直す）。読めなければ RuntimeError。"""
     with _LOCK:
-        try:
-            items = _read()
-        except RuntimeError:
-            return []
+        items = _read()
         alive = _alive(items, now)
         if len(alive) < len(items) and state_json.write(STATE_KEY, alive):
             logger.info("cl：答えの来ないまま古くなった頼み %d 件を外した", len(items) - len(alive))
@@ -223,6 +224,7 @@ async def settle(now: datetime) -> "list[dict]":
     終わりの形（コード規約「待ちの列の終わりの形」）：答えが来た→知らせる（閉じる）。口が知らない番号（404）→二度と答えが
     来ないので「届かなかった」を知らせる（閉じる）。つながらない→外の障害なので、その回はもう引かず、次の回に回す。
     """
+    global _away
     items = await asyncio.to_thread(pending, now)
     out: list[dict] = []
     down = False
@@ -240,7 +242,8 @@ async def settle(now: datetime) -> "list[dict]":
         try:
             got = await replies(str(x["id"]))
         except Unreachable:
-            logger.info("cl：口につながらないので、頼み中 %d 件は次の回に引く", len(items))
+            if not _away:
+                logger.info("cl：口につながらないので、頼み中 %d 件はつながるまで待つ", len(items))
             down = True  # もう持っている答えは、このあとも届ける
             continue
         if got is None:
@@ -251,4 +254,5 @@ async def settle(now: datetime) -> "list[dict]":
             if to["device"]:
                 await asyncio.to_thread(_hold, to["id"], answer[:TELL_MAX])
             out.append({**to, "what": told(x.get("request", ""), answer, when=when)})
+    _away = down
     return out
