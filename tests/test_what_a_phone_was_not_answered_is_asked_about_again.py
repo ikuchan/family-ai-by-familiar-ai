@@ -513,3 +513,20 @@ def test_the_rest_is_asked_of_the_person_who_answered(state, clock_now):  # noqa
     asyncio.run(evening())
     [x] = state[owed.STATE_KEY]
     assert "みどりに頼んで詳しく教えて" in str(x) and "cl に" not in str(x)
+
+
+def test_the_helper_is_read_even_when_the_same_request_was_made_twice(state, clock_now):  # noqa: F811
+    from familiar_agent.loop.request import Lookup
+
+    ip, _, _ = _ip()
+    twice = (
+        "「みどりに頼む「練習」」はこの求めですでに調べた。前の結果：\nみどりの答え：三曲目です。"
+    )
+
+    async def evening():
+        await _heard(ip, "練習はどう？")
+        ip._req.lookups.append(Lookup(1, "ask_cl", "みどりに頼む「練習」", 0, result=twice))
+        await ip._settle_owed("発話", MORE, gen=None, unanswered=False)
+
+    asyncio.run(evening())
+    assert ip._device_more["phone"][4] == "みどり"
