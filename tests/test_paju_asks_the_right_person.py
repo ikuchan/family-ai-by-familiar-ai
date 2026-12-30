@@ -170,18 +170,22 @@ def test_the_label_does_not_say_cl_when_a_person_was_chosen():
     assert _query_label("ask_cl", {"request": "進み具合"}).startswith("cl に頼む")
 
 
-@pytest.mark.parametrize(
-    "more", [{"other_lookups": True}, {"returned": (("get_weather", False, "晴れ"),)}]
-)
-def test_a_private_answer_does_not_hide_other_answers(more):
-    result = ("ask_cl", False, f"くろべに{cr.PRIVATE_TOLD}")
+def test_a_private_answer_does_not_hide_other_answers():
+    from familiar_agent.loop.event_loop import _to_be_told
+    from familiar_agent.loop.request import Lookup
+
+    told = cr.PRIVATE_TOLD
     d = _decide(
-        utterance="",
-        origin="発話",
-        returned=(*more.get("returned", ()), result),
-        other_lookups=more.get("other_lookups", False),
+        utterance="", origin="発話", returned=(("ask_cl", False, told),), other_lookups=True
     )
     assert d.branch == "full"
+
+    def row(action, result, failed=False):
+        return Lookup(1, action, "", 0, result=result, failed=failed)
+
+    # 自分の考えごとと、思い出したことは、伝えることに数えない（数えると、決まった一文を言わなくなる）
+    assert [_to_be_told(row(a, "x")) for a in ("主LLM", "recall", "ask_cl")] == [False, False, True]
+    assert _to_be_told(row("get_weather", "晴れ")) and _to_be_told(row("ask_cl", "頼めない", True))
 
 
 def test_a_request_is_not_sent_to_someone_else_when_the_roster_is_gone(door):
@@ -210,8 +214,8 @@ def test_two_private_answers_are_both_told_at_home(door, state):  # noqa: F811
         cr.forget([str(i)], asked)
         whats.append(n["what"])
     assert whats[0] != whats[1]
-    d = _decide(utterance=f"[{prefetch.KIND}] {prefetch.content(whats[:1])}", origin="機器")
-    assert d.text == cr.PRIVATE_SAY
+    d = _decide(utterance=f"[{prefetch.KIND}] {prefetch.content(whats)}", origin="機器")
+    assert d.text == cr.PRIVATE_SAY  # 2 つまとめて知らせるときも、決まった一文
 
 
 def test_a_lost_request_to_a_person_does_not_say_what_was_asked(door, state, monkeypatch):  # noqa: F811
@@ -221,4 +225,4 @@ def test_a_lost_request_to_a_person_does_not_say_what_was_asked(door, state, mon
     monkeypatch.setattr(cr, "replies", unknown)
     cr.remember("a", "ないしょの用事", NOW, name="くろべ")
     [n] = asyncio.run(cr.settle(NOW + timedelta(seconds=20)))
-    assert n["what"] == "くろべに頼んだことが届かなかった"
+    assert n["what"].endswith("くろべに頼んだことが届かなかった") and "ないしょ" not in n["what"]

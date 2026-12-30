@@ -284,6 +284,13 @@ def _has_result(lk: "Lookup") -> bool:
     )
 
 
+def _to_be_told(lk: "Lookup") -> bool:
+    """家族に伝えることのある器か（環-bs）。結果のあるもの、まだ返っていないもの、断られた頼み。思い出したことは数えない。"""
+    if lk.action == "主LLM" or lk.action.startswith("recall"):
+        return False
+    return _has_result(lk) or lk.in_flight or lk.action in _CL_ACTIONS
+
+
 GAP_TASKS = {
     "軽く返す": "調べものは続けたまま、軽く返す（あいづちか短い返事）。",
     "調べものを止める": "調べるのをやめて、やめたことを短く伝える。",
@@ -4199,10 +4206,10 @@ class InformationProcessing:
             left = None  # 続きの話は済んだ。または、ずっと前の答えなので、いまの沈黙とは関係ない
         asked = [lk for lk in self._req.lookups if lk.action in _CL_ACTIONS]
         if said and asked and _has_more(text):
-            head = str(asked[-1].result or "").partition(cl_requests.ANSWER_HEAD)[0].strip()
-            helper = (
-                head if head and len(head) <= 20 else "cl"
-            )  # 答えた人（続きも同じ人に頼む・環-bs）
+            # 答えた人（続きも同じ人に頼む・環-bs）。何人かに頼んだなら、いちばん長い答えの人（縮めて言うのは長い答え）。
+            parts = [str(lk.result or "").partition(cl_requests.ANSWER_HEAD) for lk in asked]
+            answers = [(len(rest), name.strip()) for name, sep, rest in parts if sep]
+            helper = max(answers, default=(0, "cl"))[1]
             more[device] = (who, self._req.request_text, text, now, helper)
 
         def job() -> None:
@@ -5514,7 +5521,7 @@ class InformationProcessing:
                 for p in getattr(getattr(agent, "_cl_tool", None), "people", ())
             ),
             spent_actions=frozenset(self._req.spent_actions),
-            other_lookups=sum(lk.action != "主LLM" for lk in self._req.lookups) > 1,
+            other_lookups=sum(map(_to_be_told, self._req.lookups)) > 1,
             search_arrived=_search_arrived(self._req),
             search_in_flight=_search_in_flight(self._req),
             tool_return=bool(returned & workspace.RETURN_WITHOUT_RECALL),

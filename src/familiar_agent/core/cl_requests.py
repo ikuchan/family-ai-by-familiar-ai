@@ -319,10 +319,10 @@ def told(request: str, answer: str, *, when: str = "", name: str = "", at: str =
     return f"{TOLD_AS}（頼み：{str(request)[:40]}）：{answer}"[:TELL_MAX]
 
 
-def lost(request: str, name: str = "") -> str:
+def lost(request: str, name: str = "", at: str = "") -> str:
     """知らせ待ちに載せる、頼みが届かなかった文。相手を選んだ頼みは、声で言わない人かが分からないので、頼みの文を添えない。"""
     if name:
-        return f"{name}に頼んだことが届かなかった"
+        return f"{at}{name}に頼んだことが届かなかった"
     return f"{LOST_AS}（頼み：{str(request)[:40]}）"[:TELL_MAX]
 
 
@@ -361,7 +361,12 @@ async def settle(now: datetime, backend: Any = None) -> "list[dict]":
             continue
         if got is None:
             out.append(
-                {**to, "what": when + DEVICE_LOST if when else lost(x.get("request", ""), name)}
+                {
+                    **to,
+                    "what": when + DEVICE_LOST
+                    if when
+                    else lost(x.get("request", ""), name, clock_at),
+                }
             )
             continue
         answer = answer_of(got)
