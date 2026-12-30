@@ -18,13 +18,14 @@ import android.speech.SpeechRecognizer
  * [FAILS_MAX] 回うまくいかなければ聞くのをやめる。
  *
  * マイクがいま音を取っているか（認識が聞く用意ができてから、聞き終える・誤る・止めるまで）を [onMic] で知らせる。聞き直しの
- * すき間は取っていない（そのあいだの声は届かない）。
+ * すき間は取っていない（そのあいだの声は届かない）。聞き終えて書き起こしを渡したあと（何も聞こえなかったときも）に [onQuiet] を呼ぶ。
  */
 class Ear(
     private val context: Context,
     private val onWords: (text: String, startedAt: Long) -> Unit,
     private val onLost: (String) -> Unit,
     private val onMic: (Boolean) -> Unit = {},
+    private val onQuiet: () -> Unit = {},
 ) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -89,6 +90,7 @@ class Ear(
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { onWords(it, startedAt) }
             hearing = false
             again(RESTART_MS)
+            onQuiet()
         }
 
         override fun onError(error: Int) {
@@ -106,6 +108,7 @@ class Ear(
                     else again(RETRY_MS)
                 }
             }
+            onQuiet()
         }
 
         override fun onBeginningOfSpeech() {

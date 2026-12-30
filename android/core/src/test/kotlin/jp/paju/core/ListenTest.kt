@@ -42,7 +42,7 @@ class ListenTest {
         val ear = Listen()
         ear.replied(100_000)
         assertEquals("それでね", ear.heard("それでね", names, Screen.FREE, 105_000))
-        ear.sent(105_000) // 送れた言葉も会話を延ばす
+        ear.sent(105_000, named = false) // 送れた言葉も、返事を待つあいだは会話を延ばす
         assertEquals("あとね", ear.heard("あとね", names, Screen.FREE, 114_000))
         assertNull(ear.heard("おやすみ", names, Screen.FREE, 125_000))
     }
@@ -60,7 +60,7 @@ class ListenTest {
         // 返事を待つあいだのそばの話し声（テレビ・家族どうし）を送り続けない
         val ear = Listen()
         assertEquals("パジュ、調べて", ear.heard("パジュ、調べて", names, Screen.FREE, 0))
-        ear.sent(0)
+        ear.sent(0, named = true)
         assertEquals("やっぱり明日の", ear.heard("やっぱり明日の", names, Screen.WAITING, 5_000))
         assertNull(ear.heard("それでさ", names, Screen.WAITING, 60_000))
     }
@@ -115,7 +115,7 @@ class ListenTest {
         val ear = Listen()
         ear.replied(0)
         ear.speaking()
-        ear.replied(1_000) // 声を鳴らしているあいだに届いた closed
+        ear.closed(1_000) // 声を鳴らしているあいだに届いた closed
         ear.spoke(30_000) // 長い声が鳴り終わった
         assertEquals("明日は？", ear.heard("明日は？", names, Screen.FREE, 39_000))
         assertNull(ear.heard("明日は？", names, Screen.FREE, 40_000))
@@ -147,7 +147,7 @@ class ListenTest {
         ear.heard("パジュ", names, Screen.FREE, 1_000) // 名前だけ
         assertEquals(Listen.WINDOW_MS - 500, ear.openFor(1_500))
         assertEquals(0L, ear.openFor(1_000 + Listen.WINDOW_MS)) // 切れたら呼びかけが要る
-        ear.sent(20_000)
+        ear.sent(20_000, named = true)
         ear.speaking() // 声を鳴らすあいだは、名前なしの言葉を送らない
         assertEquals(0L, ear.openFor(21_000))
         ear.spoke(22_000)
@@ -173,5 +173,65 @@ class ListenTest {
         ear.called(0) // 押したが何も言わなかった
         ear.replied(20_000) // 前に送った言葉の返事で、会話が開き直った
         assertEquals("それでさ", ear.heard("それでさ", names, Screen.FREE, 21_000)) // 呼んだ最初の言葉ではない
+    }
+
+    // パジュが黙ることにした言葉（返事の無いまま閉じた）では、会話を延ばさない（出-fd・2026-12-30 本人の決定）。
+
+    @Test
+    fun wordsPajuStayedSilentOnDoNotKeepTheTalkGoing() {
+        val ear = Listen()
+        ear.replied(0)
+        ear.closed(0)
+        assertEquals("ごはんだよ", ear.heard("ごはんだよ", names, Screen.FREE, 4_000)) // 返事のすぐあとの周りの話
+        ear.sent(4_000, named = false)
+        ear.closed(6_000) // パジュは黙った
+        assertEquals("いま行く", ear.heard("いま行く", names, Screen.FREE, 9_000)) // まだ返事から 10 秒の中
+        ear.sent(9_000, named = false)
+        ear.closed(11_000)
+        assertEquals(0L, ear.openFor(11_000))
+        assertNull(ear.heard("早くして", names, Screen.FREE, 11_000)) // 返事から 10 秒で切れる
+    }
+
+    @Test
+    fun wordsPajuAnsweredKeepTheTalkGoing() {
+        val ear = Listen()
+        ear.replied(0)
+        ear.closed(0)
+        ear.sent(9_000, named = false) // 「もう一度言って」
+        ear.replied(12_000)
+        ear.closed(13_000)
+        assertEquals("それでね", ear.heard("それでね", names, Screen.FREE, 22_000))
+        ear.sent(22_000, named = false)
+        ear.closed(24_000) // 次の言葉には黙った（前の返事を、この言葉の返事と数えない）
+        assertNull(ear.heard("ねえ", names, Screen.FREE, 24_000))
+    }
+
+    @Test
+    fun aNamedCallStaysOpenEvenIfPajuWasSilent() {
+        // 「パジュ、えっと」で黙っても、続けて言う言葉は名前なしで届く
+        val ear = Listen()
+        ear.sent(0, named = true)
+        ear.closed(2_000)
+        assertEquals("明日の天気は？", ear.heard("明日の天気は？", names, Screen.FREE, 9_000))
+        assertNull(ear.heard("明日の天気は？", names, Screen.FREE, 10_000))
+    }
+
+    @Test
+    fun anEarlierAnswerIsNotCountedForTheNewWords() {
+        val ear = Listen()
+        ear.replied(0) // 返事の closed が届く前に、次の言葉を送った
+        ear.sent(9_000, named = false)
+        ear.closed(10_000)
+        assertEquals(0L, ear.openFor(10_000))
+    }
+
+    @Test
+    fun refusedWordsDoNotKeepTheTalkGoing() {
+        val ear = Listen()
+        ear.replied(0)
+        ear.closed(0)
+        ear.sent(9_000, named = false)
+        ear.refused() // 機体が断った（黙っているよう頼まれているなど）
+        assertEquals(0L, ear.openFor(10_000))
     }
 }

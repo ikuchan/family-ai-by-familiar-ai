@@ -4,7 +4,7 @@ plugins { id("com.android.application") }
 android {
     namespace = "jp.paju.app"
     compileSdk = 36
-    defaultConfig { applicationId = "jp.paju.app"; minSdk = 26; targetSdk = 36; versionCode = 2; versionName = "0.2" }
+    defaultConfig { applicationId = "jp.paju.app"; minSdk = 26; targetSdk = 36; versionCode = 3; versionName = "0.3" }
     buildFeatures { buildConfig = true } // 自動更新で、いまの版と比べる
 }
 dependencies {
