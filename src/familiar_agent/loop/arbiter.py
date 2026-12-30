@@ -33,7 +33,7 @@ from typing import Any
 from collections.abc import Awaitable, Callable
 
 from ..core.drive_autonomy import PATROL_AXES
-from ..core import measure
+from ..core import cl_requests, measure
 from ..core.aio import wait_within
 from ..core.utterance_meaning import ASK_BACK_MAX_CHARS
 from ..core.skills import Skill, merged, skills_frame
@@ -588,6 +588,8 @@ class ArbiterInput:
     thinking_round: int = 1
     can_see: bool = False
     extra_actions: tuple[str, ...] = ()
+    #: 頼める助手の名前と受け持ち（環-bs・口から読んだ名簿）。「cl に頼む」の説明に足す。
+    helpers: "tuple[tuple[str, str], ...]" = ()
     #: この求めで回数を使い切った動作（出-dg ろ）。結果が返ったときの候補から外す。
     spent_actions: frozenset[str] = frozenset()
     #: この求めに、結果の届いた調べものがあるか（出-dh）。使い切ったあとの失敗を「使い切った」と同じに分けるのに使う。
@@ -1131,6 +1133,10 @@ class Arbiter:
         知らせ（`prefetch.KIND`）も、前からこの道で軽く知らせている（本人の決めた 3 つとは別・出-em で並びに書き足した）。
         選択肢が 1 つなので Jev には聞かない。軽量LLM が一言を書けなければ、いまどおり full へ倒す。
         """
+        # ほかの知らせと一緒のときは、どれも落とさないよう、いつもの書き手に任せる（中身は届いていないので漏れない）。
+        if cl_requests.PRIVATE_TOLD in inp.utterance and inp.utterance.count("\n- ") == 1:
+            logger.info("調停（機器）：声で言わない人の答えなので、決まった一文を言う（環-bs）")
+            return Decision(branch="light", text=cl_requests.PRIVATE_SAY)
         texts = await _writer_call(self, inp, {"decided": "軽く知らせる"}, ["text"])
         text = str((texts or {}).get("text", "")).strip()
         decision = Decision(branch="light", text=text) if text else None
@@ -1154,6 +1160,9 @@ class Arbiter:
         from ..core.jev_judges import _ask
 
         action, failed, result = inp.returned[-1]
+        if cl_requests.PRIVATE_TOLD in (result or ""):
+            logger.info("調停（完了）：声で言わない人の答えなので、決まった一文を言う（環-bs）")
+            return Decision(branch="light", text=cl_requests.PRIVATE_SAY)
         got = kind_of(
             action,
             failed=failed,
@@ -1326,6 +1335,7 @@ class Arbiter:
             tools=set(inp.extra_actions),
             skills=inp.skills,
             active=inp.active_skills,
+            helpers=inp.helpers,
         )
         answer = await _ask(self._jev, state, questions)
         got = getattr(answer, "answers", None) or {}

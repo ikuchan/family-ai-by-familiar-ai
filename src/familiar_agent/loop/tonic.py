@@ -449,6 +449,9 @@ class Tonic:
 
     async def _poll_cl_quietly(self, now: float) -> None:
         try:
+            tool = getattr(getattr(self, "_agent", None), "_cl_tool", None)
+            if tool is not None:
+                await tool.refresh_people(now)
             await self._maybe_poll_cl(now)
             await self._maybe_ask_owed(now)
         except Exception:  # noqa: BLE001

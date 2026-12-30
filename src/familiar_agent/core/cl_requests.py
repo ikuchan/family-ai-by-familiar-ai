@@ -44,9 +44,22 @@ RETRY_SEC = 30.0
 #: 頼んでからこの間は見張りが引かない。道具がその場で答えを待っているあいだに、見張りも同じ答えを知らせ待ちに載せないため
 #: （道具の待ち `tools.ask_cl.WAIT_SEC` と、最後の 1 回の受け渡しを足した長さより長く）。
 FRESH = timedelta(seconds=30)
+#: 宛先を選んだ頼みは、道具が長く待たないので早く引く（`tools.ask_cl.WAIT_NAMED_SEC` と受け渡し 1 回より長く）。
+FRESH_NAMED = timedelta(seconds=8)
 #: 知らせ待ちに載せる文の頭と、長さの上限（字・仮）と、知らせ待ちに残す長さ（仮）。
 TOLD_AS = "頼まれて cl に聞いた答え"
 LOST_AS = "cl に頼んだことが届かなかった"
+#: 声で言わない人の答え（口が `private` を付け、本文は渡さない）。頼みの文も添えない（家では、その場に居る人が聞く）。
+PRIVATE = "そもそもを見て"
+PRIVATE_TOLD = (
+    f"頼んだことの答えが来た。中身は分からないので、「答えが来たよ。{PRIVATE}」とだけ言う"
+)
+#: 上の答えが来たときに家で言う文。AI には書かせない（言い方が崩れると、届いた中身を知っているように聞こえる）。
+PRIVATE_SAY = f"答えが来たよ。{PRIVATE}"
+DEVICE_PRIVATE = f"頼まれたことの答えが来たよ。{PRIVATE}"
+#: 名簿を読み直す間（秒）と、読めなかったときに次に読むまで（秒・仮）。
+PEOPLE_SEC = 3600.0
+PEOPLE_RETRY_SEC = 60.0
 #: 端末へそのまま送る文（主LLM を通らず、読み上げもされるので、主LLM の書いた頼みの文は添えない）。
 #: 頭に `asked_when` を付ける。
 DEVICE_TOLD = "頼まれたことの答えです。"
@@ -61,8 +74,8 @@ LONG = 100
 MORE = "続きがあります。"
 #: 縮めるのを待つ上限（秒・仮）。試しでは 1〜2 秒だった。過ぎたら、縮めずに届ける。
 SHORTEN_WAIT_SEC = 10.0
-#: 道具の返りの頭（その場の答え）。
-ANSWER_HEAD = "cl の答え："
+#: 道具の返りの頭（その場の答え）。前に、答えた人の名前が付く。
+ANSWER_HEAD = "の答え："
 #: その場の答えに添える、主LLM への頼み（主LLM はどのみち言い直すので、別に縮めない）。
 SHORTEN_NOTE = (
     f"（長いので、頼みにいちばん答えている所だけを 60 字くらいで言い、最後に「{MORE}」と添える。"
@@ -114,12 +127,22 @@ async def _request(
         raise Unreachable(type(exc).__name__) from exc
 
 
-async def send(request_id: str, text: str, who: str) -> bool:
-    """頼みを口へ送る。受けられたら真。つながらなければ `Unreachable`。"""
-    status, _ = await _request(
-        "POST", "/ask", json_body={"request_id": request_id, "text": text, "who": who}
-    )
-    return status == 200
+async def people() -> "list[dict[str, str]]":
+    """頼める人の名簿（`to`・`name`・`does`）。名簿の無い古い口なら空。つながらなければ `Unreachable`。"""
+    status, body = await _request("GET", "/people")
+    got = body.get("people") if status == 200 else None
+    return [
+        {k: str(p.get(k) or "") for k in ("to", "name", "does")}
+        for p in (got if isinstance(got, list) else [])
+        if isinstance(p, dict) and p.get("to") and p.get("name")
+    ]
+
+
+async def send(request_id: str, text: str, who: str, to: str = "") -> int:
+    """頼みを口へ送り、口の返事の番号（200 は受けた）を返す。`to` は頼む相手（空なら、ふだんの頼みを受ける人）。"""
+    body = {"request_id": request_id, "text": text, "who": who, **({"to": to} if to else {})}
+    status, _ = await _request("POST", "/ask", json_body=body)
+    return status
 
 
 async def replies(request_id: str, after: int = 0) -> "list[dict] | None":
@@ -134,9 +157,11 @@ async def replies(request_id: str, after: int = 0) -> "list[dict] | None":
 
 
 def answer_of(got: "list[dict]") -> "str | None":
-    """返事のうち、答え（`done`）の文。まだ答えが無ければ None。"""
+    """返事のうち、答え（`done`）の文。まだ答えが無ければ None。声で言わない人の答えは、本文があっても読まない。"""
     for r in got:
         if r.get("done") is True:
+            if r.get("private") is True:
+                return PRIVATE
             return str(r.get("text") or "")
     return None
 
@@ -148,7 +173,8 @@ def wants_whole(request: str) -> bool:
 
 def note_for(result: str) -> str:
     """その場で返った答えが長いとき、主LLM へ渡す文にだけ添える頼み（O に書く版には入れない）。"""
-    long = result.startswith(ANSWER_HEAD) and len(result) - len(ANSWER_HEAD) > LONG
+    head, sep, answer = result.partition(ANSWER_HEAD)
+    long = bool(sep) and len(head) <= 20 and len(answer) > LONG
     return SHORTEN_NOTE if long else ""
 
 
@@ -193,15 +219,24 @@ def _alive(items: "list[dict]", now: datetime) -> "list[dict]":
 
 
 def remember(
-    request_id: str, request: str, now: datetime, *, device: str = "", person: str = ""
+    request_id: str,
+    request: str,
+    now: datetime,
+    *,
+    device: str = "",
+    person: str = "",
+    name: str = "",
 ) -> bool:
-    """答えの出ていない頼みを覚える。書けたら真。`device`・`person` は頼んだ端末の名前と人の id（家は空）。"""
+    """答えの出ていない頼みを覚える。書けたら真。`device`・`person` は頼んだ端末の名前と人の id（家は空）。
+
+    `name` は宛先を選んで頼んだ人の名前（空なら、ふだんの頼みを受ける人）。"""
     item = {
         "id": request_id,
         "request": str(request)[:REQUEST_HEAD],
         "at": now.isoformat(),
         "device": device,
         "person": person,
+        "name": name,
         "whole": wants_whole(request),
     }
     with _LOCK:
@@ -263,8 +298,17 @@ def asked_when(at: "datetime | None", now: datetime) -> str:
     return f"{day}{'午前' if t.hour < 12 else '午後'}{t.hour % 12}時{minute}に"
 
 
-def told(request: str, answer: str, *, when: str = "") -> str:
+def told(request: str, answer: str, *, when: str = "", name: str = "") -> str:
     """知らせ待ちに載せる、答えの文。端末へは、頼んだ時刻（`when`）を頭に付けて、そのまま声になる文にする。"""
+    if answer == PRIVATE:
+        return when + DEVICE_PRIVATE if when else f"{name}に{PRIVATE_TOLD}"
+    if name:
+        head = (
+            f"{when}頼まれて{name}に聞いた答えです。"
+            if when
+            else f"頼まれて{name}に聞いた答え（頼み：{str(request)[:40]}）："
+        )
+        return f"{head}{answer}"[:TELL_MAX]
     if when:
         return f"{when}{DEVICE_TOLD}{answer}"[:TELL_MAX]
     return f"{TOLD_AS}（頼み：{str(request)[:40]}）：{answer}"[:TELL_MAX]
@@ -290,12 +334,13 @@ async def settle(now: datetime, backend: Any = None) -> "list[dict]":
         del _short[gone]
     for x in items:
         at = _at(x)
-        if at is not None and now - at < FRESH:
+        if at is not None and now - at < (FRESH_NAMED if x.get("name") else FRESH):
             continue  # 道具がまだその場で答えを待っているかもしれない（2 度知らせない）
+        name = str(x.get("name") or "")
         to = {k: str(x.get(k) or "") for k in ("id", "device", "person", "request")}
         when = asked_when(at, now) if to["device"] else ""
         if x.get("answer"):
-            out.append({**to, "what": told("", str(x["answer"]), when=when)})
+            out.append({**to, "what": told("", str(x["answer"]), when=when, name=name)})
             continue
         if down:
             continue
@@ -320,6 +365,6 @@ async def settle(now: datetime, backend: Any = None) -> "list[dict]":
                 answer = _short[to["id"]]
             if to["device"]:
                 await asyncio.to_thread(_hold, to["id"], answer[:TELL_MAX])
-            out.append({**to, "what": told(x.get("request", ""), answer, when=when)})
+            out.append({**to, "what": told(x.get("request", ""), answer, when=when, name=name)})
     _away = down
     return out

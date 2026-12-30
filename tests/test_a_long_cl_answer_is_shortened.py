@@ -157,4 +157,4 @@ def test_the_note_is_not_part_of_what_the_tool_returned(cl, state):  # noqa: F81
         await asyncio.to_thread(cl[1], LONG, True)
         return (await t)[0]
 
-    assert asyncio.run(go()) == f"{cr.ANSWER_HEAD}{LONG}"
+    assert asyncio.run(go()) == f"cl {cr.ANSWER_HEAD}{LONG}"

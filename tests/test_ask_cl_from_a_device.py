@@ -154,9 +154,9 @@ def test_the_device_is_the_one_that_asked_not_the_one_now(cl, state, monkeypatch
     """送る途中で家の求めに替わっても、頼んだ端末を覚える。"""
     now = {"device": ("phone", "papa-id")}
 
-    async def slow(request_id, text, who):
+    async def slow(request_id, text, who, to=""):
         now["device"] = ("", "")
-        return True
+        return 200
 
     monkeypatch.setattr(cr, "send", slow)
     monkeypatch.setattr(cr, "replies", AsyncMock(return_value=[]))

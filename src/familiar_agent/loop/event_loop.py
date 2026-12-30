@@ -5501,6 +5501,10 @@ class InformationProcessing:
             quiet_line=_quiet_line() if self._req.trigger_kind == "発話" else "",
             hold_now=_hold_now() if self._req.trigger_kind == "発話" else "",
             extra_actions=self._extra_actions(exclude=returned),
+            helpers=tuple(
+                (p["name"], p["does"])
+                for p in getattr(getattr(agent, "_cl_tool", None), "people", ())
+            ),
             spent_actions=frozenset(self._req.spent_actions),
             search_arrived=_search_arrived(self._req),
             search_in_flight=_search_in_flight(self._req),

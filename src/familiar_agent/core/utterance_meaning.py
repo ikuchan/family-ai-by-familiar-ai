@@ -296,6 +296,7 @@ def _actions_for(
     speaker: str = "",
     silenced: bool = True,
     tools: "set[str] | None" = None,
+    helpers: "tuple[tuple[str, str], ...]" = (),
 ) -> "dict[str, str]":
     if meaning == "claim":
         return {**{n: f"{n}だと名乗った" for n in family}, OTHER: "家族の誰でもない人だと名乗った"}
@@ -311,7 +312,14 @@ def _actions_for(
         keys = tuple(
             k for k in keys if k not in _WHEN_AVAILABLE or k in tools
         )  # 繋がっている道具・使える動作だけ（段 5・出-dh）
-    return {k: ACTIONS[k] for k in keys}
+    out = {k: ACTIONS[k] for k in keys}
+    if helpers and "ask_cl" in out:
+        who = "、".join(f"{name}＝{does}" for name, does in helpers)
+        out["ask_cl"] += (
+            "。または、次の助手に聞く・頼むように言われたとき（名前は聞き取りで崩れていることがある）と、"
+            f"助手の受け持ちの中身や進み具合を尋ねられたとき：{who}"
+        )
+    return out
 
 
 #: 聞き直しの問い（2026-12-21・本人の決定）。今日の 18:13〜18:18 と 12/07〜12/21 の記録で試し、言い方を変えた聞き直しと
@@ -334,6 +342,7 @@ def fanout_questions(
     tools: "set[str] | None" = None,
     skills: "tuple[Skill, ...] | list[Skill]" = (),
     active: "tuple[str, ...]" = (),
+    helpers: "tuple[tuple[str, str], ...]" = (),
 ) -> "dict[str, dict]":
     """意味の問いと、意味ごとの 2 回目の問いを、先読みで 1 回に並べる（返った意味の答えだけ使う）。
 
@@ -362,7 +371,9 @@ def fanout_questions(
             "もしこの人がしばらく黙っていてと頼んでいるなら、何分か", dict(QUIET_MINUTES)
         )
     for m in meanings:
-        actions = _actions_for(m, family, speaker=speaker, silenced=silenced, tools=tools)
+        actions = _actions_for(
+            m, family, speaker=speaker, silenced=silenced, tools=tools, helpers=helpers
+        )
         if len(actions) < 2:
             continue
         # 出-cq（2026-10-15 本人の決定ア）：動作は「続きとしてどうするか」でなく「何を頼んでいるか」で聞く。

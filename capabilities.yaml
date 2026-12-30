@@ -190,7 +190,11 @@ capabilities:
       every 30 seconds, and the answer goes on the prefetched-notice list so it is told to whoever is
       near (or when someone comes). A request from a device is answered on that device only, once its app is
       open, and never at home. Only then may Paju say it will tell the answer later. If cl is not
-      running, Paju says it cannot ask. Implemented in `tools/ask_cl.py`.
+      running, Paju says it cannot ask. When the channel gives a roster (names and what each helper is
+      in charge of), Paju can choose whom to ask with `to`; if that helper may not be asked, is not in the
+      roster or is away, Paju says so and does not ask someone else. The answer of a helper marked private
+      never reaches Paju: it only says that the answer has come and where to read it.
+      Implemented in `tools/ask_cl.py`.
     enabled: true
   - id: deferred_search
     summary: Asynchronously perform a search and inject results on the next turn
