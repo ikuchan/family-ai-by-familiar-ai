@@ -592,6 +592,8 @@ class ArbiterInput:
     helpers: "tuple[tuple[str, str], ...]" = ()
     #: この求めで回数を使い切った動作（出-dg ろ）。結果が返ったときの候補から外す。
     spent_actions: frozenset[str] = frozenset()
+    #: この求めで、返ったものとは別に調べたり頼んだりしたか（考えることは数えない・環-bs）。
+    other_lookups: bool = False
     #: この求めに、結果の届いた調べものがあるか（出-dh）。使い切ったあとの失敗を「使い切った」と同じに分けるのに使う。
     search_arrived: bool = False
     #: この求めに、結果のまだ届いていない調べもの（search_deferred・deep_research）があるか（出-dl）。調べもの中は
@@ -1161,6 +1163,8 @@ class Arbiter:
 
         action, failed, result = inp.returned[-1]
         if cl_requests.PRIVATE_TOLD in (result or ""):
+            if inp.other_lookups or len(inp.returned) > 1:
+                return _FALLBACK  # ほかに伝えることがあるので、主LLM がまとめて言う（中身は届いていないので漏れない）
             logger.info("調停（完了）：声で言わない人の答えなので、決まった一文を言う（環-bs）")
             return Decision(branch="light", text=cl_requests.PRIVATE_SAY)
         got = kind_of(

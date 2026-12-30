@@ -493,7 +493,11 @@ class Tonic:
                     sent.add(n["id"])
                     gone.append(n["id"])
                     await self._ip.tell_device_later(
-                        n["device"], n["what"], n["person"], request=n.get("request", "")
+                        n["device"],
+                        n["what"],
+                        n["person"],
+                        request=n.get("request", ""),
+                        name=n.get("name", ""),
                     )
                     logger.info("cl：頼みの答えを、頼んだ端末へ送った")
                 continue

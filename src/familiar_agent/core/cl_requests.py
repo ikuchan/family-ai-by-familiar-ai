@@ -128,12 +128,16 @@ async def _request(
 
 
 async def people() -> "list[dict[str, str]]":
-    """頼める人の名簿（`to`・`name`・`does`）。名簿の無い古い口なら空。つながらなければ `Unreachable`。"""
+    """頼める人の名簿（`to`・`name`・`does`）。名簿の無い古い口（400・404）なら空。読めなければ `Unreachable`。"""
     status, body = await _request("GET", "/people")
-    got = body.get("people") if status == 200 else None
+    if status in (400, 404):
+        return []
+    got = body.get("people") if isinstance(body, dict) else None
+    if status != 200 or not isinstance(got, list):
+        raise Unreachable(f"名簿を読めない（{status}）")
     return [
         {k: str(p.get(k) or "") for k in ("to", "name", "does")}
-        for p in (got if isinstance(got, list) else [])
+        for p in got
         if isinstance(p, dict) and p.get("to") and p.get("name")
     ]
 
@@ -298,10 +302,11 @@ def asked_when(at: "datetime | None", now: datetime) -> str:
     return f"{day}{'午前' if t.hour < 12 else '午後'}{t.hour % 12}時{minute}に"
 
 
-def told(request: str, answer: str, *, when: str = "", name: str = "") -> str:
+def told(request: str, answer: str, *, when: str = "", name: str = "", at: str = "") -> str:
     """知らせ待ちに載せる、答えの文。端末へは、頼んだ時刻（`when`）を頭に付けて、そのまま声になる文にする。"""
     if answer == PRIVATE:
-        return when + DEVICE_PRIVATE if when else f"{name}に{PRIVATE_TOLD}"
+        # 時刻は、2 つ目の知らせを「もう知らせた文」として捨てさせないため（`prefetch._append` は文で比べる）。
+        return when + DEVICE_PRIVATE if when else f"{at}{name}に{PRIVATE_TOLD}"
     if name:
         head = (
             f"{when}頼まれて{name}に聞いた答えです。"
@@ -314,8 +319,10 @@ def told(request: str, answer: str, *, when: str = "", name: str = "") -> str:
     return f"{TOLD_AS}（頼み：{str(request)[:40]}）：{answer}"[:TELL_MAX]
 
 
-def lost(request: str) -> str:
-    """知らせ待ちに載せる、頼みが届かなかった文。"""
+def lost(request: str, name: str = "") -> str:
+    """知らせ待ちに載せる、頼みが届かなかった文。相手を選んだ頼みは、声で言わない人かが分からないので、頼みの文を添えない。"""
+    if name:
+        return f"{name}に頼んだことが届かなかった"
     return f"{LOST_AS}（頼み：{str(request)[:40]}）"[:TELL_MAX]
 
 
@@ -337,8 +344,9 @@ async def settle(now: datetime, backend: Any = None) -> "list[dict]":
         if at is not None and now - at < (FRESH_NAMED if x.get("name") else FRESH):
             continue  # 道具がまだその場で答えを待っているかもしれない（2 度知らせない）
         name = str(x.get("name") or "")
-        to = {k: str(x.get(k) or "") for k in ("id", "device", "person", "request")}
+        to = {k: str(x.get(k) or "") for k in ("id", "device", "person", "request", "name")}
         when = asked_when(at, now) if to["device"] else ""
+        clock_at = f"{at.astimezone(clock.local_tz()):%H:%M:%S} に" if at is not None else ""
         if x.get("answer"):
             out.append({**to, "what": told("", str(x["answer"]), when=when, name=name)})
             continue
@@ -352,7 +360,9 @@ async def settle(now: datetime, backend: Any = None) -> "list[dict]":
             down = True  # もう持っている答えは、このあとも届ける
             continue
         if got is None:
-            out.append({**to, "what": when + DEVICE_LOST if when else lost(x.get("request", ""))})
+            out.append(
+                {**to, "what": when + DEVICE_LOST if when else lost(x.get("request", ""), name)}
+            )
             continue
         answer = answer_of(got)
         if answer is not None:
@@ -365,6 +375,11 @@ async def settle(now: datetime, backend: Any = None) -> "list[dict]":
                 answer = _short[to["id"]]
             if to["device"]:
                 await asyncio.to_thread(_hold, to["id"], answer[:TELL_MAX])
-            out.append({**to, "what": told(x.get("request", ""), answer, when=when, name=name)})
+            out.append(
+                {
+                    **to,
+                    "what": told(x.get("request", ""), answer, when=when, name=name, at=clock_at),
+                }
+            )
     _away = down
     return out

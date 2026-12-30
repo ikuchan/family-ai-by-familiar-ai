@@ -235,10 +235,9 @@ def _query_label(action: str, tool_input: dict) -> str:
     if action in _CL_ACTIONS:
         # 頼みごとに別の見出し（同じ求めで別のことを続けて頼むことがある）。
         what = str(tool_input.get("request") or "").strip()[:40]
-        # 相手を選んだ頼みは「cl」と書かない（返事で「cl に頼んだ」と言ってしまう・環-bs）。相手の名前は道具の返りにある。
-        return ("人に頼む" if tool_input.get("to") else "cl に頼む") + (
-            f"「{what}」" if what else ""
-        )
+        # 相手を選んだ頼みは「cl」と書かず、相手の名前を書く（返事で「cl に頼んだ」と言ってしまう。同じことを 2 人に頼むと、
+        # 見出しが同じでは 2 人目に頼まない・環-bs）。
+        return f"{tool_input.get('to') or 'cl '}に頼む" + (f"「{what}」" if what else "")
     if action in _PRINT_ACTIONS:
         what = str(tool_input.get("title") or "").strip()
         return "印刷する" + (f"「{what}」" if what else "")

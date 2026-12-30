@@ -57,8 +57,6 @@ def test_the_roster_is_in_the_tool_only_when_the_door_has_one(door):
     asyncio.run(old.refresh_people(0.0))
     [d] = old.get_tool_definitions()
     assert "to" not in d["input_schema"]["properties"]
-    asyncio.run(old.call({"request": "調べて", "to": "piano"}))
-    assert "to" not in door["asks"][-1]
 
 
 def test_the_roster_stays_while_the_door_is_away_and_is_read_again_soon(door):
@@ -159,5 +157,68 @@ def test_paju_says_the_fixed_words_for_a_private_answer():
 def test_the_label_does_not_say_cl_when_a_person_was_chosen():
     from familiar_agent.loop.actions import _query_label
 
-    assert "cl" not in _query_label("ask_cl", {"request": "進み具合", "to": "piano"})
+    tool = _tool()
+    tool.people = tuple(PEOPLE)
+    labels = {
+        _query_label("ask_cl", tool.named({"request": "進み具合", "to": t}))
+        for t in ("piano", "own")
+    }
+    assert labels == {
+        "みどりに頼む「進み具合」",
+        "くろべに頼む「進み具合」",
+    }  # 2 人に同じことを頼める
     assert _query_label("ask_cl", {"request": "進み具合"}).startswith("cl に頼む")
+
+
+@pytest.mark.parametrize(
+    "more", [{"other_lookups": True}, {"returned": (("get_weather", False, "晴れ"),)}]
+)
+def test_a_private_answer_does_not_hide_other_answers(more):
+    result = ("ask_cl", False, f"くろべに{cr.PRIVATE_TOLD}")
+    d = _decide(
+        utterance="",
+        origin="発話",
+        returned=(*more.get("returned", ()), result),
+        other_lookups=more.get("other_lookups", False),
+    )
+    assert d.branch == "full"
+
+
+def test_a_request_is_not_sent_to_someone_else_when_the_roster_is_gone(door):
+    out, ok = asyncio.run(_tool().call({"request": "用事", "to": "own"}))
+    assert not ok and not door["asks"] and "替えて頼まない" in out
+
+
+@pytest.mark.parametrize("bad", [(500, {}), (200, {"people": None}), (200, None)])
+def test_one_bad_reply_does_not_wipe_the_roster(door, bad):
+    tool = _tool()
+    asyncio.run(tool.refresh_people(0.0))
+    door["people"] = bad
+    asyncio.run(tool.refresh_people(cr.PEOPLE_SEC + 1))
+    assert len(tool.people) == 3
+
+
+def test_two_private_answers_are_both_told_at_home(door, state):  # noqa: F811
+    from familiar_agent.loop import prefetch
+
+    door["replies"] = [{"text": "", "private": True, "done": True}]
+    whats = []
+    for i in range(2):
+        asked = NOW + timedelta(hours=i)
+        cr.remember(str(i), "用事", asked, name="くろべ")
+        [n] = asyncio.run(cr.settle(asked + timedelta(seconds=20)))
+        cr.forget([str(i)], asked)
+        whats.append(n["what"])
+    assert whats[0] != whats[1]
+    d = _decide(utterance=f"[{prefetch.KIND}] {prefetch.content(whats[:1])}", origin="機器")
+    assert d.text == cr.PRIVATE_SAY
+
+
+def test_a_lost_request_to_a_person_does_not_say_what_was_asked(door, state, monkeypatch):  # noqa: F811
+    async def unknown(_):
+        return None
+
+    monkeypatch.setattr(cr, "replies", unknown)
+    cr.remember("a", "ないしょの用事", NOW, name="くろべ")
+    [n] = asyncio.run(cr.settle(NOW + timedelta(seconds=20)))
+    assert n["what"] == "くろべに頼んだことが届かなかった"

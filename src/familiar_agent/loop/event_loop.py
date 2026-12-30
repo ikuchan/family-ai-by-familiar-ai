@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
+from ..core import cl_requests
 from ..core.device_place import DESTINATION_TOOL, Where, destination_order
 
 if TYPE_CHECKING:
@@ -4196,15 +4197,21 @@ class InformationProcessing:
         left = more.pop(device, None)
         if said or (left is not None and now - left[3] > device_owed.ANSWER_WITHIN):
             left = None  # 続きの話は済んだ。または、ずっと前の答えなので、いまの沈黙とは関係ない
-        if said and any(lk.action in _CL_ACTIONS for lk in self._req.lookups) and _has_more(text):
-            more[device] = (who, self._req.request_text, text, now)
+        asked = [lk for lk in self._req.lookups if lk.action in _CL_ACTIONS]
+        if said and asked and _has_more(text):
+            head = str(asked[-1].result or "").partition(cl_requests.ANSWER_HEAD)[0].strip()
+            helper = (
+                head if head and len(head) <= 20 else "cl"
+            )  # 答えた人（続きも同じ人に頼む・環-bs）
+            more[device] = (who, self._req.request_text, text, now, helper)
 
         def job() -> None:
             if left is not None:
-                person, request, answer, _ = left
+                person, request, answer, _, helper = left
+                helper = "cl " if helper == "cl" else helper
                 rest = (
-                    f"cl に頼んだ「{request[:100]}」の答え「{answer[:300]}」の続きを、"
-                    "cl に頼んで詳しく教えて"
+                    f"{helper}に頼んだ「{request[:100]}」の答え「{answer[:300]}」の続きを、"
+                    f"{helper}に頼んで詳しく教えて"
                 )
                 device_owed.owe(device, person, device_owed.MORE, rest, now)
             if item_id:
@@ -4230,7 +4237,7 @@ class InformationProcessing:
         return not (self._req_device() == device and self._device_speaker() is not None)
 
     async def tell_device_later(
-        self, device: str, text: str, person: str, *, request: str = ""
+        self, device: str, text: str, person: str, *, request: str = "", name: str = ""
     ) -> None:
         """端末から cl に頼んだこと（`request`）の、遅れて来た答えを、その端末へ送る（環-bj）。家では言わない。
 
@@ -4244,6 +4251,7 @@ class InformationProcessing:
                 request,
                 text,
                 clock.now_utc(),
+                name or "cl",
             )
         face = dict(writer_id=AGENT_SELF_ID, participants=[person] if person else [])
         await self._write_said(f"自分が答えた：{text}", "発話", face, aborted=True)
@@ -5506,6 +5514,7 @@ class InformationProcessing:
                 for p in getattr(getattr(agent, "_cl_tool", None), "people", ())
             ),
             spent_actions=frozenset(self._req.spent_actions),
+            other_lookups=sum(lk.action != "主LLM" for lk in self._req.lookups) > 1,
             search_arrived=_search_arrived(self._req),
             search_in_flight=_search_in_flight(self._req),
             tool_return=bool(returned & workspace.RETURN_WITHOUT_RECALL),
@@ -8728,6 +8737,9 @@ class InformationProcessing:
         # 「何も飛んでいない」と見て列の求めを取り出し、開いている求めに合流させていた（見回りに先回りの知らせが合流し、
         # 頭は見回りのまま耳だけが聞かないへ移った・出-eq・ふだんのログで 10 回）。版は投げてから書く（版の content は
         # 飛行中の一覧を含む）。投げられなかった場合（重複など）は完了が積まれ、次の取込で版が書かれる。
+        cl_tool = getattr(self._agent, "_cl_tool", None) if action in _CL_ACTIONS else None
+        if cl_tool is not None and tool_input.get("to"):
+            tool_input = cl_tool.named(tool_input)
         self._dispatch_lookup(action, tool_input, _query_label(action, tool_input), None)
         # 版も戻る前に列へ並べる。想起は走り出したときに版の列の末尾を待つので、並べるのが遅れると、いま書く版を
         # 除けずに拾う（出-bz-ろ）。

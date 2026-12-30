@@ -71,6 +71,8 @@ TOOL_DEF: "dict[str, Any]" = {
 }
 
 
+#: 相手を選んだのに名簿が消えていたとき（ほかの人へ替えない・決定 17）。
+NO_ROSTER = "だれに頼めるかをいま確かめられないので、頼めなかった。ほかの人に替えて頼まない"
 #: 名簿があるときだけ道具の説明に足す（名前と受け持ちはコードに書かず、口から読む）。
 PEOPLE_NOTE = (
     "\n名前を言われた人か、受け持ちに合う人が居れば、`to` にその人を書いて頼む。合う人が居なければ `to` を省く"
@@ -100,6 +102,15 @@ class AskClTool:
         self._poll_sec = poll_sec
         self.people: "tuple[dict[str, str], ...]" = ()  # 頼める人の名簿（口から読む・無ければ宛先なしで頼む）
         self._people_next = 0.0
+
+    def _known(self, to: str) -> "dict[str, str] | None":
+        """名簿のうち、宛先か名前が `to` の人。"""
+        return next((p for p in self.people if to and to in (p["to"], p["name"])), None)
+
+    def named(self, tool_input: "dict[str, Any]") -> "dict[str, Any]":
+        """宛先を人の名前に置き換えた入力（見出しに出るので、記号でなく名前にする）。"""
+        known = self._known(str(tool_input.get("to") or "").strip())
+        return {**tool_input, "to": known["name"]} if known is not None else tool_input
 
     async def refresh_people(self, now: float) -> None:
         """名簿を読み直す（1 時間に 1 回・読めなければ 1 分後）。変わらなければ同じ順で持ち、道具の説明を変えない。"""
@@ -167,8 +178,11 @@ class AskClTool:
             logger.info("cl：話し手が分からないので頼まない（%s）", chars(request))
             return NO_SPEAKER, False
         # 名簿の先頭は、ふだんの頼みを受ける人。その人を選んだときは、宛先なしと同じに待つ。
-        to = str(tool_input.get("to") or "").strip() if self.people else ""
-        known = next((p for p in self.people if to in (p["to"], p["name"])), None)
+        to = str(tool_input.get("to") or "").strip()
+        if to and not self.people:
+            logger.info("cl：名簿が無いので、選んだ相手に頼まない")
+            return NO_ROSTER, False
+        known = self._known(to)
         if known is not None:
             to = "" if known is self.people[0] else known["to"]
         name = known["name"] if known is not None and to else ""

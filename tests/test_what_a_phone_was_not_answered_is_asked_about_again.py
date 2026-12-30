@@ -499,3 +499,17 @@ def test_tomorrow_asked_just_before_midnight_says_when():
     x = {"text": "明日の天気は？", "at": night.isoformat(), "kind": owed.QUESTION}
     got = owed.asked_text(x, night + timedelta(minutes=30))
     assert got == "（きのうの午後11時50分に聞かれた）明日の天気は？"
+
+
+def test_the_rest_is_asked_of_the_person_who_answered(state, clock_now):  # noqa: F811
+    """続きは、答えた人に頼む（環-bs）。ほかの人は続きを持っていない。"""
+    ip, _, _ = _ip()
+
+    async def evening():
+        await ip.tell_device_later("phone", MORE, "papa-id", request="練習", name="みどり")
+        await _heard(ip, "手続きをどうぞ")
+        await _closed(ip, "沈黙")
+
+    asyncio.run(evening())
+    [x] = state[owed.STATE_KEY]
+    assert "みどりに頼んで詳しく教えて" in str(x) and "cl に" not in str(x)
