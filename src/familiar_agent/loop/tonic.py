@@ -466,7 +466,9 @@ class Tonic:
         self._cl_polled_at = now
         at = clock.now_utc()
         try:
-            notices = await cl_requests.settle(at)
+            notices = await cl_requests.settle(
+                at, getattr(getattr(self, "_agent", None), "backend", None)
+            )
         except Exception:  # noqa: BLE001
             logger.warning("cl：頼み中の返事を確かめられなかった", exc_info=True)
             self._cl_polled_at = now + cl_requests.RETRY_SEC

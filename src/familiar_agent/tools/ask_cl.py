@@ -150,7 +150,7 @@ class AskClTool:
                     )
                     if kept:  # その場で答えたので見張りから外す（外せなくても、見張りが 2 度目を知らせるだけ）
                         await asyncio.to_thread(cr.forget, [request_id], clock.now_utc())
-                    return f"cl の答え：{answer}", True
+                    return f"{cr.ANSWER_HEAD}{answer}", True
             if time.monotonic() - began >= self._wait_sec:
                 break
             await asyncio.sleep(self._poll_sec)

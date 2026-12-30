@@ -13,13 +13,16 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import threading
 from datetime import datetime, timedelta
+from typing import Any
 
 import aiohttp
 
 from ..store import clock
 from . import state_json
+from .aio import wait_within
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +35,8 @@ HTTP_TIMEOUT_SEC = 5.0
 KEEP = timedelta(hours=24)
 #: 覚えておく頼みの数（仮）。多ければ古いほうから外す。
 MAX_ITEMS = 10
-#: 頼みの文を覚える長さ（字）。知らせの文に添える。
-REQUEST_HEAD = 80
+#: 頼みの文を覚える長さ（字）。知らせの文に添え、長い答えを縮めるときにも渡す。
+REQUEST_HEAD = 400
 #: T の輪が返事を引く間（秒・2026-12-30 本人「毎秒見る」）。
 POLL_SEC = 1.0
 #: DB の読み書きに失敗した回のあと、次に引くまで（秒・仮）。毎秒くり返すと、警告でログが埋まる。
@@ -51,10 +54,34 @@ DEVICE_LOST = "頼まれたことが、cl に届かなかったみたいです�
 #: 頼んでからこれより短ければ「さっき」と言う（仮）。
 JUST_NOW = timedelta(hours=1)
 TELL_MAX = 300
+#: これより長い答えは縮めて言う（字・仮）。cl には 60 字くらいと頼んであるが、守られないことがある
+#: （出-fc・2026-12-30 本人「A：長ければ縮めて言う」）。
+LONG = 100
+#: 縮めた文の終わりに付ける。家族が続きを聞いたら、主LLM が cl に頼み直す。
+MORE = "続きがあります。"
+#: 縮めるのを待つ上限（秒・仮）。試しでは 1〜2 秒だった。過ぎたら、縮めずに届ける。
+SHORTEN_WAIT_SEC = 10.0
+#: 道具の返りの頭（その場の答え）。
+ANSWER_HEAD = "cl の答え："
+#: その場の答えに添える、主LLM への頼み（主LLM はどのみち言い直すので、別に縮めない）。
+SHORTEN_NOTE = (
+    f"（長いので、頼みにいちばん答えている所だけを 60 字くらいで言い、最後に「{MORE}」と添える。"
+    "家族が詳しく聞いている回なら、縮めずに言う）"
+)
+SHORTEN_PROMPT = """次の答えを、声で伝えるために縮めます。頼みにいちばん答えている所だけを抜き出し、話し言葉の 1 文か 2 文、合わせて 60 字くらいで書いてください。
+- 残りは、聞かれたらあとで話すので書かない。
+- 答えに書いてあることだけを書く。頼みごと、期限、すすめを、答えに無いのに足さない。
+- 日付、時刻、金額、数、「できなかった」「まだ」は、答えのとおりに写す。
+その文だけを返してください。
+
+頼み：{request}
+答え：{answer}"""
 TELL_WITHIN = timedelta(hours=12)
 _LOCK = threading.Lock()
 #: 前の回に口につながらなかったか（毎秒引くので、ログには変わり目だけ書く）。
 _away = False
+#: 縮めた文（頼みの id → 文）。行に書けなかったときや、知らせたあと外せなかったときに、縮め直して言い方が変わらないように持つ。
+_short: "dict[str, str]" = {}
 
 
 class Unreachable(Exception):
@@ -114,6 +141,35 @@ def answer_of(got: "list[dict]") -> "str | None":
     return None
 
 
+def wants_whole(request: str) -> bool:
+    """詳しく・続きを、と頼んでいるか（「手続き」「引き続き」「詳しくなくて」は数えない）。その答えは縮めない。"""
+    return re.search(r"(?:詳|くわ)し(?!くな)|詳細|(?<![手き])(?:続|つづ)き", request) is not None
+
+
+def note_for(result: str) -> str:
+    """その場で返った答えが長いとき、主LLM へ渡す文にだけ添える頼み（O に書く版には入れない）。"""
+    long = result.startswith(ANSWER_HEAD) and len(result) - len(ANSWER_HEAD) > LONG
+    return SHORTEN_NOTE if long else ""
+
+
+async def shorten(backend: Any, request: str, answer: str) -> str:
+    """長い答えを主LLM に縮めさせる。縮められなければ元の答え（届けるほうを取る）。"""
+    try:
+        got = await wait_within(
+            backend.complete(SHORTEN_PROMPT.format(request=request, answer=answer), 200),
+            SHORTEN_WAIT_SEC,
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("cl：長い答えを縮められなかったので、そのまま届ける", exc_info=True)
+        return answer
+    text = str(got or "").strip()
+    if not text or len(text) > LONG:
+        logger.info("cl：長い答えが短くならなかったので、そのまま届ける（%d 字）", len(answer))
+        return answer
+    logger.info("cl：長い答えを縮めた（%d 字 → %d 字）", len(answer), len(text))
+    return text if re.search(r"(?<!手)続きがあります。?$", text) else text + MORE
+
+
 # ── 頼み中の記録（agent_state） ──────────────────────────────────────
 
 
@@ -146,6 +202,7 @@ def remember(
         "at": now.isoformat(),
         "device": device,
         "person": person,
+        "whole": wants_whole(request),
     }
     with _LOCK:
         try:
@@ -218,16 +275,19 @@ def lost(request: str) -> str:
     return f"{LOST_AS}（頼み：{str(request)[:40]}）"[:TELL_MAX]
 
 
-async def settle(now: datetime) -> "list[dict]":
+async def settle(now: datetime, backend: Any = None) -> "list[dict]":
     """頼み中の返事を引き、知らせの文（`id`・`what`・頼んだ端末 `device` と人 `person`）を返す。外すのは、知らせ待ちに載せたあとに呼び手が `forget` で行う。
 
     終わりの形（コード規約「待ちの列の終わりの形」）：答えが来た→知らせる（閉じる）。口が知らない番号（404）→二度と答えが
-    来ないので「届かなかった」を知らせる（閉じる）。つながらない→外の障害なので、その回はもう引かず、次の回に回す。
+    来ないので「届かなかった」を知らせる（閉じる）。長い答えは `backend`（主LLM）で縮める。つながらない→外の障害なので、その回はもう引かず、次の回に回す。
     """
     global _away
     items = await asyncio.to_thread(pending, now)
     out: list[dict] = []
     down = False
+    shortened = False
+    for gone in set(_short) - {str(x["id"]) for x in items}:
+        del _short[gone]
     for x in items:
         at = _at(x)
         if at is not None and now - at < FRESH:
@@ -251,6 +311,13 @@ async def settle(now: datetime) -> "list[dict]":
             continue
         answer = answer_of(got)
         if answer is not None:
+            if backend is not None and not x.get("whole") and len(answer) > LONG:
+                if to["id"] not in _short:
+                    if shortened:  # 1 回に 1 件。残りは次の回に（ほかの答えを待たせない）
+                        continue
+                    shortened = True
+                    _short[to["id"]] = await shorten(backend, to["request"], answer)
+                answer = _short[to["id"]]
             if to["device"]:
                 await asyncio.to_thread(_hold, to["id"], answer[:TELL_MAX])
             out.append({**to, "what": told(x.get("request", ""), answer, when=when)})

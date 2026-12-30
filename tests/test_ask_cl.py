@@ -355,9 +355,9 @@ def _rounds(monkeypatch, seconds):
     went: list = []
     real = cr.settle
 
-    async def settle(now):
+    async def settle(now, backend=None):
         went.append(t_now[0])
-        return await real(now)
+        return await real(now, backend)
 
     monkeypatch.setattr(cr, "settle", settle)
     t, t_now = Tonic.__new__(Tonic), [0.0]

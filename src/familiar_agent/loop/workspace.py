@@ -25,7 +25,15 @@ from dataclasses import dataclass, field
 from dataclasses import replace as _replace
 from datetime import datetime
 
-from ..core import dates_from_now, fact_replace, final_version, measure, recall_kind, schedule_now
+from ..core import (
+    cl_requests,
+    dates_from_now,
+    fact_replace,
+    final_version,
+    measure,
+    recall_kind,
+    schedule_now,
+)
 from . import schedule_watch
 from ..core.completion_kind import NOT_OPENED, is_spent
 from ..io.oif import Cue, Recalled, View
@@ -386,7 +394,8 @@ def just_returned(req: Request, *, idx: "frozenset[int] | None" = None) -> str:
     lines = ["[いま道具から返った]"]
     for lk in sorted(req.lookups, key=lambda x: x.index):
         if lk.index in idx and lk.result is not None:
-            lines.append(f"- {lk.action}「{lk.query}」→ {str(lk.result)}")
+            note = cl_requests.note_for(str(lk.result)) if lk.action == "ask_cl" else ""
+            lines.append(f"- {lk.action}「{lk.query}」→ {str(lk.result)}{note}")
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
