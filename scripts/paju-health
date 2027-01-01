@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""パジュが止まっていないかを、外から 1 回読んで JSON 1 行で言う（環-bt・`設計方針_機器の見張り` §5）。
+
+    scripts/paju-health         {"ok": true}
+                                             {"ok": false, "what": "credit", "since": "2026-12-31T07:52:17+09:00", "who": ["anthropic_limit"]}
+    scripts/paju-health --count {"cut": 0, "timeout": 0, "blocked": 3}（前の 24 時間）
+
+`what`：credit＝`who` の担い手が残高切れか利用額の上限、down＝パジュが居ないか起動のたびに落ちる、stuck＝居るのにログが進まない。
+`anthropic` は考えて答えること、`gemini` は声、`jev` は判定を受け持つ。
+読めなければ何も出さず 1 で終わる。標準ライブラリだけで動き、パジュのコードを読み込まない（パジュが壊れていても動く）。
+読むだけで、止めも立て直しもしない。ログの行と家族の言葉は出さない。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable
+
+LOG_DIR = Path.home() / ".cache" / "familiar-ai"
+
+#: 居ないとき、ログがこれだけ進まなければ言う。入れ替えで 4〜5 分止まるので、それより長くする。
+GONE = timedelta(minutes=10)
+
+#: 居るとき、ログがこれだけ進まなければ固まったとみなす。カメラの行が無い静かな夜は、元気でも 819 秒あいた。
+STUCK = timedelta(minutes=20)
+
+#: 起動から 10 分もたずに落ちることが、これだけ続いたら言う（`run-gui.sh` も 10 分で落ち着いたとみなす）。
+CRASHES = 3
+SETTLED = timedelta(minutes=10)
+
+#: パジュが残高切れの印を置く鍵（`core/credit.KEY`）。起動し直しても残り、その担い手の呼び出しが通ると消える。
+KEY = "credit_alerts"
+
+#: 読むだけの役割でつなぐ。
+PSQL = (
+    "docker exec family-ai-by-familiar-ai-db-1 psql -U familiar_reader -d familiar_ai -At -v ON_ERROR_STOP=1 -c"
+).split()
+
+CUT = re.compile(r"event-loop .*により求めを打ち切る")
+CRASH = re.compile(r"^(\S+ \S+) 落ちた（終了コード \d+・動いた (\d+) 秒）。([\d.]+) 秒待って", re.M)
+TIMEOUT = re.compile(r"event-loop 終了: .*時間切れ=はい")
+
+
+def query(sql: str) -> str:
+    done = subprocess.run([*PSQL, sql], capture_output=True, text=True, timeout=5, check=True)
+    return done.stdout.strip()
+
+
+def up_for() -> "timedelta | None":
+    """家のパジュ（`…/.venv/bin/familiar --gui`）が動き始めてからの長さ（2 つ居れば新しいほう）。居なければ None。"""
+    ages = []
+    for path in Path("/proc").glob("[0-9]*/cmdline"):
+        try:
+            args = path.read_bytes().decode(errors="replace").split("\0")
+            if "--gui" in args and any(a.endswith("/familiar") for a in args):
+                # 名前（括弧の中）に空白が入りうるので、閉じ括弧のあとから数える。20 番目が始まりの刻み
+                ticks = int((path.parent / "stat").read_text().rpartition(")")[2].split()[19])
+                since_boot = float(Path("/proc/uptime").read_text().split()[0])
+                ages.append(timedelta(seconds=since_boot - ticks / os.sysconf("SC_CLK_TCK")))
+        except OSError:
+            continue  # 読む前に終わった
+    return min(ages, default=None)
+
+
+def log_files() -> "list[Path]":
+    return [LOG_DIR / "app.log", *(LOG_DIR / "logs").glob("app.*")]
+
+
+def last_log_at() -> datetime:
+    """パジュが最後にログを書いた時刻。別の `familiar` が `app.log` を移しても、書き続けている先を見る。"""
+    (LOG_DIR / "app.log").stat()  # 置き場が違えば、ここで読めなかったとする
+    newest = max(path.stat().st_mtime for path in log_files())
+    return datetime.fromtimestamp(newest).astimezone()
+
+
+def restart_lines() -> str:
+    path = LOG_DIR / "restart.log"
+    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+def crashing_since(now: datetime, up: "timedelta | None", restarts: str) -> "datetime | None":
+    """起動のたびに落ち続けているなら、その始まり。落ちたあとに始まったパジュが 10 分動いていれば、忘れる。"""
+    runs = [
+        (datetime.fromisoformat(at).astimezone(), timedelta(seconds=int(ran)), float(wait))
+        for at, ran, wait in CRASH.findall(restarts)
+    ]
+    if not runs or now - runs[-1][0] > timedelta(seconds=runs[-1][2]) + SETTLED:
+        return None
+    if up is not None and up >= SETTLED and now - up > runs[-1][0]:
+        return None
+    first = len(runs) - 1
+    while first > 0:
+        (before, _, wait), (at, ran, _) = runs[first - 1], runs[first]
+        # ふつうに止めたことは残らないので、時刻がつながらなければ別のときの話（60 秒は起動と片づけのゆとり）
+        if ran >= SETTLED or at - before > ran + timedelta(seconds=wait + 60):
+            break
+        first -= 1
+    return runs[first][0] if len(runs) - first >= CRASHES else None
+
+
+def judge(
+    *,
+    now: datetime,
+    last_log: datetime,
+    up: "timedelta | None",
+    restarts: str,
+    alerts: Callable[[], str],
+) -> "dict[str, object]":
+    """様子を 1 つに決める。止まっているときは DB を読まない（DB ごと落ちていても言えるように）。"""
+    crashing = crashing_since(now, up, restarts)
+    if crashing:
+        return _bad("down", crashing)
+    if now - last_log >= (GONE if up is None else STUCK):
+        return _bad("down" if up is None else "stuck", last_log)
+    marks = json.loads(alerts() or "{}")
+    if marks:
+        since = min(datetime.fromisoformat(at) for at in marks.values())
+        return {**_bad("credit", since), "who": sorted(marks)}
+    return {"ok": True}
+
+
+def _bad(what: str, since: datetime) -> "dict[str, object]":
+    return {"ok": False, "what": what, "since": since.astimezone().isoformat(timespec="seconds")}
+
+
+def count(now: datetime) -> "dict[str, int]":
+    """前の 24 時間の件数。blocked だけは、人が話しかけた会話に絞れる。"""
+    start = now - timedelta(days=1)
+    begin = f"{start:%Y-%m-%d %H:%M:%S}"
+    cut = timeout = 0
+    for path in log_files():
+        if path.stat().st_mtime < start.timestamp():
+            continue
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line[:1] == "2" and line[:19] >= begin:
+                    cut += bool(CUT.search(line))
+                    timeout += bool(TIMEOUT.search(line))
+    blocked = query(
+        "SELECT count(*) FROM arbiter_records WHERE at > now() - interval '24 hours'"
+        " AND path = '発話前の検査' AND origin = '発話' AND outcome <> '破っていない'"
+    )
+    return {"cut": cut, "timeout": timeout, "blocked": int(blocked)}
+
+
+def main(argv: "list[str]") -> int:
+    now = datetime.now().astimezone()
+    try:
+        if "--count" in argv:
+            said: "dict[str, object]" = {**count(now)}
+        else:
+            said = judge(
+                now=now,
+                last_log=last_log_at(),
+                up=up_for(),
+                restarts=restart_lines(),
+                alerts=lambda: query(
+                    f"SELECT value_json FROM agent_state WHERE state_key = '{KEY}'"
+                ),
+            )
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        print(f"読めなかった：{type(e).__name__}", file=sys.stderr)
+        return 1
+    print(json.dumps(said))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
