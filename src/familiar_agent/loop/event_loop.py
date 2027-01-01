@@ -5443,6 +5443,7 @@ class InformationProcessing:
                 filter_enabled(load_manifest(), tools=set(live_tool_names(agent)))
             ),
             reask_min=float(getattr(agent.config, "arbiter_reask_min", 0.5)),
+            common_min=float(getattr(agent.config, "arbiter_common_min", 0.80)),
             mood_quiet_min=float(getattr(agent.config, "arbiter_mood_quiet_min", 0.5)),
             me=self._me,  # Jev の問いで自分を書く名前（W と同じ・記-z）
             decider=decider,

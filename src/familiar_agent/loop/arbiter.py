@@ -35,6 +35,7 @@ from collections.abc import Awaitable, Callable
 from ..core.drive_autonomy import PATROL_AXES
 from ..core import cl_requests, measure
 from ..core.aio import wait_within
+from ..core.common_knowledge import is_common
 from ..core.utterance_meaning import ASK_BACK_MAX_CHARS
 from ..core.schedule_reach import schedule_days
 from ..core.skills import Skill, merged, skills_frame
@@ -877,6 +878,7 @@ class Arbiter:
         abilities: "Callable[[], str] | None" = None,
         mood_quiet_min: float = 0.5,
         reask_min: float = 0.5,
+        common_min: float = 0.80,
         me: "Callable[[], str] | None" = None,
         decider=None,
     ) -> None:
@@ -895,6 +897,8 @@ class Arbiter:
         self._mood_quiet_min = mood_quiet_min
         #: 聞き直しと見なすはいの確率の境目（`AgentConfig.arbiter_reask_min`・2026-12-21）。
         self._reask_min = reask_min
+        #: だれでも知っていて変わらないことと見なす確率の線（`AgentConfig.arbiter_common_min`・知-ch）。
+        self._common_min = common_min
         self._writer = writer
         self._timeout = timeout
         #: 確認の答え・聞き取りの確認の答えを使う確信度の下限。ほかの判定と同じ設定の `jev_confidence_min`（環-at）。
@@ -952,7 +956,7 @@ class Arbiter:
         pi = f"{inp.pi_ctx}\n\n" if path == "情動" and inp.pi_ctx else ""
         return (
             f"[いま起きたこと]\n{_JEV_LEAD[path]}\n{notes}\n"
-            f"[いま]\n{inp.now_ctx or '（分からない）'}\n\n"
+            f"[いま]\n{inp.now_ctx or '（分からない）'}{_calendar(inp)}\n\n"
             f"[いま誰が居るか]\n{inp.present_ctx or '（分からない）'}\n\n"
             f"{heading}\n{self_talk}{inp.utterance}\n\n"
             f"[いまの作業状態]\n{pi}{esteem}{inp.workspace_ctx or _NO_WORKSPACE}"
@@ -1420,6 +1424,16 @@ class Arbiter:
             # 並べていない意味（使えない道具）が返ってきたら使わない。首を回せないのに回す、などを防ぐ。
             # 迷ったときに 2 回目を聞く問いは外したので（出-db 段 A）、主LLM に考えて返させる。
             outcome = um.Outcome("reply_full", why=f"並べていない意味（{m}）")
+        # 声で聞かれた、だれでも知っていることか（知-ch）。問いだと分かっているので、返すか黙るかの判定にもかけない。
+        common = (
+            outcome.final == "search_deferred"
+            and not re_asked
+            and await is_common(self._jev, inp.utterance, self._common_min, inp.window_ctx)
+        )
+        if common:
+            outcome = um.Outcome(
+                "reply_light", why="だれでも知っていて変わらないこと→調べずに答える"
+            )
         final = outcome.final
         if reread:
             outcome = um.Outcome(final, outcome.name, f"{reread}・{outcome.why}")
@@ -1451,6 +1465,7 @@ class Arbiter:
                 started=started,
                 tell=not held,
                 misheard=misheard,
+                must_answer=common,
             )
             nameless = (
                 decision.branch == "action"
@@ -1525,11 +1540,14 @@ class Arbiter:
         started: float,
         tell: bool = True,
         misheard: bool = False,
+        must_answer: bool = False,
     ) -> Decision:
         """発話の最終の動作から `Decision` を組む（意味で決めた道と、聞き取りの確認ではいの道が通る・出-cm）。
 
         `tell` が偽なら、決まった動作の合図を鳴らさない（呼び手が後で鳴らす・知-bq）。`misheard` が真なら、名前で
         呼ばれたのに崩れて聞こえた言葉への聞き返しで、返すか黙るかの判定にかけない（崩れた言葉なので必ず黙る）。
+        `must_answer` が真なら、だれでも知っていることへの問いで、黙る判定（沈んで黙るも）にかけない。調べていたときと同じに、
+        必ず答える（知-ch・見直しの指摘）。
         """
         if final == "music_now":
             # いまの曲は機械が決まった形で答える（出-bf・本人の決定ア）。曲名を取り違えず、軽量LLM を待たない。
@@ -1605,6 +1623,7 @@ class Arbiter:
             and not inp.returned
             and not inp.typed
             and not misheard
+            and not must_answer
         )
         if tell:
             self._tell_decided(final)  # 軽量LLM が書く前に（出-bg）
@@ -1626,6 +1645,7 @@ class Arbiter:
                 and inp.origin == "発話"
                 and not inp.returned
                 and not misheard
+                and not must_answer
                 and not heard  # 見立てつきの聞き返しは、確認が「話したくない」に付き次の言葉で動作が走りうる
                 and bool(inp.mood_ctx)
                 and bool(inp.quiet_line)
@@ -2296,6 +2316,16 @@ _OVERCLAIM_QUESTION = (
 )
 
 
+def _calendar(inp: ArbiterInput) -> str:
+    """[いま] に足す暦の行（節気・次の祝日）。発話のときだけ。
+
+    季節の枠の、暦の行だけを渡す。晩に書いた近所の様子には、住んでいる所が分かる言葉が入りうる。
+    """
+    if inp.origin != "発話":
+        return ""
+    return "".join(f"\n{ln}" for ln in inp.season_env.splitlines() if ln.startswith("- 暦："))
+
+
 def _overclaim_state(
     arbiter: "Arbiter", inp: ArbiterInput, text: str, abilities: str
 ) -> "str | None":
@@ -2316,9 +2346,7 @@ def _overclaim_state(
             ensure_ascii=False,
         )
 
-    # 季節の枠は暦の行（祝日など）だけ。晩に書いた近所の様子には、住んでいる所が分かる言葉が入りうる。
-    calendar = [ln for ln in inp.season_env.splitlines() if ln.startswith("- 暦：")]
-    extra = "\n\n".join(x for x in (inp.timer_ctx, *calendar) if x)
+    extra = inp.timer_ctx  # 暦の行は、材料の [いま] に載っている（`_calendar`）
     # 改行は JSON で 2 字になるので、1 割の余りを見る。
     room = int((inp.jev_max_chars - len(build(extra))) * 0.9)
     material = arbiter._jev_state(replace(inp, jev_max_chars=room), "言いすぎ")

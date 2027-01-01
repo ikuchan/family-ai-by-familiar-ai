@@ -51,7 +51,8 @@ def test_an_utterance_is_recorded_with_what_jev_saw():
     jev = _jev({"meaning": _c("research"), "action_research": _c("search_deferred")})
     _decide(jev)
     (row,) = _rows()
-    state, questions = jev.ask.await_args.args
+    # 調停の問いは 1 回目。ネットで調べると決めたあとに、だれでも知っていることかも聞く（知-ch）。
+    state, questions = jev.ask.await_args_list[0].args
     assert row["state"] == state  # 渡したそのまま（W を含む）
     assert set(row["questions"]) == set(questions)
     assert row["utterance"] == "パジュ、明日の天気は？" and row["origin"] == "発話"
