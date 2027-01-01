@@ -53,7 +53,8 @@ def query(sql: str) -> str:
 
 
 def up_for() -> "timedelta | None":
-    """家のパジュ（`…/.venv/bin/familiar --gui`）が動き始めてからの長さ。居なければ None。"""
+    """家のパジュ（`…/.venv/bin/familiar --gui`）が動き始めてからの長さ（2 つ居れば新しいほう）。居なければ None。"""
+    ages = []
     for path in Path("/proc").glob("[0-9]*/cmdline"):
         try:
             args = path.read_bytes().decode(errors="replace").split("\0")
@@ -61,10 +62,10 @@ def up_for() -> "timedelta | None":
                 # 名前（括弧の中）に空白が入りうるので、閉じ括弧のあとから数える。20 番目が始まりの刻み
                 ticks = int((path.parent / "stat").read_text().rpartition(")")[2].split()[19])
                 since_boot = float(Path("/proc/uptime").read_text().split()[0])
-                return timedelta(seconds=since_boot - ticks / os.sysconf("SC_CLK_TCK"))
+                ages.append(timedelta(seconds=since_boot - ticks / os.sysconf("SC_CLK_TCK")))
         except OSError:
             continue  # 読む前に終わった
-    return None
+    return min(ages, default=None)
 
 
 def log_files() -> "list[Path]":
@@ -84,20 +85,20 @@ def restart_lines() -> str:
 
 
 def crashing_since(now: datetime, up: "timedelta | None", restarts: str) -> "datetime | None":
-    """起動のたびに落ち続けているなら、その始まり。いまのパジュが 10 分動いていれば、前のことは忘れる。"""
-    if up is not None and up >= SETTLED:
-        return None
+    """起動のたびに落ち続けているなら、その始まり。落ちたあとに始まったパジュが 10 分動いていれば、忘れる。"""
     runs = [
-        (datetime.fromisoformat(at).astimezone(), timedelta(seconds=int(ran) + 60), float(wait))
+        (datetime.fromisoformat(at).astimezone(), timedelta(seconds=int(ran)), float(wait))
         for at, ran, wait in CRASH.findall(restarts)
     ]
     if not runs or now - runs[-1][0] > timedelta(seconds=runs[-1][2]) + SETTLED:
+        return None
+    if up is not None and up >= SETTLED and now - up > runs[-1][0]:
         return None
     first = len(runs) - 1
     while first > 0:
         (before, _, wait), (at, ran, _) = runs[first - 1], runs[first]
         # ふつうに止めたことは残らないので、時刻がつながらなければ別のときの話（60 秒は起動と片づけのゆとり）
-        if ran >= SETTLED or at - before > ran + timedelta(seconds=wait):
+        if ran >= SETTLED or at - before > ran + timedelta(seconds=wait + 60):
             break
         first -= 1
     return runs[first][0] if len(runs) - first >= CRASHES else None

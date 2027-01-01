@@ -141,6 +141,16 @@ def test_a_fixed_paju_is_well_again_after_ten_minutes_however_long_the_wait_was(
     assert _judge("", restarts=log, up_min=10) == {"ok": True}
 
 
+def test_lasting_a_little_under_ten_minutes_each_time_is_still_dying():
+    log = "".join(_crash(NOW - timedelta(minutes=m), 570, 10) for m in (21, 11, 1))
+    assert _judge("", restarts=log)["what"] == "down"
+
+
+def test_another_old_paju_window_does_not_hide_the_crashes():
+    log = "".join(_crash(NOW - timedelta(minutes=m), 8, 10) for m in (3, 2, 1))
+    assert _judge("", restarts=log, up_min=30)["what"] == "down"
+
+
 def test_how_long_a_process_has_run_is_read_from_the_system(monkeypatch, tmp_path):
     fake = tmp_path / "familiar"
     fake.write_text("import time; time.sleep(30)", encoding="utf-8")
