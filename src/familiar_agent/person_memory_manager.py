@@ -229,6 +229,15 @@ class PersonMemoryManager:
         with self._lock:
             return [pid for pid, p in self._present.items() if not p.anonymous]
 
+    def recognized_ids(self) -> list[str]:
+        """`get_present_ids()` のうち、顔・声・手入力で分かった人（写真の見立てだけの人を除く・環-bw）。"""
+        with self._lock:
+            return [
+                pid
+                for pid, p in self._present.items()
+                if not p.anonymous and p.source != self.GUESS_SOURCE
+            ]
+
     def present_keys(self) -> list[str]:
         """顔ぶれ表の鍵を全部（**名前の分からない顔ぶれの札も含む**）。
 

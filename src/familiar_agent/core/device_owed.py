@@ -30,8 +30,8 @@ STATE_KEY = "device_owed"
 LAST_KEY = "device_owed_last"
 QUESTION = "問い"
 MORE = "続き"
-#: 覚えておく長さ（cl の遅れた答えと同じ・2026-12-28 本人）。
-KEEP = cl_requests.KEEP
+#: 覚えておく長さ（2026-12-28 本人。cl の答えを 3 日待つようにしたあとも、聞かれたことは 24 時間のまま）。
+KEEP = timedelta(hours=24)
 #: 確かめたあと、次の言葉をその答えとして読む長さ（仮）。
 ANSWER_WITHIN = timedelta(minutes=10)
 #: T の輪が見る間（秒・仮）。アプリは開いているあいだだけつながるので、cl の答えを引く間（30 秒）より短くする。

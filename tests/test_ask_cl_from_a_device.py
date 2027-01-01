@@ -57,7 +57,7 @@ def test_a_device_request_may_ask_cl():
 
 def test_a_late_answer_goes_to_the_device_and_not_home(cl, state, monkeypatch):  # noqa: F811
     out = _asked(cl, monkeypatch, "phone")
-    assert "そばに居る家族" not in out and "端末" in out
+    assert "頼んだ人" not in out and "端末" in out
     home, told = _poll(monkeypatch, ready=True)
     assert home == []
     [call] = told.await_args_list
@@ -83,7 +83,7 @@ def test_a_lost_request_is_told_to_the_device_too(cl, state, monkeypatch):  # no
 def test_a_home_request_is_still_told_at_home(cl, state, monkeypatch):  # noqa: F811
     """**反証の側**：家で声で頼んだときは、いまどおり家で知らせる（2026-12-18 本人）。"""
     out = _asked(cl, monkeypatch, "")
-    assert "そばに居る家族" in out
+    assert "頼んだ人に知らせる" in out
     home, told = _poll(monkeypatch, ready=True)
     assert len(home) == 1 and told.await_count == 0
 

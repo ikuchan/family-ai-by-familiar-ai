@@ -36,6 +36,7 @@ from . import (
     stopwatch_watch,
     timer_watch,
 )
+from .asker_notice import AskerNotices
 from .rest import run_rest_pass
 from ..core.music_state import playing as music_playing
 from ..core import credit
@@ -361,6 +362,19 @@ class Tonic:
             if said is not None:
                 told.add(name)  # 黙っていて dif が止めた（None）ときは、明けたら伝える
 
+    def _may_notify(self) -> bool:
+        """自分から知らせを話してよいか（音楽が鳴っていず、黙っていず、寝ていない）。確かめられなければ控える。"""
+        sm = getattr(self._agent, "paju_state", None)
+        try:
+            if music_playing(self._agent):
+                return False
+            return sm is None or not (sm.silenced_outside() or sm.is_sleeping())
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "知らせ：黙っているか寝ているかを確かめられないので控える", exc_info=True
+            )
+            return False
+
     async def _maybe_tell_prefetched(self) -> None:
         """先回りして調べておいたことを、そばに人が居れば知らせる（記-ag 段 3・`設計方針_先回りして調べておく`）。
 
@@ -374,16 +388,7 @@ class Tonic:
         if not self._someone_here():
             return
         self._prefetch_checked_at = now
-        sm = getattr(self._agent, "paju_state", None)
-        try:
-            if music_playing(self._agent):
-                return  # 音楽のあいだは話さない（知らせ待ちに残す）
-            if sm is not None and (sm.silenced_outside() or sm.is_sleeping()):
-                return
-        except Exception:  # noqa: BLE001
-            logger.warning(
-                "先回りの知らせ：黙っているか寝ているかを確かめられないので控える", exc_info=True
-            )
+        if not self._may_notify():
             return
         try:
             told_at = clock.now_utc()  # 古さの判定と言い方の書き換えで、同じ時計を読む
@@ -467,10 +472,10 @@ class Tonic:
             logger.exception("cl：頼みの返事を引く回に失敗した（次の回にまた）")
 
     async def _maybe_poll_cl(self, now: float) -> None:
-        """cl に頼んで答えの来ていない頼みの返事を引き、来たら先回りの知らせ待ちに載せる（環-bj・`設計方針_clに頼む`）。
+        """cl に頼んで答えの来ていない頼みの返事を引き、頼んだ人へ伝える（環-bj・環-bw・`設計方針_clに頼む`）。
 
-        `cl_requests.POLL_SEC` に 1 回。知らせるのは先回りの知らせ（記-ag）の配り方のまま（居れば知らせ、居なければ来たときに、
-        古くなれば捨てる・2026-12-18 本人「だれか居れば伝える」）。端末からの頼みは、その端末へ返す。cl が居なければ次の回にまた引く。
+        `cl_requests.POLL_SEC` に 1 回。家で頼んだことは、頼んだ人だと分かったときに伝える（`loop/asker_notice`）。頼んだ人の
+        id が無い行（作り変える前の行）は、先回りの知らせ待ちに載せる。端末からの頼みは、その端末へ返す。cl が居なければ次の回にまた引く。
         """
         last = getattr(self, "_cl_polled_at", None)
         if last is not None and now - last < cl_requests.POLL_SEC:
@@ -488,7 +493,18 @@ class Tonic:
         sent: set[str] = self.__dict__.setdefault("_cl_sent", set())  # 端末へ送った頼み
         gone: list[str] = []
         told: list[str] = []
+        if getattr(self, "_agent", None) is not None:  # 殻だけの器（試験）でも落ちない
+            if getattr(self, "_asker", None) is None:
+                self._asker = AskerNotices(self._agent, self._ip, self._dif, self._may_notify)
+            # 知らせが無くても、だれが居たかを見ておく
+            await self._asker.round(notices, now, at)
         for n in notices:
+            if n["person"] and not n["device"]:
+                continue
+            if n["kind"] == "progress":
+                # 端末へは答えだけを送る（受け取る側は、遅れて届いた最初の 1 通を答えとして扱う）。頼んだ人の分からない
+                # 古い行でも、答えだけを伝える（載せると行が外れ、答えが来ない）。
+                continue
             if n["device"]:
                 # 端末からの頼みは、その端末へ返す。つながるまで頼み中のまま残し、家では言わない（2026-12-28 本人）。
                 # 送るのは 1 度だけ（頼み中から外せないと、同じ答えを毎回読み上げる）。

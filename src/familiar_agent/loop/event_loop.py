@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ..backends.types import TurnResult
+    from .asker_notice import Notice
 
 from ..poses import asked_pose, nearest_pose, only_turn
 from ..scene import extract_entities, read_photo
@@ -454,6 +455,8 @@ class Trigger:
     decision: "Decision | None" = None
     # 確かめて掛けたタイマーとアラームが鳴ったか、音楽の知らせ（知-n、知-q、知-aa）。配信ゲートを通り抜ける。
     passes_gate: bool = False
+    #: 伝わったかを知らせ返す相手（頼んだ人への答え・環-bw）。無ければ言いっぱなし。
+    notice: "Notice | None" = None
     # `会話入力` だけが使う。呼び手がここで返事を待っている。
     future: "asyncio.Future[str] | None" = None
     # `会話入力` だけが使う。声（`voice`）かキーボード（`keyboard`）か端末（`device`）か（出-as 段 2・端-b 段 1-ろ）。
@@ -550,6 +553,8 @@ def _waits_for_reply(said: str) -> bool:
 #: 端末の名前の無い言葉を、機体の窓が切れたあとでも前の会話の続きとして受けるのは、切れてから何秒までか（仮・2026-12-12）。
 #: 端末は返事の声を鳴らし終えてから会話を数えるので、声の長さと作る間だけ機体より遅れる。
 DEVICE_LATE_SEC = 30.0
+#: 名前を呼んでから、その返事とみて書き手に 1 行渡す長さ（秒・仮・環-bw）。
+AFTER_CALL_SEC = 300.0
 #: 窓の会話が静かになってから、反応（返事・返事なし・途切れ）を結ぶまでの秒（仮・記-al 段 1・2026-12-13）。端末の続きを
 #: 同じ会話として受ける猶予（`DEVICE_LATE_SEC`）より長くし、猶予の終わり際に届いた続きを返事として結べるようにする。
 SETTLE_QUIET_SEC = 60.0
@@ -815,7 +820,9 @@ class InformationProcessing:
         head = final_version.head(start, end)
         body = final_version.body(
             trigger_kind=req.trigger_kind or "発話",
-            asked=req.request_text,
+            asked=req.request_text
+            if outcome == "発話" or req.trigger_kind != "機器"
+            else cl_requests.noted(req.request_text),
             added=[t for _, t in req.added],
             outcome="打ち切り" if aborted else outcome,
             answer=text,
@@ -3299,6 +3306,8 @@ class InformationProcessing:
         self._pending_named = False
         self._req.device = str(getattr(self, "_pending_device", "")) if kind == "発話" else ""
         self._req.closed_told = False
+        self._req.notice = None
+        self._req.after_call = self._after_call() if kind == "発話" and not self._req.device else ""
         self._req.credit_told = False
         self._pending_device = ""
         # 端末の求めの話者は求めが持つ（家の顔ぶれにも明示の話者にも書かない・端-b 段 1-ろ-3・b3）。
@@ -3387,7 +3396,7 @@ class InformationProcessing:
         #
         # 情動と機器はパジュ自身のことなので `__self__` でよい。3つの入口で違うのはここと、
         # 起点の種別・文面・`utterance` である。
-        obs_id = await self._write_origin(kind, text)
+        obs_id = await self._write_origin(kind, cl_requests.noted(text) if kind == "機器" else text)
         self._req.request_id = obs_id
         self._notify_request_state(True)
         # このターンを起こした記録を控え、前のターンとつなぐ。控えないと、問いだけが
@@ -3636,7 +3645,10 @@ class InformationProcessing:
         1 回を数えず、次までの間隔を延ばさない（2026-12-25・本人の決定）。
         """
         agent, req = self._agent, self._req
-        if req.trigger_kind == "情動" or self._delivery_block_reason():
+        if req.trigger_kind == "情動" or req.notice is not None or self._delivery_block_reason():
+            # 遅れた答えを伝える求め（環-bw）は、あとでやり直すので謝らない
+            if req.notice is not None:
+                req.notice.refused()
             logger.info("event-loop 答えを待っている人が居ないので、説明せずに閉じる")
             # 途中のひとことが声になっていれば、話しかけた回として数える。閉じると消えるので先に読む
             unsaid = (
@@ -3745,6 +3757,9 @@ class InformationProcessing:
         self._close_open_lookups([lk for lk in req.lookups if lk.in_flight], state=_intents.ABORTED)
         self._drop_work()
         memories = decision.memories if decision is not None else []
+        if req.notice is not None:  # 遅れた答えを伝える求め（環-bw）は、あとでやり直すので謝らない
+            await self._finish("", memories, "沈黙", gen=gen, timed_out=True)
+            return ""
         # 声にならない求め（話しかけない情動・聞く相手が居ない）なら、書かせず検査もしない（`_speak` が独り言にする）。
         quiet = self._never_speaks() or bool(self._delivery_block_reason())
         text = "" if quiet else await self._write_timeout_answer(drafts)
@@ -4301,6 +4316,31 @@ class InformationProcessing:
         face = dict(writer_id=AGENT_SELF_ID, participants=[person] if person else [])
         await self._write_said(f"自分が答えた：{text}", "発話", face, aborted=True)
 
+    def note_called(self, people: "dict[str, str]") -> None:
+        """「◯◯あての知らせがあるよ」と呼んだ相手（id → 名前）を控える（環-bw）。"""
+        self._called_for = (people, time.monotonic())
+
+    def note_told(self, person: str) -> None:
+        """中身を伝えた人を、呼んだ相手の控えから外す。"""
+        people, at = self.__dict__.get("_called_for") or ({}, 0.0)
+        self._called_for = ({k: v for k, v in people.items() if k != person}, at)
+
+    def _after_call(self) -> str:
+        """名前を呼んだ少しあとの言葉なら、書き手に渡す 1 行（環-bw）。"""
+        people, at = self.__dict__.get("_called_for") or ({}, 0.0)
+        if not people or time.monotonic() - at > AFTER_CALL_SEC:
+            return ""
+        names = list(people.values())
+        if (
+            self._agent.home_speaker_known()
+        ):  # 声で分かっている人を先に見る（呼んだ人が映っていても）
+            speaker = people.get(self._agent._pmm.current_speaker_id)
+            return cl_requests.after_call(
+                [speaker] if speaker else names, bool(speaker), not speaker
+            )
+        here = [name for pid, name in people.items() if self._agent.is_here(pid)]
+        return cl_requests.after_call(here or names, bool(here))
+
     def _notify_request_state(self, open_: bool) -> None:
         listener = getattr(self, "_on_request_state", None)  # 殻だけの器（テスト）でも落ちない
         if listener is None:
@@ -4688,7 +4728,9 @@ class InformationProcessing:
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
 
-    def push_device(self, kind: str, content: str, *, passes_gate: bool = False) -> None:
+    def push_device(
+        self, kind: str, content: str, *, passes_gate: bool = False, notice: "Notice | None" = None
+    ) -> None:
         """機器の出来事（タイマー、アラーム、音楽の知らせ、先回りして調べておいたこと）を待ち行列へ積む（DIF の `device` 経由。I は時計を見ない）。
 
         `passes_gate` は、配信ゲート（在席の確かめ）を通り抜けるもの（タイマー〔知-n〕とアラーム〔知-q〕は確かめて掛けた
@@ -4700,6 +4742,7 @@ class InformationProcessing:
                 query=kind,
                 result=content,
                 passes_gate=passes_gate,
+                notice=notice,
             )
         )
 
@@ -4857,6 +4900,10 @@ class InformationProcessing:
                     await self._on_timed_out(trigger)
                     continue
                 # 会話入力は `push_utterance` が届いた時刻で門に通してある（出-au 段 1-2）。
+                if trigger is not None and trigger.notice and not trigger.notice.still():
+                    # 待つあいだに伝える相手が居なくなったか、黙るよう頼まれた。控えに残すと、ほかの人に話してしまう（環-bw）
+                    trigger.notice.told(None)
+                    continue
                 if (
                     trigger is not None
                     and trigger.kind != "会話入力"
@@ -4911,6 +4958,7 @@ class InformationProcessing:
                         trigger.query,
                         trigger.result,
                         passes_gate=getattr(trigger, "passes_gate", False),
+                        notice=trigger.notice,
                     )
                 else:
                     logger.debug("event-loop 駆動体が情動を受領（%s）", trigger.query)
@@ -5255,13 +5303,16 @@ class InformationProcessing:
                 )
         await self._iterate()
 
-    async def _begin_device(self, kind: str, content: str, *, passes_gate: bool = False) -> None:
+    async def _begin_device(
+        self, kind: str, content: str, *, passes_gate: bool = False, notice: "Notice | None" = None
+    ) -> None:
         """機器の出来事（タイマー、アラーム、音楽の知らせ、先回りして調べておいたこと）で新しい連鎖を始める。取込＝来た事実を O に書き、鎖の起点にする。
 
         `passes_gate` は配信ゲートを通り抜ける印（確かめて掛けたタイマーとアラーム、音楽の知らせ。知-n、知-q、知-aa）。
         """
         await self._begin_request(kind="機器", text=f"[{kind}] {content}")
         self._req.passes_gate = bool(passes_gate)
+        self._req.notice = notice
         await self._iterate()
 
     async def close(self) -> None:
@@ -5576,6 +5627,7 @@ class InformationProcessing:
             # 家族の言葉の回だけ、気分の数字と家のふだんの幅（沈んで黙るか・記-al 決定 139）。
             mood_ctx=_mood_ctx() if self._req.trigger_kind == "発話" else "",
             quiet_line=_quiet_line() if self._req.trigger_kind == "発話" else "",
+            after_call=self._req.after_call,
             hold_now=_hold_now() if self._req.trigger_kind == "発話" else "",
             extra_actions=self._extra_actions(exclude=returned),
             helpers=tuple(
@@ -6274,6 +6326,11 @@ class InformationProcessing:
         if asked_gen != getattr(self, "_request_generation", 0):
             logger.info("event-loop 同じ話かを確かめるあいだに打ち切られたので、話しかけない")
             return "", "沈黙"
+        if self._req.notice is not None and not self._req.notice.still():
+            # 考えているあいだに、伝える相手が居なくなった（環-bw）。ほかの家族に話さず、持ち続ける
+            self._req.notice.told(None)
+            self._req.notice = None
+            return "", "沈黙"
         # **頼まれたことへの返事は窓を見ない**（出-bj・2026-10-11・本人の決定イ）。窓で独り言にしていたが、7.5 秒話し・
         # 書き起こし 2.58 秒・調停 1.5 秒で 10 秒を超え、受けた入力への返事を独り言にした。窓は開け直さない（延ばすのは
         # 開いているときだけ）。
@@ -6292,15 +6349,24 @@ class InformationProcessing:
         # 自分から話しかけた声かは、声の前に読む。声のあいだに次の求めが始まると `_req` が書き換わる（出-ee・見直しの指摘）。
         # 録音の声（時間切れの一言）は話しかけに数えない。
         talked = self._talking() and not device and not recording
+        notice = self._req.notice
         asking = (
             self._req.request_id
         )  # 同じ理由で、どの求めの声かも声の前に読む（聞き返しの見立てを消すか・出-eg）
         # `recording`＝録音済みの声で言う（時間切れの一言・環-aw 第 1 段 項目 8）。門と電子音と状態図は声と同じに通す。
         if not await self._say_aloud(
-            text, careful=self._careful_voice(branch), recording=recording, hear=hear
+            text,
+            careful=self._careful_voice(branch),
+            recording=recording,
+            hear=hear,
+            must_sound=notice is not None,
         ):
-            logger.warning("event-loop 録音 %s を鳴らせなかったので、黙って閉じる", recording)
+            logger.warning("event-loop 声（録音 %s）を鳴らせなかったので、黙って閉じる", recording)
             return text, "沈黙"
+        if notice is not None:  # 声のあいだに止められても、聞いた答えを言い直さない（環-bw）
+            notice.told(True)
+            if self._req.notice is notice:
+                self._req.notice = None
         self._note_suggestion_offered(text)
         # 聞き返したあと、ほかの求めで話したら、次の「はい」はそれへの答え。見立ては預からない（12/05 会話の③）。
         await self._paju().drop_heard_outside(asking)
@@ -8070,6 +8136,7 @@ class InformationProcessing:
         gain: "float | None" = None,
         recording: "str | None" = None,
         hear: bool = False,
+        must_sound: bool = False,
     ) -> bool:
         """声を出す口（本応答・つなぎ・確認の問い）。**`dif.speak` を呼ぶのはここだけ**。
 
@@ -8078,6 +8145,7 @@ class InformationProcessing:
 
         `recording` を渡すと、声を作らずに録音済みの声 `sounds/<recording>.wav` を鳴らす（時間切れの一言・項目 8）。
         返りは、録音を鳴らせなかったときと、黙っていて dif が止めたときに偽（声はいままでどおり、出せなくても真）。
+        `must_sound` なら、声が出なかったときも偽（遅れた答えは、聞こえなければやり直す・環-bw）。
 
         求めが開いているあいだ（頭が考えている・言っている）の声は、黙っていても通す印（`through_silence`）を付けて渡す。
         黙っていて入口を通る求め（タイマーを掛ける・鳴る、本人の「話していい」）の返事だからである。閉じたあとの声
@@ -8118,7 +8186,7 @@ class InformationProcessing:
                     careful=careful,
                     through_silence=through,
                 )
-                played = out is not None
+                played = bool(out) if must_sound else out is not None
             held = out is None
             voiced = played
         finally:
@@ -8913,11 +8981,12 @@ class InformationProcessing:
             # 声になった返事だけを、窓の会話に足す（環-ar 段 A）。声にしなかった文は相手に届いていない。人の言葉への
             # 返事と、パジュから話しかけた言葉だけで、タイマーなどの知らせは会話の行にしない（確認の問いは
             # `_ask_confirm_aloud` が足す）。先回りの知らせは、聞いた人が答えやすいので会話の行にする（記-ag 段 3）。
-            # 返事を求める声（自分から話しかけた声・先回りの知らせ）は、返事が無ければ失敗と感じる（記-al 段 1）。
+            # 返事を求める声（自分から話しかけた声・先回りの知らせ）は、返事が無ければ失敗と感じる（記-al 段 1）。名前だけを
+            # 呼んだ声（環-bw）は、聞いた人あてではないことが多いので、反応を読む行にしない（満足にも失敗にも数えない）。
             talk = self._window_talk() if self._in_window() else None
-            turn = Turn(
-                paju=True, obs_id="", text=text, asks=talking or prefetched, talking=talking
-            )
+            if not cl_requests.call_say(self._req.request_text):
+                asks = talking or prefetched
+                turn = Turn(paju=True, obs_id="", text=text, asks=asks, talking=talking)
             self._talk_line(self._me(self._current_speaker_name()), text, turn=turn)
         answer_id = await self._write_said(
             f"自分が答えた：{text}", "発話", self._agent._observation_perspective(), aborted=aborted
@@ -8977,7 +9046,12 @@ class InformationProcessing:
         答えの記録と窓の会話に足す（`_record_said`）。話し終えたら `looking_resumed` で頭は返りを待っているへ戻り、耳は
         聞いたまま、合間に届いた反応を受ける（段 2・`_react_in_gap`）。端末の求めと、声にできない求めでは言わない。
         """
-        if self._req_device() or self._never_speaks() or self._delivery_block_reason():
+        if (
+            self._req_device()
+            or self._never_speaks()
+            or self._req.notice is not None  # 遅れた答えは、最後の声だけで伝えたと数える（環-bw）
+            or self._delivery_block_reason()
+        ):
             # 端末の求め（端末は最初の say を答えとして受ける）と、声にできない求めでは、途中のひとことは言わない。
             return
         gen = self._request_generation
@@ -9066,6 +9140,10 @@ class InformationProcessing:
             # 頭は考えている/書き留めている（環-aw 決定カ）。打ち切られた求めの後始末は、次の求めの子を動かさない。
             await self._to_state("note_began")
         spoken = outcome == "発話"
+        if not aborted and self._req.notice is not None:
+            self._req.notice.told(False)  # 声になったときは `_speak` が知らせてある
+            self._req.notice = None
+            text, outcome = "", "沈黙"  # 頼んだ人あての中身を、言いたかったこととして残さない
         # **話そうとして止められた発話は「〇〇に言いたかったこと」**（出-as 段 7・§2.6）。相手の面に立て、
         # 根づきを 2 にする——情動が発火して相手が映ったとき、想起で上がってくるように。相手が分からなければ
         # パジュ自身の面に「誰かに」。声にしなかっただけの独り言（結末「沈黙」）はいままでどおり。
@@ -9149,6 +9227,8 @@ class InformationProcessing:
             self._spawn_final(pending_final, exchange_id)
         try:
             origin = self._req.utterance or self._req.cue
+            if not spoken and self._req.trigger_kind == "機器":
+                origin = cl_requests.noted(origin)
             arousal = await agent._turn_arousal(origin, text)
             agent._spawn_background_task(
                 agent._run_post_response_pipeline(

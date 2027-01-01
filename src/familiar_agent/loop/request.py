@@ -29,8 +29,11 @@ import time
 import uuid
 from datetime import datetime
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from dataclasses import dataclass, field
+
+if TYPE_CHECKING:
+    from .asker_notice import Notice
 
 
 @dataclass
@@ -97,6 +100,10 @@ class Request:
     began_at: "datetime | None" = None
     # 確かめて掛けたタイマーとアラームが鳴った求めと、音楽の知らせの求め（知-n、知-q、知-aa）。配信ゲートを通り抜ける。
     passes_gate: bool = False
+    #: 伝わったかを知らせ返す相手（頼んだ人への答え・環-bw）。閉じるときに 1 度だけ知らせる。
+    notice: "Notice | None" = None
+    #: 名前だけ呼んだあとの言葉に添える 1 行（中身を作らせない・環-bw）。
+    after_call: str = ""
     # **決める反復**（軽量LLM が司る反復）を数える。上限に達した反復は recall を渡さない。
     # 主LLM の返りを受けた時点で 0 へ戻すので、**この数は求めの長さを表さない**（環-h ⑤）。
     # 長さを表すのは考えた回数（`_thinking_round`）のほうである。

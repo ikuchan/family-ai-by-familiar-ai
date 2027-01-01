@@ -209,7 +209,7 @@ flowchart TD
   C -->|1| UI
   CORE -->|1| AIF
   CORE -->|10| BOOT
-  CORE -->|15| C
+  CORE -->|16| C
   CORE -->|28| DIF
   CORE -->|22| GMD
   CORE -->|41| O
@@ -251,7 +251,7 @@ flowchart TD
   TIF -->|1| AIF
   TIF -->|1| BOOT
   TIF -->|1| C
-  TIF -->|14| CORE
+  TIF -->|15| CORE
   TIF -->|2| DIF
   TIF -->|7| GMD
   TIF -->|2| O

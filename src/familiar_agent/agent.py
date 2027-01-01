@@ -844,6 +844,17 @@ class EmbodiedAgent:
                 return True
         return False
 
+    def is_here(self, person_id: str) -> bool:
+        """その人だと、顔か声で分かっているか（環-bw）。声で話した人は、話者の持ち時間（60 秒）のあいだは居るとみる。
+        写真の見立ては人違いがあるので数えない。"""
+        if person_id in self._pmm.recognized_ids():
+            return True
+        return self._pmm.current_speaker_id == person_id and self.home_speaker_known()
+
+    def someone_known(self) -> bool:
+        """居る人のうち、だれか 1 人でも名前が分かっているか（環-bw）。"""
+        return bool(self._pmm.recognized_ids()) or self.home_speaker_known()
+
     def _speaker_name_if_known(self) -> str:
         """分かっているときだけ話者の名前（`/speaker` の明示・端末の求めは端末で押した話者）。話者ゲート・タイマーの `speaker`。"""
         device = _device_speaker(self)
@@ -892,10 +903,10 @@ class EmbodiedAgent:
             logger.warning("見えの変化を記憶に書けなかった：%s", pose)
 
     def _asking_device(self) -> "tuple[str, str]":
-        """いまの求めの端末と、そこで押した人の id（家の求めなら空）。cl の遅れた答えを返す先（環-bj）。"""
+        """いまの求めの端末（家は空）と、頼んだ人の id（分からなければ空）。cl の遅れた答えを返す先（環-bj・環-bw）。"""
         speaker = _device_speaker(self)
         if speaker is None:
-            return "", ""
+            return "", (self._pmm.current_speaker_id or "") if self.home_speaker_known() else ""
         return self._info_processing._req_device(), speaker[0] or ""
 
     def _observation_perspective(self) -> dict:

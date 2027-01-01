@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from ..loop.asker_notice import Notice
     from ..loop.paju_state import PajuState
 
 logger = logging.getLogger(__name__)
@@ -600,14 +601,16 @@ class DIF:
 
     # ── 機器の出来事（外 → I） ─────────────────────────────────────────────
 
-    def device(self, kind: str, content: str, *, passes_gate: bool = False) -> None:
+    def device(
+        self, kind: str, content: str, *, passes_gate: bool = False, notice: "Notice | None" = None
+    ) -> None:
         """機器が出した出来事（タイマー、アラーム、音楽の知らせ、先回りして調べておいたこと）を I の待ち行列へ入れる。
 
         外から I へ入る出来事なので DIF の担当である（T が渡すのは、見張るのが T の
         常駐の仕事だからにすぎない）。
         """
         logger.debug("DIF device → %s／%s", kind, content[:_TRAIL_CHARS])
-        self._ip.push_device(kind, content, passes_gate=passes_gate)
+        self._ip.push_device(kind, content, passes_gate=passes_gate, notice=notice)
 
     def record(self, kind: str, content: str) -> None:
         """機器の出来事を、求めを立てずに記憶へ記録だけする（出-as §2.7・人の出入り）。"""

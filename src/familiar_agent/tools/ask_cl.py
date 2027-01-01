@@ -5,7 +5,7 @@
 入れる（主LLM に書かせると「パパが言ってた」で通る）。話し手が分からなければ送らない（決定 6）。
 
 送ったら、答えを `wait_sec` まで待つ。来れば、その文が道具の返り（主LLM が言う）。来なければ頼み中として覚え、T の輪が
-あとで引いて、先回りの知らせ待ちに載せる（`core/cl_requests.settle`）。あとで知らせると言ってよいのは、覚えた回だけ
+あとで引いて、頼んだ人だと分かったときに伝える（`core/cl_requests.settle`・環-bw）。あとで知らせると言ってよいのは、覚えた回だけ
 （返りに `WATCH_MARK` を書く・約束の見張りが見る）。
 """
 
@@ -56,6 +56,7 @@ TOOL_DEF: "dict[str, Any]" = {
         "ふつうの調べもの（search_deferred）や家の予定・記録の道具で足りるときは使わない。"
         "頼んだ人は機械が添える（書かない）。答えが 20 秒ほどで来ればそのまま返る。来なければ、"
         "覚えた印のある返りのときだけ「あとで知らせる」と言ってよい。"
+        "頼んだことについて相手から聞き返しが来て（「期限はいつ？」など）、家族が答えたら、聞き返しとその答えを書いて、もう一度この道具で頼む。"
         "答えは要点だけで来る。家族が詳しく聞きたがったら、前の頼みと答えを書き添えて「詳しく」と cl に頼み直す（cl が前の頼みを覚えているとは限らない）。"
     ),
     "input_schema": {
@@ -97,7 +98,7 @@ class AskClTool:
     ) -> None:
         self._speaker = speaker
         self._judge = judge  # 判定の相手（メールを送る頼みかを聞く）。必ず渡す（渡し忘れで守りが抜けないように・見直しの指摘）
-        self._device = device  # いまの求めの端末と人の id（家は空）。遅れた答えを返す先
+        self._device = device  # いまの求めの端末（家は空）と人の id。遅れた答えを返す先
         self._wait_sec = wait_sec
         self._poll_sec = poll_sec
         self.people: "tuple[dict[str, str], ...]" = ()  # 頼める人の名簿（口から読む・無ければ宛先なしで頼む）
@@ -163,6 +164,13 @@ class AskClTool:
             }
         ]
 
+    @staticmethod
+    def _to_whom(device: str) -> str:
+        """答えが遅れて来たときに、だれへどう伝わるか（主LLM への言い方）。"""
+        if device:
+            return "この端末のアプリに送る（開いているときに届く）"
+        return "頼んだ人に知らせる"
+
     async def call(self, tool_input: "dict[str, Any]") -> "tuple[str, bool]":
         """（返りの文, 頼めたか）。"""
         request = str(tool_input.get("request") or "").strip()
@@ -210,6 +218,7 @@ class AskClTool:
             device=device,
             person=person,
             name=name,
+            who=who,
         )
         wait_sec = min(self._wait_sec, WAIT_NAMED_SEC) if to else self._wait_sec
         if device:  # 続きを頼み直せたので、返せていない「続き」を消す
@@ -234,6 +243,15 @@ class AskClTool:
                     if answer == cr.PRIVATE:
                         return f"{name or 'cl'}に{cr.PRIVATE_TOLD}", True
                     return f"{name or 'cl'}{'' if name else ' '}{cr.ANSWER_HEAD}{answer}", True
+                count, text = cr.progress_of(got)
+                if kept and text:  # 途中の知らせが来たら、答えを待たずにそれを伝える（環-bw）
+                    logger.info("cl：途中の知らせが来た（%s）", chars(text))
+                    await asyncio.to_thread(cr.heard_progress, request_id, count)
+                    return (
+                        f"{WATCH_MARK}{name or 'cl'}からの途中の知らせ（答えはまだ）：{text}。"
+                        f"これを短く伝える。答えが来たら、{self._to_whom(device)}",
+                        True,
+                    )
             if time.monotonic() - began >= wait_sec:
                 break
             await asyncio.sleep(self._poll_sec)
@@ -248,11 +266,7 @@ class AskClTool:
                 "cl に頼んだが、答えはまだ来ていない。覚えられなかったので、あとで知らせられない",
                 True,
             )
-        to_whom = (
-            "この端末のアプリに送る（開いているときに届く）"
-            if device
-            else "そばに居る家族に知らせる"
-        )
+        to_whom = self._to_whom(device)
         if to:
             say = f"「{name or 'その人'}に聞いてみるね」と言う"
             return f"{WATCH_MARK}{name or 'その人'}に頼んだ。{say}。答えが来たら、{to_whom}", True

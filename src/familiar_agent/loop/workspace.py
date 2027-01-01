@@ -226,6 +226,8 @@ def compose(
             "考えかけていた返事（まだ声にしていない。言い足されたことを踏まえて書き直す）：\n"
             f"「{req.draft}」"
         )
+    if getattr(req, "after_call", ""):
+        added = req.after_call + ("\n\n" + added if added else "")
     heard = ""
     if req.heard_while_silent:
         # 黙っていたあいだに届いたもの（情-h）。想起を経ず、この枠で確実に全部（字数上限つき）。

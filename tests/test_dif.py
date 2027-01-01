@@ -167,7 +167,9 @@ def test_a_device_event_reaches_the_loop():
     """タイマーなど機器の出来事は QD＝DIF の担当である。"""
     ip = MagicMock()
     _dif(ip=ip).device("タイマー", "パスタの時間", passes_gate=True)
-    ip.push_device.assert_called_once_with("タイマー", "パスタの時間", passes_gate=True)
+    ip.push_device.assert_called_once_with(
+        "タイマー", "パスタの時間", passes_gate=True, notice=None
+    )
 
 
 def test_the_tonic_no_longer_pushes_into_the_loop_itself():

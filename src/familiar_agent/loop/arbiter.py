@@ -582,6 +582,8 @@ class ArbiterInput:
     #: 気分の数字と家のふだんの幅（`core/inner_state.mood_words`・記-al 決定 139）。家族の言葉の回だけ入れる。空なら
     #: 沈んで黙るかを聞かない。
     mood_ctx: str = ""
+    #: 頼んだ人の名前を呼んだ直後の言葉に添える 1 行（環-bw）。軽い返事の決まりに足す。空なら足さない。
+    after_call: str = ""
     #: 沈んで黙るかの基準：晩ごとに測る掌握の下側 5％点（`UsualRange.quiet_dom`・記-al 決定 158）を「掌握 0.44」の形で。
     #: 家族の言葉の回だけ入れる。空なら沈んで黙るかを聞かない。
     quiet_line: str = ""
@@ -1147,6 +1149,9 @@ class Arbiter:
         if notices and all(cl_requests.PRIVATE_TOLD in n for n in notices):
             logger.info("調停（機器）：声で言わない人の答えなので、決まった一文を言う（環-bs）")
             return Decision(branch="light", text=cl_requests.PRIVATE_SAY)
+        if call := cl_requests.call_say(inp.utterance):
+            logger.info("調停（機器）：頼んだ人の名前だけを呼ぶ（環-bw）")
+            return Decision(branch="light", text=call)
         texts = await _writer_call(self, inp, {"decided": "軽く知らせる"}, ["text"])
         text = str((texts or {}).get("text", "")).strip()
         decision = Decision(branch="light", text=text) if text else None
@@ -1390,7 +1395,8 @@ class Arbiter:
         re_asked = reask_p >= self._reask_min
         if re_asked:
             logger.info("調停（発話）：聞き直し はい %.2f（境目 %.2f）", reask_p, self._reask_min)
-            if m == "answerable" and "research" in offered:
+            # 名前を呼んだ直後の「なんの知らせ？」は、前の答えの聞き直しではない（環-bw）
+            if m == "answerable" and "research" in offered and not inp.after_call:
                 reread = "・".join(
                     p for p in (reread, "聞き直しなので調べ直す（answerable→research）") if p
                 )
@@ -1437,6 +1443,15 @@ class Arbiter:
             outcome = um.Outcome(
                 "reply_light", why="だれでも知っていて変わらないこと→調べずに答える"
             )
+        if (
+            inp.after_call
+            and outcome.final == "ask_back"
+            and not misheard
+            and um.guess_action(meaning, um.cl_as_full(got.get(f"action_{m}")))
+            in ("", "reply_light", "reply_full")
+        ):
+            # 「なに？」「パパだよ」は、呼んだことへの返事。聞き返さない（環-bw）。頼みの見立てがある言葉は、いつもどおり確かめる。
+            outcome = um.Outcome("reply_light", why="名前を呼んだ直後なので聞き返さない")
         final = outcome.final
         if reread:
             outcome = um.Outcome(final, outcome.name, f"{reread}・{outcome.why}")
@@ -1746,6 +1761,8 @@ class Arbiter:
                 decided = f"{_ASK_GUESS_WORDS}。見立て（確かではない）：{guess}"
             if happened:
                 decided = f"{decided}。{happened}"
+            if inp.after_call and final == "reply_light":
+                decided = f"{decided}。{inp.after_call.rstrip('。')}"
             if no_promise and final in _NO_PROMISE_FINALS:
                 decided = f"{decided}。{_NO_PROMISE}"
             write = _writer_call(
@@ -1801,6 +1818,7 @@ class Arbiter:
                 and no_promise
                 and final in _NO_PROMISE_FINALS
                 and not inp.search_in_flight
+                and not (inp.after_call and any(a in text for a in cl_requests.CALL_ANSWERS))
                 and any(
                     await asyncio.gather(_promises(self, inp, text), _overclaims(self, inp, text))
                 )
