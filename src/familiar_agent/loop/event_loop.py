@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
     from ..backends.types import TurnResult
 
-from ..poses import nearest_pose
+from ..poses import asked_pose, nearest_pose, only_turn
 from ..scene import extract_entities, read_photo
 from ..store import clock
 from .arbiter import BEFORE_WINDOW_HEADING, Arbiter, ArbiterInput, Decision as ArbiterDecision
@@ -53,7 +53,14 @@ from ..core import (
     unsaid,
 )
 from ..core.aio import spawn_outside, wait_within
-from ..core.completion_kind import NOT_OPENED, REPLACED_BY_REACTION, not_run
+from ..core.completion_kind import (
+    NOT_OPENED,
+    NOT_TURNED,
+    REPLACED_BY_REACTION,
+    TURN_ONLY,
+    TURNED,
+    not_run,
+)
 from ..core.drive_autonomy import PATROL_AXES, TALKING_AXES
 from ..core.football_watch import WATCH_MARK
 from ..core.reaction_cue import TIMEOUT_RECORDING, TIMEOUT_WORDS
@@ -250,6 +257,8 @@ _NEVER_HELD_KINDS = ("会話入力",)
 #: 目と首。`look` は首を向けたあとその場で 1 枚撮るので、帰りは `see` と同じ扱い
 #: （誰が出したかを控え、出した側が判断し、写真と見た印を残す・2026-09-16）。
 _CAMERA_ACTIONS = ("see", "look")
+#: カメラの返りのうち、道具が働いたと言えるもの（その先に場所が無くて向かなかったときも、道具は壊れていない）。
+_CAMERA_DID = ("見えたもの", TURNED, NOT_TURNED)
 #: 合間の反応へのひとことを軽量LLM に書かせる文（環-bd 段 2）。
 GAP_REPLY_PROMPT = """\
 家族に聞かれたこと：{asked}
@@ -1181,6 +1190,7 @@ class InformationProcessing:
         image_path: str | None,
         prefix: str,
         gen: int,
+        people_too: bool = False,
     ) -> None:
         """VLM の意味づけが返ったら、即席の印（YOLO）を**新しい版で差し替える**（背景）。
 
@@ -1188,16 +1198,23 @@ class InformationProcessing:
         `turn_records` の `見た` の id も新へ差し替えるので、`open_ids` は新を浮かせ、
         `_seen_image` も新から画像を引く。求めがもう別の世代なら O の差し替えだけ行う
         （並びは次の求めのものになっている）。VLM が空・失敗なら何もしない（即席の文が残る）。
+        `people_too` は、写っている人の見立ても顔ぶれへ入れる（「右向いて」の帰り・知-m）。
         """
         agent = self._agent
         try:
-            entities = await extract_entities(text, agent._scene_backend, image_b64=image_b64)
+            if people_too:
+                labels, people = await read_photo(
+                    image_b64, agent._scene_backend, family_md=_family_and_people(agent)
+                )
+                await self._apply_seen_people(people)
+            else:
+                entities = await extract_entities(text, agent._scene_backend, image_b64=image_b64)
+                labels = [str(d.get("label", "")).strip() for d in entities if d.get("label")]
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001
             logger.exception("event-loop 見たものの意味づけに失敗: %s", e)
             return
-        labels = [str(d.get("label", "")).strip() for d in entities if d.get("label")]
         if not labels:
             logger.info("event-loop 見たが、意味づけは何も返さなかった（即席の印を残す）")
             return
@@ -2353,8 +2370,17 @@ class InformationProcessing:
         if action in ("see", "look"):
             # 飛行中の数は減らさない。`recall` と同じく取込が1件につき1つ減らす。
             out = await self._run_camera(action, tool_input)
+            # 頼まれたのに、向けも撮れもしなかった（知-m）。失敗と伝えないと、書き手が「向いた」と言う。見回りは黙って次へ。
+            failed = self._req.trigger_kind == "発話" and not any(w in out for w in _CAMERA_DID)
             self._triggers.put_nowait(
-                Trigger(kind="完了", query=query, result=out, intent_id=intent_id, index=index)
+                Trigger(
+                    kind="完了",
+                    query=query,
+                    result=out,
+                    intent_id=intent_id,
+                    index=index,
+                    failed=failed,
+                )
             )
             return
         if (
@@ -2678,9 +2704,16 @@ class InformationProcessing:
             raise
         except Exception as e:  # noqa: BLE001
             logger.exception("event-loop %s の実行に失敗: %s", action, e)
-            return f"（{action} を実行できなかった：{e}）"
+            return "カメラが使えなかった"
+        # 「右向いて」だけの頼みは、向いたことをすぐ返す（知-m）。
+        turn_only = (
+            action == "look"
+            and self._req.see_by == "調停"
+            and not self._req.added
+            and only_turn(getattr(self._agent, "_poses", None) or [], self._req.utterance or "")
+        )
         if action not in _CAMERA_ACTIONS or not image_b64:
-            return str(text)
+            return f"{text}{TURN_ONLY}" if turn_only and TURNED in str(text) else str(text)
         # 写真の場所は撮った直後に、待ちを挟まずに読む。調べものは並んで走るので、下の定点の名前を
         # 待つあいだに次の `see`・`look` が撮ると、場所が次の写真に書き換わる（出-es 第 6 段）。
         image_path = getattr(self._dif.camera(), "last_capture_path", None)
@@ -2692,7 +2725,7 @@ class InformationProcessing:
         # ほぼ全部だった。まずローカルの人検出（YOLO・COCO 80 種・数十ミリ秒）で即席の印を
         # 書いて完了を積み、主LLM は画像そのものを見て話す（`_seen_image`）。VLM は背景で
         # 投げ、返ったら印を差し替える（`_refine_seen_mark`）——記憶の文はそちらの細かさで残る。
-        if self._req.see_by == "調停":
+        if self._req.see_by == "調停" and not turn_only:  # 向くだけなら、下の裏で読む道
             return await self._read_photo_into_state(
                 str(text), image_b64=image_b64, image_path=image_path, prefix=prefix
             )
@@ -2721,10 +2754,13 @@ class InformationProcessing:
                     image_path=image_path,
                     prefix=prefix,
                     gen=self._request_generation,
+                    people_too=turn_only,
                 )
             )
             self._background_tasks.add(task)
             task.add_done_callback(self._background_tasks.discard)
+        if turn_only:
+            return f"{text}{TURN_ONLY}"
         return f"{prefix}{text} 見えたもの：" + "、".join(labels)
 
     async def _read_photo_into_state(
@@ -2854,7 +2890,11 @@ class InformationProcessing:
                 from ..tools.memory import subject_line
 
                 seen = subject_line("観察", self._me())
-                result_text = f"（見えたものは、作業状態の『{seen}』の行にある）"
+                if self._req.trigger_kind != "発話" or "見えたもの" in (result_text or ""):
+                    result_text = f"（見えたものは、作業状態の『{seen}』の行にある）"
+                # 頼まれて向けない・撮れないなら、返りの文のまま伝える（知-m）。言い足しがあれば、向くだけの頼みではない。
+                elif self._req.added:
+                    result_text = (result_text or "").replace(TURN_ONLY, "")
             if lk is not None:
                 lk.result = result_text
                 lk.failed = bool(getattr(c, "failed", False))
@@ -6310,7 +6350,7 @@ class InformationProcessing:
         """
         tool_input = _tool_input_of(decision)
         if decision.action == "look":
-            tool_input = self._fill_look_target(tool_input)
+            tool_input = self._fill_look_target(tool_input, said=utterance)
         if decision.action in _CAMERA_ACTIONS:
             self._req.see_by = "調停"
         self._start_lookup(utterance, tool_input, action=decision.action)
@@ -8167,11 +8207,19 @@ class InformationProcessing:
         parts = [f"{p} 未" if s is None else f"{p} {int(s // 60)} 分" for p, s in order]
         return "\n見ていない順：" + "・".join(parts)
 
-    def _fill_look_target(self, tool_input: dict) -> dict:
+    def _fill_look_target(self, tool_input: dict, *, said: str = "") -> dict:
         """情動が起点で調停が `look` の行き先を書かなかったら、最も長く見ていない定点を機械で入れる。
 
-        人に頼まれた `look`（起点が発話）は LLM が読んだ行き先をそのまま使う。
+        人に頼まれた `look`（起点が発話）は、言葉に定点の名前があればそこへ、無ければ LLM が読んだ行き先をそのまま使う（知-m）。
         """
+        if (
+            getattr(self._req, "trigger_kind", "") == "発話"
+            and not self._req.added  # 言い足しで行き先が変わりうる
+            and not any(lk.action == "look" for lk in self._req.lookups)  # 2 回目は別の所へ行ける
+        ):
+            named = asked_pose(getattr(self._agent, "_poses", None) or [], said)
+            if named:
+                return {"pose": named}
         if tool_input.get("pose") or tool_input.get("direction"):
             return tool_input
         if getattr(self._req, "trigger_kind", "") != "情動":

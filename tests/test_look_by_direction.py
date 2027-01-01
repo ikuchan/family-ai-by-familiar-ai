@@ -55,7 +55,7 @@ def test_look_accepts_a_direction_and_reports_where_it_went():
 def test_look_says_when_nothing_is_further_that_way():
     cam = _cam((0.491, 0.485))
     text, _ = asyncio.run(cam.call("look", {"direction": "左"}))
-    assert "左" in text and "知っている" in text and "テレビ" in text
+    assert "動かさなかった" in text and "これより左に" in text and "テレビ" not in text
     cam.move_to.assert_not_awaited()
 
 

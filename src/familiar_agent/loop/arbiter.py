@@ -1165,7 +1165,7 @@ class Arbiter:
         （いままでの判定）。
         """
         from ..backends.jev import choice
-        from ..core.completion_kind import is_research, kind_of
+        from ..core.completion_kind import NOT_TURNED, is_research, kind_of
         from ..core.football_watch import WATCH_MARK
         from ..core.jev_judges import _ask
 
@@ -1231,7 +1231,8 @@ class Arbiter:
             inp,
             final,
             tool=action,
-            happened=_what_happened(kind, action, failed, result),
+            # 向けなかったときは、道具は壊れていないが、頼まれたことはできていない（知-m）。
+            happened=_what_happened(kind, action, failed or NOT_TURNED in (result or ""), result),
             # 試合を覚えたときだけ「終わったら知らせる」は本当にやること（知-by 段 2・道具が印を書く）。
             no_promise=is_research(action) and WATCH_MARK not in (result or ""),
         )

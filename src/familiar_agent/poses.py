@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -164,3 +165,40 @@ def pose_toward(
     if not ahead:
         return None
     return min(ahead, key=lambda p: _distance(p, Pose("", pan, tilt)))
+
+
+#: 行き先のすぐ後に続く言い方（「窓のほうを」「右に」）。
+_TOWARD = "(?:の?ほう|の方)?(?:を|に|へ|も)?"
+#: 向きを言う「右」「下」など（「下さい」「上着」の字は数えない）。
+_DIRECTION_WORD = re.compile("[右左上下](?:の|を|に|へ|側|も|や|と|向|見)")
+
+
+def asked_pose(poses: list[Pose], said: str) -> str:
+    """人が「◯◯のほう向いて（見て）」と名指した定点の名前。はっきり 1 つのときだけ返し、ほかは空（知-m）。
+
+    「窓のほう向いて」に書き手が「左」と書き、隣の定点で止まった（2027-01-01 実機 22:33）。「窓の隣」「窓の右」「窓じゃなくて」
+    のように名前が目印でしかないときは、名前だけでは決められないので、書き手の読みに任せる。
+    """
+    names = [p.name for p in poses if p.name and p.name in said]
+    if len(names) != 1 or _DIRECTION_WORD.search(said.replace(names[0], "")):
+        return ""
+    return (
+        names[0]
+        if re.search(re.escape(names[0]) + _TOWARD + "(?:向[いけ]|見)て(?!な[いかくけ])", said)
+        else ""
+    )
+
+
+def only_turn(poses: list[Pose], said: str) -> bool:
+    """首を向けるだけの頼みか（「パジュ、右向いて」）。ほかの言葉が少しでも付いていれば偽（知-m）。
+
+    行き先と「向いて」だけでできているかを見る。問いの言葉を並べて除く形では、「右向いて、鍵を探して」が漏れる。
+    """
+    places = "|".join(re.escape(w) for w in (*DIRECTIONS, *(p.name for p in poses if p.name)))
+    return bool(
+        re.fullmatch(
+            "(?:[ァ-ヶー]{2,6}(?:さん|ちゃん|くん)?[、。,\\s]*)?(?:もっと|ちょっと|もう少し)?"
+            f"(?:{places}){_TOWARD}向[いけ]て(?:みて|ください|下さい|くれる|もらえる|ほしい)?[ねよ]?[。！？!?\\s]*",
+            said.strip(),
+        )
+    )

@@ -142,7 +142,8 @@ def test_a_broken_camera_degrades_like_recall():
     asyncio.run(ip._run_lookup("see", {}, "目の前を見る", None))
     _c = _drain(ip)[0]
     result, kind = _c.result, _c.kind
-    assert "camera offline" in result and kind == "完了"
+    # 例外の文はログだけに残す。返りは書き手に渡るので、読み上げられないようにする（知-m・2027-01-01）。
+    assert "カメラが使えなかった" in result and "offline" not in result and kind == "完了"
 
 
 def test_the_vlm_failing_does_not_lose_the_observation():

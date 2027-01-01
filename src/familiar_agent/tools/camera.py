@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 import cv2
 from onvif import ONVIFCamera
 
+from ..core.completion_kind import NOT_TURNED, TURNED
 from ..poses import DIRECTIONS, Pose, pose_toward
 from ..setup import _onvif_wsdl_dir
 
@@ -116,6 +117,10 @@ def _mask_source(source) -> str:
 
 def _where(at: "tuple[float, float] | None") -> str:
     return "不明" if at is None else f"({at[0]:.3f}, {at[1]:.3f})"
+
+
+#: 首を動かす頼みをカメラが受け付けなかったとき（`move_to` の返りが Camera move… で始まる）の返り。
+_NECK_REFUSED = "首を動かせなかった（カメラが受け付けない）。"
 
 
 class CameraTool:
@@ -743,21 +748,23 @@ class CameraTool:
                     return "いまどこを向いているか分からないので、右や左では動けない。", None
                 pose = pose_toward(self._poses, here, direction)
                 if pose is None:
-                    known = "・".join(p.name for p in self._poses)
+                    # 場所の名前を並べると、返事が「いま見えるのは窓やテレビ」と言った（2027-01-01 の試し）。
                     return (
-                        f"{direction}にはこれ以上知っている場所がない（知っているのは：{known}）。",
+                        f"{NOT_TURNED}。これより{direction}に、知っている場所が無い。",
                         None,
                     )
-                await self.move_to(pose.pan, pose.tilt)
-                return await self._turned(f"{direction}の{pose.name}のほうを向いた。")
+                if (await self.move_to(pose.pan, pose.tilt)).startswith("Camera move"):
+                    return _NECK_REFUSED, None
+                return await self._turned(f"{direction}の{pose.name}{TURNED}。")
             name = str(tool_input.get("pose", ""))
             pose = next((p for p in self._poses if p.name == name), None)
             if pose is None:
                 # 知らない場所へ動かすと、どの定点でもない向きで止まる（振動中ゲートに落ちて
                 # 在席も「普通」も更新されなくなる）。動かさずに、知らないことを伝える。
                 return f"「{name}」がどこか分からない。", None
-            await self.move_to(pose.pan, pose.tilt)
-            return await self._turned(f"{pose.name}のほうを向いた。")
+            if (await self.move_to(pose.pan, pose.tilt)).startswith("Camera move"):
+                return _NECK_REFUSED, None
+            return await self._turned(f"{pose.name}{TURNED}。")
         return f"Unknown tool: {tool_name}", None
 
     async def _turned(self, text: str) -> tuple[str, str | None]:
@@ -770,5 +777,7 @@ class CameraTool:
             b64, _path = await self.capture()
         except Exception as e:  # noqa: BLE001
             logger.warning("向いた先を撮れなかった: %s", e)
-            return text, None
-        return text, (b64 or None)
+            b64 = None
+        if not b64:
+            return f"{text}写真は撮れなかった。", None
+        return text, b64
