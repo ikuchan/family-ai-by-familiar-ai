@@ -75,6 +75,7 @@ class LocalSttEngine:
         self._buffer = bytearray()  # 512 サンプルに切り出す前の余り
         self._segment = bytearray()  # いま溜めている発話
         self._speaking = False
+        self._writing = 0  # 書き起こし中の区間の数（前の区間が済む前に次が始まりうる・出-ff）
         self._segment_limit = int(cfg.max_segment_sec * _RATE) * _BYTES_PER_SAMPLE
         # 短い区間を持ち越すためのしきい値。**諦める時機は時刻で測る**（VAD は境目しか
         # 返さないので、無音のフレーム数は数えられない）。
@@ -107,6 +108,7 @@ class LocalSttEngine:
         self._speaking = False
         self._held_since = None
         self._started_at = None
+        self._heard("")
 
     async def send_audio(self, pcm16le: bytes) -> None:
         """`RealtimeSttClient` と同じ名前の口（セッション側の分岐を減らす）。"""
@@ -151,7 +153,10 @@ class LocalSttEngine:
             await self._commit(force=True)
 
     def _begin_speech(self) -> None:
+        from ..voice_guard import get_shared_voice_guard
+
         self._speaking = True
+        get_shared_voice_guard().hearing_began()
         now = time.monotonic()
         if not self._held:
             # 持ち越しに続けて話したなら、最初の断片の話し始めのまま（ひと続きの言葉・出-bb）
@@ -173,6 +178,15 @@ class LocalSttEngine:
                 self.on_speech_start()
             except Exception:  # noqa: BLE001
                 logger.debug("STT: 発話の始まりを知らせられなかった")
+
+    def _heard(self, text: str) -> None:
+        """聞き終えたことを、声の見張りへ知らせる（出-ff）。文が空なら、言葉は無かった。短い区間を持ち越すあいだは知らせず
+        （まだ話の途中とみる）、ほかに話している・持ち越している・書き起こし中の声があれば、話しているままにする。"""
+        from ..voice_guard import get_shared_voice_guard
+
+        get_shared_voice_guard().hearing_ended(
+            words=bool(text), next_voice=self._speaking or bool(self._held) or self._writing > 0
+        )
 
     def _held_from_own_voice(self, now: float) -> bool:
         """持ち越した断片が、聞かずに鳴らしたパジュの声の最中に始まり、いまはもう話し終えたあとか（出-ev）。"""
@@ -225,11 +239,15 @@ class LocalSttEngine:
         started_at, self._started_at = self._started_at, None
         embedding = asyncio.create_task(self._voice_of(audio)) if identify else None
         self._last_measures: "tuple[float | None, float | None]" = (None, None)
+        self._writing += 1
         try:
             text = await asyncio.to_thread(self._transcribe, audio)
         except Exception as e:  # noqa: BLE001
             logger.exception("STT: 書き起こしに失敗した: %s", e)
             text = ""
+        finally:
+            self._writing -= 1
+        self._heard(text)
         voice = await embedding if embedding is not None else None
         no_speech, logprob = getattr(self, "_last_measures", (None, None))
         queue = self.on_committed

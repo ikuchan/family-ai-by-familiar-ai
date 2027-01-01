@@ -1203,6 +1203,9 @@ class DriveConfig:
     voice_safety_nudge: float = field(
         default_factory=lambda: _float_env("DRIVE_VOICE_SAFETY_NUDGE", 0.10)
     )
+    # 家族の声がやんでから、BOND が発火して話しかけるまで待つ秒数（出-ff・2027-01-01・本人の決定 A）。声ひとつごとに BOND が
+    # 上がるので、発火の線を越えるのはいつも話の最中だった。値の根拠は根拠台帳。
+    talk_pause_sec: float = 30.0
     # 声で名前だけを聞いたときに BOND へ足す量（出-ch 段 3・2026-10-16・本人の決定サ）。返事はしないが、呼ばれたことで
     # 情動は動かす。居るか・声が当たるか・値は見ない。漏れ聞こえた声（`voice_bond_nudge`）と同じ量から始める〔仮〕。
     voice_name_bond_nudge: float = field(

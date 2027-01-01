@@ -1371,3 +1371,24 @@ async def judge_gold(client, *, text: str, recent: str, candidates: "list[str]")
                 probs[i] = float(got["noul"])
     ranked = sorted((i for i, p in probs.items() if p >= GOLD_MIN), key=lambda i: -probs[i])
     return ranked[:GOLD_MAX]
+
+
+#: 前に話しかけたのと同じ用件か（出-fg・2027-01-01 に試したまま）。線は、同じ話の最小 0.39 と、前置きだけが同じ別の話の最大
+#: 0.02 のあいだ（jev-1.16.0・根拠台帳 §88）。
+_SAME_TALK = noul(
+    "ロボットが家族に自分から話しかけようとしている。[これから言う言葉] の用件は、[前にもう話しかけた言葉] のどれかの用件と"
+    "同じか。言い方や順番が違っても、何について話したいのかが同じなら、はい。用件が書かれておらず、話してよいかを尋ねるだけなら、"
+    "はい。『お話ししてもいいですか』のような前置きが同じだけで、話したい中身が別なら、いいえ"
+)
+SAME_TALK_MIN = 0.3
+
+
+async def judge_same_talk(client, *, text: str, said: "list[str]") -> bool:
+    """これから話しかける言葉が、前に話しかけたのと同じ用件か（出-fg）。聞けなければ、はい（急がないので黙る側へ倒す）。"""
+    if not said:
+        return False
+    lines = "\n".join(f"- 「{line}」" for line in said)
+    state = f"[前にもう話しかけた言葉]\n{lines}\n\n[これから言う言葉]\n「{text}」"
+    p = _noul_of(await _ask(client, state, {"same": _SAME_TALK}), "same")
+    logger.info("Jev 判定 前に話しかけたのと同じ用件か %s（境目 %.2f）", p, SAME_TALK_MIN)
+    return p is None or p >= SAME_TALK_MIN

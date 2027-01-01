@@ -4446,8 +4446,13 @@ class InformationProcessing:
         道具が無くても載せる。両方あるときは空行でつなぐ（どちらを誘うかは書く側が決める）。
 
         `[前の手応え]`（記-al 段 3）：前に自分から話しかけた声に返事があったか。
+
+        `[自分からもう話しかけた言葉]`（出-fg）：同じ話でまた話しかけない。
         """
+        from ..core import self_talk
+
         frames = (
+            self_talk.frame(self._said_lately()),
             self._feedback_frame(),
             self._music_suggestion_frame(),
             self._game_frame(),
@@ -4494,8 +4499,8 @@ class InformationProcessing:
             logger.warning("event-loop 遊びのおすすめの枠を作れなかった", exc_info=True)
             return ""
 
-    def _note_self_talk(self, talked: bool) -> None:
-        """話しかける軸（bond）の求めで声が出たら、その時刻を残す（出-ee）。人への返事と独り言は数えない。
+    def _note_self_talk(self, talked: bool, text: str) -> None:
+        """話しかける軸（bond）の求めで声が出たら、その時刻と言葉を残す（出-ee・出-fg）。人への返事と独り言は数えない。
 
         `talked` は声の前に読んだ「自分から話しかけた声か」（`_talking()`・端末でない・録音でない）。
         """
@@ -4503,8 +4508,21 @@ class InformationProcessing:
             return
         from ..core import self_talk
 
-        if not self_talk.store_talked_at(datetime.now(timezone.utc)):
+        if not self_talk.store_talked_at(datetime.now(timezone.utc), text):
             logger.warning("event-loop 自分から話しかけた時刻を残せなかった")
+
+    def _said_lately(self) -> "list[tuple[datetime, str]]":
+        """自分から話しかける求めなら、この 1 日に自分から話しかけた言葉（出-fg）。ほかの求めは空。
+
+        この求めでもう声にしていれば空（「調べてみますね」と言ったあとの答えを、同じ話として止めない）。
+        """
+        if not self._talking():
+            return []
+        from ..core import self_talk
+
+        said = self_talk.said_lately(datetime.now(timezone.utc))
+        began = self._req.began_at
+        return [] if began and any(at >= began for at, _ in said) else said
 
     def _self_talk_note(self) -> str:
         """bond の求めで Jev に渡す「前に自分から話しかけたのは N 分前。」（出-ee）。ほかの求めと、残っていなければ空。"""
@@ -6194,6 +6212,20 @@ class InformationProcessing:
                 "event-loop %s の発火なので話しかけない：%s", self._req.fired_axis, chars(text)
             )
             return text, "沈黙"
+        asked_gen = getattr(self, "_request_generation", 0)
+        if await jev_judges.judge_same_talk(
+            getattr(self._agent, "_jev", None),
+            text=text,
+            said=[said for _, said in self._said_lately()],
+        ):
+            # 別の話が無ければ、話しかけない（出-fg・2027-01-01・本人の決定 A）
+            logger.info(
+                "event-loop 前に話しかけたのと同じ話なので、話しかけない（%d 字）", len(text)
+            )
+            return "", "沈黙"
+        if asked_gen != getattr(self, "_request_generation", 0):
+            logger.info("event-loop 同じ話かを確かめるあいだに打ち切られたので、話しかけない")
+            return "", "沈黙"
         # **頼まれたことへの返事は窓を見ない**（出-bj・2026-10-11・本人の決定イ）。窓で独り言にしていたが、7.5 秒話し・
         # 書き起こし 2.58 秒・調停 1.5 秒で 10 秒を超え、受けた入力への返事を独り言にした。窓は開け直さない（延ばすのは
         # 開いているときだけ）。
@@ -6224,7 +6256,7 @@ class InformationProcessing:
         self._note_suggestion_offered(text)
         # 聞き返したあと、ほかの求めで話したら、次の「はい」はそれへの答え。見立ては預からない（12/05 会話の③）。
         await self._paju().drop_heard_outside(asking)
-        self._note_self_talk(talked)
+        self._note_self_talk(talked, text)
         self._stamp_said()
         await self._extend_window_for_conversation()  # 返事から窓の長さぶん（出-as 段 4）
         if gen != getattr(self, "_request_generation", 0) and (device or self._req_device()):

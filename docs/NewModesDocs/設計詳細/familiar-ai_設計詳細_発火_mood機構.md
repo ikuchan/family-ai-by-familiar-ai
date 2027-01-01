@@ -79,6 +79,8 @@ $$drive_i \leftarrow \mathrm{clip}\big(drive_i + rate\cdot mult_i(t)\cdot learn\
 主LLM を呼ばずに黙って閉じる（`_quiet_at_cap`・本人の決定イ。SAFETY の発火は話しかけないので、書かせても声にならなかった）。
 以前は誰も見えないとき SEEKING に $\Theta_{fire}/2$ を足していたが、seeking の動作が検索だけになったため、家族の会話のあいだ
 声 2 つごとに検索した（10/10 の SEEKING からの検索 68 回）。
+BOND は、線を越えても、家族の話の切れ目（声がやんで 30 秒）まで発火を待つ（出-ff・2027-01-01・本人の決定。
+`step_drives(hold_bond=…)`・`設計方針_話していいかの決まり` §2.1）。
 
 ### 2-d. BOND の発火で何を思い出すか（情-q・2026-10-10・`6b22c3b`）
 

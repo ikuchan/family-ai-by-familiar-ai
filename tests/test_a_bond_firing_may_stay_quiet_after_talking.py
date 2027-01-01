@@ -122,7 +122,7 @@ def _ip(monkeypatch, *, kind: str, axis: str, last=None):
     ip._req.trigger_kind = kind
     ip._req.fired_axis = axis
     saved: list = []
-    monkeypatch.setattr(st, "store_talked_at", lambda at: saved.append(at) or True)
+    monkeypatch.setattr(st, "store_talked_at", lambda at, text: saved.append(at) or True)
     monkeypatch.setattr(st, "last_talked_at", lambda: last)
     return ip, saved
 
@@ -134,7 +134,7 @@ def _speaking_ip(monkeypatch, *, kind: str, axis: str, answered_while_speaking: 
     _a, ip = window_ip(kind, window_open=True, monkeypatch=monkeypatch)
     ip._req.fired_axis = axis
     saved: list = []
-    monkeypatch.setattr(st, "store_talked_at", lambda at: saved.append(at) or True)
+    monkeypatch.setattr(st, "store_talked_at", lambda at, text: saved.append(at) or True)
 
     async def speak(text, **kw):
         if (

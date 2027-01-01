@@ -30,6 +30,9 @@ _FRAGMENT_MIN_CHARS = 4
 _FRAGMENT_FUZZY_MIN_CHARS = 6
 _FRAGMENT_SIMILARITY = 0.8
 #: 切れ端を比べる前に除く字（句読点・記号・空白。文の境目をまたいだ切れ端も見つける）。
+#: 話し始めたまま終わりが届かない声を、話している最中とみなす上限（出-ff）。話の途中で耳が閉じると終わりが届かない。
+#: 1 つの区切りの上限 30 秒に、書き起こしの遅れ（混んでいると 20 秒ほど）を足した長さ。
+_HEARING_MAX_SECS = 60.0
 _SYMBOLS_RE = re.compile(r"[\W_]+")
 
 
@@ -87,6 +90,9 @@ class VoiceLoopGuard:
         #: 最近鳴った声の（鳴り始め, 話し終え）。聞きながら話した声（環-bd 段 3）は入れない。この中に始まった録音は、
         #: パジュの声と重なっている（出-ev）。
         self._own_voices: deque[tuple[float, float]] = deque(maxlen=8)
+        #: いま聞いている声の始まり（書き起こし終わるまで・出-ff）と、言葉のあった声を最後に聞き終えた時刻。
+        self._hearing_from: float | None = None
+        self._heard_until: float | None = None
         self._recent_tts_fingerprints: deque[tuple[str, float]] = deque()
         self._loop_fingerprint = ""
         self._loop_counter = 0
@@ -136,6 +142,25 @@ class VoiceLoopGuard:
     def own_voice_at(self, at: float) -> bool:
         """`at`（`time.monotonic()` の秒）に、聞かずに鳴らしたパジュの声が鳴っていたか（出-ev）。"""
         return any(start <= at < end for start, end in self._own_voices)
+
+    def hearing_began(self) -> None:
+        """誰かが話し始めた（書き起こしの部品から・出-ff）。"""
+        self._hearing_from = _guard_now()
+
+    def hearing_ended(self, *, words: bool, next_voice: bool = False) -> None:
+        """聞き終えた（出-ff）。`words` は言葉が書き起こされたか。物音なら、話していたことにしない。`next_voice` は、
+        もう次の声を聞いているか。"""
+        if not next_voice:
+            self._hearing_from = None
+        if words:
+            self._heard_until = _guard_now()
+
+    def others_talking(self, pause_sec: float) -> bool:
+        """誰かが話している最中か、話がやんで `pause_sec` 秒たっていないか（出-ff）。自分から話しかけるのを待つのに使う。"""
+        now = _guard_now()
+        if self._hearing_from is not None and now - self._hearing_from < _HEARING_MAX_SECS:
+            return True
+        return self._heard_until is not None and now - self._heard_until < pause_sec
 
     def remember(self, text: str) -> None:
         """言った文の印を覚える（声の担い手が、言い始めと、鳴った言い終わりに呼ぶ）。"""

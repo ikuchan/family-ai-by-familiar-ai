@@ -5,7 +5,8 @@
                                              {"ok": false, "what": "credit", "since": "2026-12-31T07:52:17+09:00", "who": ["anthropic_limit"]}
     scripts/paju-health --count {"cut": 0, "timeout": 0, "blocked": 3}（前の 24 時間）
 
-`what`：credit＝`who` の担い手が残高切れか利用額の上限、down＝パジュが居ないか起動のたびに落ちる、stuck＝居るのにログが進まない。
+`what`：credit＝`who` の担い手が残高切れか利用額の上限、down＝パジュが居ないか起動のたびに落ちる、stuck＝居るのにログが進まない、
+parts＝起動のときに `who` の部品（検索・予定など）につながらず、欠けたまま動いている（起動し直すまで戻らない）。
 `anthropic` は考えて答えること、`gemini` は声、`jev` は判定を受け持つ。
 読めなければ何も出さず 1 で終わる。標準ライブラリだけで動き、パジュのコードを読み込まない（パジュが壊れていても動く）。
 読むだけで、止めも立て直しもしない。ログの行と家族の言葉は出さない。
@@ -41,6 +42,10 @@ KEY = "credit_alerts"
 PSQL = (
     "docker exec family-ai-by-familiar-ai-db-1 psql -U familiar_reader -d familiar_ai -At -v ON_ERROR_STOP=1 -c"
 ).split()
+
+#: 起動のときに、つながらなかった部品（`mcp_client`）。つなぎ終わるまで 1 分半ほどなので、起動から 5 分の行だけを見る。
+MISSING = re.compile(r"MCP: \d+/\d+ server\(s\) failed to connect: (.+)")
+CONNECTED = timedelta(minutes=5)
 
 CUT = re.compile(r"event-loop .*により求めを打ち切る")
 CRASH = re.compile(r"^(\S+ \S+) 落ちた（終了コード \d+・動いた (\d+) 秒）。([\d.]+) 秒待って", re.M)
@@ -104,6 +109,24 @@ def crashing_since(now: datetime, up: "timedelta | None", restarts: str) -> "dat
     return runs[first][0] if len(runs) - first >= CRASHES else None
 
 
+def parts_missing(started: datetime) -> "tuple[datetime, list[str]] | None":
+    """いまのパジュが起動のときにつながらなかった部品と、その時刻。つなぎ直しはしないので、起動し直すまで欠けたまま。"""
+    begin, end = (f"{t:%Y-%m-%d %H:%M:%S}" for t in (started, started + CONNECTED))
+    for path in log_files():
+        if path.stat().st_mtime < started.timestamp():
+            continue
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line[:1] != "2" or line[:19] < begin:
+                    continue
+                if line[:19] > end:
+                    break
+                if m := MISSING.search(line):
+                    names = sorted(n.strip() for n in m[1].split(","))
+                    return datetime.fromisoformat(line[:19]).astimezone(), names
+    return None
+
+
 def judge(
     *,
     now: datetime,
@@ -111,6 +134,7 @@ def judge(
     up: "timedelta | None",
     restarts: str,
     alerts: Callable[[], str],
+    missing: "Callable[[timedelta], tuple[datetime, list[str]] | None]",
 ) -> "dict[str, object]":
     """様子を 1 つに決める。止まっているときは DB を読まない（DB ごと落ちていても言えるように）。"""
     crashing = crashing_since(now, up, restarts)
@@ -122,6 +146,9 @@ def judge(
     if marks:
         since = min(datetime.fromisoformat(at) for at in marks.values())
         return {**_bad("credit", since), "who": sorted(marks)}
+    lost = missing(up) if up is not None else None
+    if lost:
+        return {**_bad("parts", lost[0]), "who": lost[1]}
     return {"ok": True}
 
 
@@ -163,6 +190,7 @@ def main(argv: "list[str]") -> int:
                 alerts=lambda: query(
                     f"SELECT value_json FROM agent_state WHERE state_key = '{KEY}'"
                 ),
+                missing=lambda up: parts_missing(now - up),
             )
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         print(f"読めなかった：{type(e).__name__}", file=sys.stderr)

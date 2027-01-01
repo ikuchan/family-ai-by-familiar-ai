@@ -43,6 +43,7 @@ from ..core import football_watch
 from ..core import cl_requests, device_owed
 from ..core.redact import tag
 from ..store import clock
+from ..voice_guard import get_shared_voice_guard
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,11 @@ UNIDENTIFIED = "誰か"
 
 
 async def step_drives(
-    dt: float, *, last_human_at: float | None = None, occupied: bool = True
+    dt: float,
+    *,
+    last_human_at: float | None = None,
+    occupied: bool = True,
+    hold_bond: bool = False,
 ) -> tuple[dd.DriveFiring, AiDrivers]:
     """1 tick 分の dynamics を回して永続化し、(発火, 蓄積後・放電前の drives) を返す。
 
@@ -66,6 +71,8 @@ async def step_drives(
 
     `last_human_at`（人が最後に話しかけた epoch 秒・情-d）：ひとりの回数の `reset_at` より
     新しければ全軸 0 へ戻す（会話で基準の間隔へ戻る）。発火した軸は数える。
+
+    `hold_bond`（家族が話している・出-ff）：BOND は線を越えても発火させず、溜めたまま次の tick へ持ち越す。
     """
 
     def _work() -> tuple[dd.DriveFiring, AiDrivers]:
@@ -93,6 +100,8 @@ async def step_drives(
                 esteem=esteem,
             )
             firing = dd.fired(accumulated, cfg)
+            if hold_bond:
+                firing = replace(firing, bond=False)
             persisted = dd.discharge(accumulated, firing, cfg) if firing.any else accumulated
             save_drives(conn, persisted)
             for axis in AXES:
@@ -738,6 +747,7 @@ class Tonic:
 
     async def _run(self) -> None:
         last = time.monotonic()
+        waited = False
         while True:
             try:
                 await asyncio.sleep(self._period)
@@ -758,11 +768,17 @@ class Tonic:
                 await self._copy_song()
                 # 眠くて頭が何もしていなければ、ここで眠って内省する（決定ダ、ナ）。内省のあいだは、いままでどおり輪が止まる
                 await self._maybe_sleep()
+                talking = get_shared_voice_guard().others_talking(self._cfg.talk_pause_sec)
                 firing, accumulated = await step_drives(
                     dt,
                     last_human_at=getattr(self._agent, "_last_human_at", None),
                     occupied=self._someone_here(),  # BOND は映っているときだけ（出-as）
+                    hold_bond=talking,  # 家族の話に割り込まない（出-ff）
                 )
+                waiting = talking and accumulated.bond >= self._cfg.theta_fire
+                if waiting and not waited:
+                    logger.info("tonic 家族が話しているので、bond は話の切れ目を待つ")
+                waited = waiting
                 if not firing.any:
                     continue
                 if not self._cfg.autonomous:

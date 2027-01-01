@@ -49,7 +49,13 @@ def stored(monkeypatch):
 
 
 def _judge(
-    raw: str, *, quiet_min: float = 0, running: bool = True, restarts: str = "", up_min: float = 1
+    raw: str,
+    *,
+    quiet_min: float = 0,
+    running: bool = True,
+    restarts: str = "",
+    up_min: float = 1,
+    missing=None,
 ) -> dict:
     return watch.judge(
         now=NOW,
@@ -57,6 +63,7 @@ def _judge(
         up=timedelta(minutes=up_min) if running else None,
         restarts=restarts,
         alerts=lambda: raw,
+        missing=missing or (lambda up: None),
     )
 
 
@@ -191,7 +198,12 @@ def test_a_dead_paju_is_told_even_if_the_database_is_dead():
         raise OSError("DB が無い")
 
     said = watch.judge(
-        now=NOW, last_log=NOW - timedelta(hours=1), up=None, restarts="", alerts=dead
+        now=NOW,
+        last_log=NOW - timedelta(hours=1),
+        up=None,
+        restarts="",
+        missing=lambda up: None,
+        alerts=dead,
     )
     assert said["what"] == "down"
 
@@ -250,3 +262,52 @@ def test_paju_still_records_the_words_the_blocked_count_asks_for(monkeypatch):
     assert 'path="発話前の検査"' in source
     assert "path = '発話前の検査'" in asked[0]
     assert "outcome <> '破っていない'" in asked[0]
+
+
+_MCP = "[v0.1] [WARNING] familiar_agent.mcp_client: MCP: 3/6 server(s) failed to connect: brave-search, tavily, fetch"
+
+
+def _log(tmp_path, monkeypatch, name: str, *lines: "tuple[datetime, str]") -> None:
+    monkeypatch.setattr(watch, "LOG_DIR", tmp_path)
+    (tmp_path / "logs").mkdir(exist_ok=True)
+    body = "".join(f"{at:%Y-%m-%d %H:%M:%S},000 {text}\n" for at, text in lines)
+    (tmp_path / name).write_text(body, encoding="utf-8")
+
+
+def test_parts_that_never_connected_are_told(tmp_path, monkeypatch):
+    """実機 2027-01-01 12:16：回線が止まっている間に起動し、検索の部品 3 つにつながらないまま動いた。見張りは ok と言った。"""
+    started = NOW - timedelta(hours=3)
+    at = started + timedelta(seconds=100)
+    _log(tmp_path, monkeypatch, "app.log", (started, "始め"), (at, _MCP), (NOW, "ふつうの行"))
+    got = _judge("", up_min=180, missing=lambda up: watch.parts_missing(NOW - up))
+    assert got == {
+        "ok": False,
+        "what": "parts",
+        "since": at.isoformat(timespec="seconds"),
+        "who": ["brave-search", "fetch", "tavily"],
+    }
+
+
+def test_parts_of_a_paju_already_restarted_are_forgotten(tmp_path, monkeypatch):
+    old, started = NOW - timedelta(hours=3), NOW - timedelta(hours=1)
+    _log(tmp_path, monkeypatch, "logs/app.old.log", (old, _MCP))
+    _log(tmp_path, monkeypatch, "app.log", (started + timedelta(seconds=30), "つながった"))
+    assert watch.parts_missing(started) is None
+
+
+def test_a_log_moved_away_after_the_start_still_tells_the_parts(tmp_path, monkeypatch):
+    started = NOW - timedelta(hours=3)
+    _log(tmp_path, monkeypatch, "logs/app.moved.log", (started + timedelta(seconds=90), _MCP))
+    _log(tmp_path, monkeypatch, "app.log", (NOW, "別の命令"))
+    assert watch.parts_missing(started)[1] == ["brave-search", "fetch", "tavily"]
+
+
+def test_being_unable_to_think_is_told_before_missing_parts():
+    raw = json.dumps({"anthropic_limit": NOW.isoformat()})
+    assert _judge(raw, missing=lambda up: (NOW, ["fetch"]))["what"] == "credit"
+
+
+def test_paju_still_writes_the_line_about_its_parts():
+    code = (ROOT / "src/familiar_agent/mcp_client.py").read_text(encoding="utf-8")
+    assert '"MCP: %d/%d server(s) failed to connect: %s"' in code
+    assert watch.MISSING.search(_MCP)[1] == "brave-search, tavily, fetch"
