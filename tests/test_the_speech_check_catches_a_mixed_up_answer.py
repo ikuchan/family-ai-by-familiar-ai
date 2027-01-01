@@ -87,5 +87,6 @@ def test_only_the_main_answer_and_not_while_confirming_asks_it():
     from familiar_agent.loop import event_loop
 
     src = inspect.getsource(event_loop)
-    assert src.count("ask_mixed=True") == 1
+    assert "ask_mixed=True" not in src
+    assert src.count("ask_mixed=not self._req.from_knowledge") == 1
     assert "ask_mixed=ask_mixed and not confirming" in src

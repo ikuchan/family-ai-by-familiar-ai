@@ -88,6 +88,8 @@ class Decision:
     judged_silent: bool = False
     #: パジュの申し出を相手が受けた（出-dj）。ループが主LLM に 1 行添える。
     offer_accepted: bool = False
+    #: だれでも知っていて変わらないことに答える回（知-ch）。答えが家の記憶に無いのは当たり前なので、取り違えの検査にかけない。
+    from_knowledge: bool = False
 
 
 #: 確認待ちへの答えの見出し（求めの見出し・ログ・完了の見出しにも使う）。
@@ -1670,7 +1672,8 @@ class Arbiter:
             final if decision is not None else "書けなかったので full",
             why,
         )
-        return decision if decision is not None else _FALLBACK
+        decision = decision if decision is not None else _FALLBACK
+        return replace(decision, from_knowledge=True) if must_answer else decision
 
     def _tell_decided(self, final: str) -> None:
         """発話の最終の動作が決まったことを 1 回だけ知らせる（出-bg）。知らせる側が落ちても調停は止めない。"""

@@ -61,6 +61,14 @@ def past_rows(
     }
 
 
+#: だれでも知っていることに答える回の 1 行（知-ch・2027-01-01）。無いと、正しい答えを `no-invented-knowledge` で止めた。作った答え
+#: で測ると、正しい 8 つは 40 回中 19 回止まっていたのが 0 回になり、作り話を足した 4 つは 20 回とも止まったまま（`jev-1.16.0`）。
+_KNOWN_LINE = (
+    "\n聞かれたのは世の中のだれでも知っていて変わらないこと：調べなくても、世の中の知識で正しく答えてよい。"
+    "答えがここに書かれていなくても捏造ではない。家族や予定のことは、ここに書かれた事実だけを根拠にする"
+)
+
+
 def facts_ctx(
     *,
     saw: bool,
@@ -73,6 +81,7 @@ def facts_ctx(
     kind: str = "発話",
     me: str | None = None,
     schedule: str = "",
+    common: bool = False,
 ) -> str:
     """この反復でループが知っていることを、そのまま並べる。
 
@@ -99,6 +108,8 @@ def facts_ctx(
 
     `schedule` は W の頭に毎回載る家族の予定の枠（`schedule_now.schedule_block`・出-eg）。渡していなかったので、そこから
     答えた予定を「根拠が無い」と 3 回差し戻した（2027-01-01 13:49・知-ci）。
+
+    `common` は、だれでも知っていて変わらないことに答える回か（`Request.from_knowledge`）。
     """
     seen_line = (
         "はい（この求めで see を呼んだ）" if saw else "いいえ（この求めで see を呼んでいない）"
@@ -143,6 +154,7 @@ def facts_ctx(
     return (
         f"[この反復で分かっていること]\n見たか：{seen_line}\n画像を受け取った：{pic}\n"
         f"作業状態に並んだ記憶：{mem}\n{leaned_line}{schedule_line}{asked_line}{arrived_line}"
+        f"{_KNOWN_LINE if common else ''}"
     )
 
 

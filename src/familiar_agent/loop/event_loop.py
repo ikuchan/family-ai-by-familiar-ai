@@ -5311,6 +5311,7 @@ class InformationProcessing:
             )
         if self._see_returned:
             self._see_returned = False
+            self._req.from_knowledge = False  # 見たものを答えるので、検査はふだんどおり
             if self._req.see_by == "主LLM":
                 logger.info("event-loop 主LLM が出した see の帰りなので調停を飛ばして主LLM へ戻す")
                 # 見えたものを語るだけなので low（課題5 G 章「ループ側で決まる effort」）。
@@ -5372,6 +5373,10 @@ class InformationProcessing:
                 cue.stop()  # 調停が落ちても・時間切れでも、機械音 A は必ず止める
         self._note_confirm_prompt(decision)
         await self._keep_heard_check(decision)
+        # 言い足された言葉（予定のことなど）にも一緒に答える回は、検査をふだんどおりにする（見直しの指摘）。
+        self._req.from_knowledge = (
+            getattr(decision, "from_knowledge", False) is True and not self._req.added
+        )
         if getattr(decision, "re_asked", False) is True:
             # 主LLM に 1 行添え、前の答えで調べものを済まさない（2026-12-21）。立てたときの調べものの数を控える。
             self._req.re_asked = True
@@ -5791,7 +5796,9 @@ class InformationProcessing:
                 decision.recent_frame,
                 decision.memories,
                 w_id_map=decision.w_id_map,
-                ask_mixed=True,  # 取り違えは主LLM の答えだけで見る（2026-12-21・見直しの指摘）
+                # 取り違えは主LLM の答えだけで見る（2026-12-21・見直しの指摘）。だれでも知っていることの答えは、家の記憶に
+                # 書かれていないのが当たり前で、正しい答えまで止めるので聞かない（知-ch・2027-01-01）。
+                ask_mixed=not self._req.from_knowledge,
             )
             if violation and decision.retries >= int(
                 getattr(self._agent.config, "speech_check_max_retries", 2)
@@ -6097,6 +6104,7 @@ class InformationProcessing:
             kind=self._req.trigger_kind,
             me=self._me(),
             schedule=self._req.schedule_block,
+            common=self._req.from_knowledge,
         )
 
     def _arrived(self, memories: "list[Recalled]") -> "list[str]":
