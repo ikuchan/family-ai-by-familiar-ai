@@ -28,7 +28,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 from collections.abc import Awaitable, Callable
 
@@ -36,6 +36,7 @@ from ..core.drive_autonomy import PATROL_AXES
 from ..core import cl_requests, measure
 from ..core.aio import wait_within
 from ..core.utterance_meaning import ASK_BACK_MAX_CHARS
+from ..core.schedule_reach import schedule_days
 from ..core.skills import Skill, merged, skills_frame
 from ..core.redact import chars
 
@@ -1794,6 +1795,13 @@ class Arbiter:
         texts = await self._write(inp, data)
         if texts is None:
             return None
+        if final == "family_schedule" and inp.origin == "発話":
+            texts = {
+                **texts,
+                "query": schedule_days(
+                    inp.utterance, str(texts.get("query", "") or ""), _local_today()
+                ),
+            }
         # 返った道具は候補から外されている（`_extra_actions(exclude=returned)`）。かけ直す・続けて見るために足す。
         return assemble(
             {**data, **texts},
@@ -1946,6 +1954,12 @@ def _writer_needs(inp: ArbiterInput, data: dict) -> "list[str]":
     return needs
 
 
+def _local_today() -> date:
+    from ..store import clock
+
+    return clock.now_utc().astimezone(clock.local_tz()).date()
+
+
 def _action_note(action: str) -> str:
     if action == "look":
         return f"首を向ける（{_LOOK_INPUT}）"
@@ -1977,6 +1991,7 @@ _MISHEARD = (
 #: 2026-12-20（本人「お礼や挨拶も同じで」「判定の文をもう少し直して試す」）：お礼・あいさつに気分で黙るかも、快と不快でなく、
 #: 掌握と沈んで黙る線で見る。渡すのも、いまの掌握と線の数字だけにした。お礼・あいさつ 13 回で、掌握 0.46・0.45 は返し
 #: 0.44 から下は黙るに分かれ、ほかの 22 回では掌握 0.38 でも Gemini は「気分で黙る」を一度も出さなかった（決定 157、158）。
+#: 2027-01-01：できない頼み（「お皿洗っといて」）に黙ったので、できないと返すことも中身だと 3 に足した（出-fe）。
 #: Gemini Decision 2 には選択肢の問いとして、軽量LLM には書き方を足して渡す（同じ決まりを 1 か所に持つ）。
 _SILENCE_RULES = """あなたは家族と声で話すロボット。
 [ロボットの呼び名]
@@ -1987,7 +2002,7 @@ _SILENCE_RULES = """あなたは家族と声で話すロボット。
 まず、次の三つを確かめる。
 1. 書き起こしが、意味の通る日本語になっているか（いま届いた言葉は音声の書き起こしで、聞き間違いで崩れた文も届く）
 2. あなたに向けた言葉か（あなたへの頼み・問い、あなたの問いや言葉への返事、あなたとしている遊びの続きであるか。ただし、テレビや動画の声、家族どうしの話も届くことに注意）
-3. 返す中身があるか（お礼、あいさつ、あなたの言葉への返事なら、短く返すことが中身になる）
+3. 返す中身があるか（お礼、あいさつ、あなたの言葉への返事なら、短く返すことが中身になる。あなたへのできない頼みなら、できないと返すことが中身になる）
 
 三つとも当てはまるときは「判定：返す」。一つでも当てはまらない、または迷うときは「判定：黙る」。迷って聞き返すより、黙る方を選ぶ。
 

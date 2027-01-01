@@ -282,7 +282,11 @@ def _run(ops: list, store: AlarmStore) -> None:
             late = (now - r["at"]).total_seconds()
             # §4・§5：60 秒以上遅れたら「N 分遅れて鳴っている」。N は分の切り捨て。
             want.append(
-                (r["label"], r["passes"], str(int(late // 60)) if late >= LATE_SEC else None)
+                (
+                    r["label"],
+                    r["passes"] or not quiet_now,
+                    str(int(late // 60)) if late >= LATE_SEC else None,
+                )
             )
             r["fired"] = now
         assert sorted(got, key=str) == sorted(want, key=str)

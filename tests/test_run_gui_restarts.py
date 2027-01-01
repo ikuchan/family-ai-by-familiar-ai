@@ -279,3 +279,38 @@ def test_parts_left_by_a_killed_paju_are_ended_before_the_restart(tmp_path, unit
     if alive:
         os.kill(part, 9)
     assert alive is left
+
+
+@pytest.mark.parametrize(("unit", "limit"), [("paju-test", "3221225472"), ("other-test", "max")])
+def test_only_a_part_of_paju_may_be_moved_to_the_disk(tmp_path, unit, limit):
+    """自分の枠（`paju-…`）でだけ、ディスクへ追い出してよい量を 3 GiB までにする（環-bv）。ほかの枠は変えない。"""
+    if subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode:
+        pytest.skip("ユーザーの systemd に届かない")
+    fake = tmp_path / "fake.sh"
+    seen = tmp_path / "seen"
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        f"cat \"/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/memory.swap.max\" > {seen}\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    guard = tmp_path / "bin"  # 守り：差し替えが効かなくても、本物のパジュは起動しない
+    guard.mkdir()
+    (guard / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    (guard / "uv").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{guard}{os.pathsep}{os.environ.get('PATH', '')}",
+        "FAMILIAR_CMD": str(fake),
+        "FAMILIAR_LOG_DIR": str(tmp_path / "logs"),
+    }
+    scope = ["systemd-run", "--user", "--scope", "--collect"]
+    subprocess.run(
+        [*scope, f"--unit={unit}-{os.getpid()}-{tmp_path.name}", "bash", str(SCRIPT)],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=30,
+        check=True,
+    )
+    assert seen.read_text().strip() == limit

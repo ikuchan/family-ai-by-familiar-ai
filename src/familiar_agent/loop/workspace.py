@@ -709,6 +709,9 @@ class Workspace:
                 past,
             )
         )
+        if log_as == "主LLM":
+            # 発話前の検査に、主LLM が読んだ文のまま渡す（知-ci）。書いているあいだに別の反復が W を組んでも、上書きしない。
+            self.req.schedule_block = today
         return "\n\n".join(p for p in (head, today, recent, past) if p and p.strip())
 
     @property

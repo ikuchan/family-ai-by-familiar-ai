@@ -45,7 +45,7 @@ def test_due_timers_are_fired_once_and_pushed_as_a_device_request():
     assert (
         calls[0].args[0] == "タイマー"
         and "パスタ" in calls[0].args[1]
-        and calls[0].kwargs["passes_gate"] is False
+        and calls[0].kwargs["passes_gate"] is True  # 静穏時間の外なら、声も在席を見ない（知-cj）
     )
     # 40 分遅れ（落ちていた間に過ぎた）は「遅れて」を添え、確かめて掛けたものはゲートを通り抜ける。
     assert "遅れて" in calls[1].args[1] and calls[1].kwargs["passes_gate"] is True

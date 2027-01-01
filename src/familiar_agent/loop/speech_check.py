@@ -33,6 +33,7 @@ _ARRIVED_HEAD = "この求めで届いた結果（{n}件・これも根拠）：
 #: 揃えるために分ける。
 #: 機器の知らせ（タイマー・アラームなど）は外から届いた事実で、知らせる返事の根拠なので「これも根拠」と書く（本人の決定ア）。
 #: 見出しの言葉を変えても Jev の判定は変わらなかった（jev-1.14.0・人が言った予定の言い返しと、アラームの知らせ・4 回）。
+_SCHEDULE_HEAD = "作業状態にいつも載る家族の予定（これも根拠）："
 _ASKED_HEAD = "この求めの頼み（人が言ったこと・根拠ではない）："
 _DEVICE_HEAD = "この求めのきっかけ（機器からの知らせ・これも根拠）："
 #: 名前は `me_name`（ME.md の呼び名の先頭・無ければ「わたし」）から差し込む（記-x の続き・2026-11-03・本人の決定）。
@@ -71,6 +72,7 @@ def facts_ctx(
     asked: str = "",
     kind: str = "発話",
     me: str | None = None,
+    schedule: str = "",
 ) -> str:
     """この反復でループが知っていることを、そのまま並べる。
 
@@ -94,6 +96,9 @@ def facts_ctx(
     （`kind` が「発話」〔空も〕なら頼み、「機器」なら機器の知らせ〔これも根拠〕、それ以外はきっかけ・知-bn）。結果の欄には
     入れない。`me` はパジュ自身の名前（`me_name`・きっかけの見出しに差し込む・記-x の続き）。渡さなければ `me_name` の
     呼び名が無いときの名前（名前を決めるのは `me_name` だけ）。
+
+    `schedule` は W の頭に毎回載る家族の予定の枠（`schedule_now.schedule_block`・出-eg）。渡していなかったので、そこから
+    答えた予定を「根拠が無い」と 3 回差し戻した（2027-01-01 13:49・知-ci）。
     """
     seen_line = (
         "はい（この求めで see を呼んだ）" if saw else "いいえ（この求めで see を呼んでいない）"
@@ -134,9 +139,10 @@ def facts_ctx(
         arrived_line = f"\n{_ARRIVED_HEAD.format(n=len(arrived))}\n{got}"
     else:
         arrived_line = ""
+    schedule_line = f"\n{_SCHEDULE_HEAD}\n{schedule}" if schedule else ""
     return (
         f"[この反復で分かっていること]\n見たか：{seen_line}\n画像を受け取った：{pic}\n"
-        f"作業状態に並んだ記憶：{mem}\n{leaned_line}{asked_line}{arrived_line}"
+        f"作業状態に並んだ記憶：{mem}\n{leaned_line}{schedule_line}{asked_line}{arrived_line}"
     )
 
 

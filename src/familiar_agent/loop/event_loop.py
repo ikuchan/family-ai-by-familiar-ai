@@ -40,13 +40,13 @@ from ..store.relations import KIND_EXCHANGE, KIND_REACTION, KIND_REVISION
 from ..io.dif import DIF
 from ..voice_guard import get_shared_voice_guard
 from ..core import (
-    device_owed,
-    football_sources,
-    not_interested,
     dates_from_now,
+    device_owed,
     family_now,
     final_version,
+    football_sources,
     jev_judges,
+    not_interested,
     parsing,
     reaction,
     recall_kind,
@@ -6077,6 +6077,7 @@ class InformationProcessing:
             ),
             kind=self._req.trigger_kind,
             me=self._me(),
+            schedule=self._req.schedule_block,
         )
 
     def _arrived(self, memories: "list[Recalled]") -> "list[str]":

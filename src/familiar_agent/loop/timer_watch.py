@@ -1,8 +1,8 @@
 """タイマーを鳴らす（知-n・2026-09-15・`設計方針_タイマー` v0.1）。T が毎 tick 呼ぶ。
 
 `due` を過ぎた未発火・未取消のタイマーを拾い、**先に `fired_at` を打ってから**（二度鳴らさない）
-`機器` の求め「タイマー：{label}」を積む。確かめて掛けたもの（`passes_quiet`）は `passes_gate` で
-配信ゲート（在席の確かめ）を通り抜ける。
+`機器` の求め「タイマー：{label}」を積む。静穏時間の外か、確かめて掛けたもの（`passes_quiet`）
+は、`passes_gate` で配信ゲート（在席の確かめ）を通り抜ける（知-cj）。
 黙っている依頼は入口で見て、鳴ったタイマーは通す（`silence_hold.lifts`）。落ちていた間に due を過ぎたものは「遅れて」を添えて鳴る。
 掛けているあいだ黙っていた分（`TIMER_SILENCE`）は、知らせの求めに聞いたことの列挙として載る（情-h）。
 I は時計を見ない——時計を見るのは T だけ。
@@ -46,15 +46,18 @@ def fire_due(
             content += f"。{int(late // 60)} 分遅れて鳴っている（{r['due'].astimezone():%H:%M} の予定だった）"
         passes = bool(r.get("passes_quiet"))
         # 黙っていたあいだに聞いたことは、知らせの求めに `heard_while_silent` として載る（情-h）。
-        if ring_sec > 0 and (passes or not quiet):
+        may_sound = (
+            passes or not quiet
+        )  # 声も音と同じ。頼まれた言葉は、カメラに人が居なくても言う（知-cj）
+        if ring_sec > 0 and may_sound:
             dif.ring(seconds=ring_sec, gain=gain)
-        dif.device("タイマー", content, passes_gate=passes)
+        dif.device("タイマー", content, passes_gate=may_sound)
         logger.info(
             "タイマーが鳴った id=%s %s 遅れ=%.0f秒 通り抜け=%s",
             r["id"],
             tag(r["label"]),
             late,
-            passes,
+            may_sound,
         )
         fired += 1
     return fired

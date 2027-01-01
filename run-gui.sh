@@ -43,16 +43,27 @@ if ! flock -w "${FAMILIAR_LOCK_WAIT_SEC:-120}" 9; then
     exit 0
 fi
 
+# 自分の枠（paju-….scope）の置き場。ほかの枠から起動したときは空。
+own_scope="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)"
+case "$own_scope" in
+    */paju-*.scope) ;;
+    *) own_scope="" ;;
+esac
+
+# ほかの仕事がメモリを使ったとき、ディスクへ追い出してよい量を 3 GiB までにする（環-bv）。上限が無いと、いつも使う分まで
+# 追い出され、次の一言で思い出すのに 5〜7 秒かかった。使わない分（2027-01-01 に 3.3 GiB ほど）は、いままでどおり追い出せる。
+if [ -n "$own_scope" ]; then
+    echo 3G 2>/dev/null > "$own_scope/memory.swap.max" \
+        || echo "$(now) 追い出してよい量の上限を決められなかった" | tee -a "$restart_log"
+fi
+
 # 落ちたパジュが残した部品（録音・MCP など）を終わらせる。残すと、マイクやメモリを次のパジュと取り合う（環-bq）。
 # 相手は、自分の枠（paju-….scope）の中の、この係のほか全部。ほかの枠（端末から手で起動したとき）には関係の無いものも
 # 居るので、触らない。起動し直すまでの長い待ちの前に済ませる（待つあいだに、この係が止められることがある）。
 end_leftovers() {
     local procs
-    procs="/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/cgroup.procs"
-    case "$procs" in
-        */paju-*.scope/cgroup.procs) ;;
-        *) return ;;
-    esac
+    [ -n "$own_scope" ] || return
+    procs="$own_scope/cgroup.procs"
     # shellcheck disable=SC2046  # pid を 1 つずつ渡す
     kill $(grep -vx "$$" "$procs") 2>/dev/null
     sleep 2 9>&-
