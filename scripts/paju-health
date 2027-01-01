@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """パジュが止まっていないかを、外から 1 回読んで JSON 1 行で言う（環-bt・`設計方針_機器の見張り` §5）。
 
-    python3 scripts/paju_watch.py            {"ok": true}
-                                             {"ok": false, "what": "credit", "since": "2026-12-31T07:52:17+09:00"}
-    python3 scripts/paju_watch.py --count    {"cut": 0, "timeout": 0, "blocked": 3}（前の 24 時間）
+    scripts/paju-health         {"ok": true}
+                                             {"ok": false, "what": "credit", "since": "2026-12-31T07:52:17+09:00", "who": ["anthropic_limit"]}
+    scripts/paju-health --count {"cut": 0, "timeout": 0, "blocked": 3}（前の 24 時間）
 
-`what`：credit＝残高切れか利用額の上限で考えられない、down＝パジュが居ない、stuck＝居るのにログが進まない。
+`what`：credit＝`who` の担い手が残高切れか利用額の上限、down＝パジュが居ないか起動のたびに落ちる、stuck＝居るのにログが進まない。
+`anthropic` は考えて答えること、`gemini` は声、`jev` は判定を受け持つ。
 読めなければ何も出さず 1 で終わる。標準ライブラリだけで動き、パジュのコードを読み込まない（パジュが壊れていても動く）。
 読むだけで、止めも立て直しもしない。ログの行と家族の言葉は出さない。
 """
@@ -13,7 +14,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 import sys
@@ -23,8 +23,15 @@ from typing import Callable
 
 LOG_DIR = Path.home() / ".cache" / "familiar-ai"
 
-#: ログがこれだけ進まなければ止まったとみなす。入れ替えで 4〜5 分止まるので、それより長くする。
-QUIET = timedelta(minutes=10)
+#: 居ないとき、ログがこれだけ進まなければ言う。入れ替えで 4〜5 分止まるので、それより長くする。
+GONE = timedelta(minutes=10)
+
+#: 居るとき、ログがこれだけ進まなければ固まったとみなす。カメラの行が無い静かな夜は、元気でも 819 秒あいた。
+STUCK = timedelta(minutes=20)
+
+#: 起動から 10 分もたずに落ちることが、これだけ続いたら言う（`run-gui.sh` も 10 分で落ち着いたとみなす）。
+CRASHES = 3
+SETTLED = timedelta(minutes=10)
 
 #: パジュが残高切れの印を置く鍵（`core/credit.KEY`）。起動し直しても残り、その担い手の呼び出しが通ると消える。
 KEY = "credit_alerts"
@@ -35,6 +42,7 @@ PSQL = (
 ).split()
 
 CUT = re.compile(r"event-loop .*により求めを打ち切る")
+CRASH = re.compile(r"^(\S+ \S+) 落ちた（終了コード \d+・動いた (\d+) 秒）。([\d.]+) 秒待って", re.M)
 TIMEOUT = re.compile(r"event-loop 終了: .*時間切れ=はい")
 
 
@@ -55,15 +63,54 @@ def is_running() -> bool:
     return False
 
 
+def log_files() -> "list[Path]":
+    return [LOG_DIR / "app.log", *(LOG_DIR / "logs").glob("app.*")]
+
+
+def last_log_at() -> datetime:
+    """パジュが最後にログを書いた時刻。別の `familiar` が `app.log` を移しても、書き続けている先を見る。"""
+    (LOG_DIR / "app.log").stat()  # 置き場が違えば、ここで読めなかったとする
+    newest = max(path.stat().st_mtime for path in log_files())
+    return datetime.fromtimestamp(newest).astimezone()
+
+
+def restart_lines() -> str:
+    path = LOG_DIR / "restart.log"
+    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+def crashing_since(now: datetime, restarts: str) -> "datetime | None":
+    """起動のたびに落ち続けているなら、その始まり。10 分動いたら、それより前のことは忘れる。"""
+    runs = [
+        (datetime.fromisoformat(at).astimezone(), timedelta(seconds=int(ran)), float(wait))
+        for at, ran, wait in CRASH.findall(restarts)
+    ]
+    if not runs or now - runs[-1][0] > timedelta(seconds=runs[-1][2]) + SETTLED:
+        return None
+    first = len(runs) - 1
+    while first > 0 and runs[first][1] < SETTLED:
+        first -= 1  # もたなかった起動の前に落ちたときまで戻る
+    return runs[first][0] if len(runs) - first >= CRASHES else None
+
+
 def judge(
-    *, now: datetime, last_log: datetime, running: bool, alerts: Callable[[], str]
+    *,
+    now: datetime,
+    last_log: datetime,
+    running: bool,
+    restarts: str,
+    alerts: Callable[[], str],
 ) -> "dict[str, object]":
     """様子を 1 つに決める。止まっているときは DB を読まない（DB ごと落ちていても言えるように）。"""
-    if now - last_log >= QUIET:
+    crashing = crashing_since(now, restarts)
+    if crashing:
+        return _bad("down", crashing)
+    if now - last_log >= (STUCK if running else GONE):
         return _bad("stuck" if running else "down", last_log)
     marks = json.loads(alerts() or "{}")
     if marks:
-        return _bad("credit", min(datetime.fromisoformat(at) for at in marks.values()))
+        since = min(datetime.fromisoformat(at) for at in marks.values())
+        return {**_bad("credit", since), "who": sorted(marks)}
     return {"ok": True}
 
 
@@ -76,7 +123,7 @@ def count(now: datetime) -> "dict[str, int]":
     start = now - timedelta(days=1)
     begin = f"{start:%Y-%m-%d %H:%M:%S}"
     cut = timeout = 0
-    for path in [LOG_DIR / "app.log", *(LOG_DIR / "logs").glob("app.*")]:
+    for path in log_files():
         if path.stat().st_mtime < start.timestamp():
             continue
         with path.open(encoding="utf-8", errors="replace") as f:
@@ -94,14 +141,14 @@ def count(now: datetime) -> "dict[str, int]":
 def main(argv: "list[str]") -> int:
     now = datetime.now().astimezone()
     try:
-        last_log = datetime.fromtimestamp(os.stat(LOG_DIR / "app.log").st_mtime).astimezone()
         if "--count" in argv:
             said: "dict[str, object]" = {**count(now)}
         else:
             said = judge(
                 now=now,
-                last_log=last_log,
+                last_log=last_log_at(),
                 running=is_running(),
+                restarts=restart_lines(),
                 alerts=lambda: query(
                     f"SELECT value_json FROM agent_state WHERE state_key = '{KEY}'"
                 ),

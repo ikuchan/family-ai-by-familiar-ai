@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 from datetime import datetime, timedelta
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
@@ -16,9 +17,9 @@ import pytest
 from familiar_agent.core import credit
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("paju_watch", ROOT / "scripts" / "paju_watch.py")
-watch = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(watch)
+loader = SourceFileLoader("paju_health", str(ROOT / "scripts" / "paju-health"))
+watch = importlib.util.module_from_spec(importlib.util.spec_from_loader("paju_health", loader))
+loader.exec_module(watch)
 
 NOW = datetime(2026, 12, 31, 7, 53).astimezone()
 #: 実機で返った文の形（Anthropic の 400）。
@@ -44,9 +45,13 @@ def stored(monkeypatch):
     credit.forget_cache()
 
 
-def _judge(raw: str, *, quiet_min: float = 0, running: bool = True) -> dict:
+def _judge(raw: str, *, quiet_min: float = 0, running: bool = True, restarts: str = "") -> dict:
     return watch.judge(
-        now=NOW, last_log=NOW - timedelta(minutes=quiet_min), running=running, alerts=lambda: raw
+        now=NOW,
+        last_log=NOW - timedelta(minutes=quiet_min),
+        running=running,
+        restarts=restarts,
+        alerts=lambda: raw,
     )
 
 
@@ -54,7 +59,7 @@ def test_the_usage_limit_is_told_until_a_call_succeeds(stored):
     assert _judge(stored["raw"]) == {"ok": True}
     credit.note_failure("anthropic", LIMIT)
     said = _judge(stored["raw"])
-    assert (said["ok"], said["what"]) == (False, "credit")
+    assert (said["ok"], said["what"], said["who"]) == (False, "credit", ["anthropic_limit"])
     since = datetime.fromisoformat(said["since"])
     assert since.tzinfo is not None
     written = datetime.fromisoformat(json.loads(stored["raw"])["anthropic_limit"])
@@ -79,17 +84,66 @@ def test_a_restart_of_a_few_minutes_is_not_told(running):
     assert _judge("", quiet_min=9.9, running=running) == {"ok": True}
 
 
-def test_ten_quiet_minutes_are_told_as_stuck_or_down():
-    began = (NOW - timedelta(minutes=10)).isoformat(timespec="seconds")
-    assert _judge("", quiet_min=10) == {"ok": False, "what": "stuck", "since": began}
-    assert _judge("", quiet_min=10, running=False) == {"ok": False, "what": "down", "since": began}
+def test_a_missing_paju_is_told_after_ten_minutes_and_a_stuck_one_after_twenty():
+    def began(minutes: int) -> str:
+        return (NOW - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+
+    assert _judge("", quiet_min=10, running=False) == {
+        "ok": False,
+        "what": "down",
+        "since": began(10),
+    }
+    # カメラの知らせが無い静かな夜は、元気でも 819 秒あいた（2027-01-01）
+    assert _judge("", quiet_min=819 / 60) == {"ok": True}
+    assert _judge("", quiet_min=20) == {"ok": False, "what": "stuck", "since": began(20)}
+
+
+def _crash(at: datetime, ran: int, wait: float) -> str:
+    return f"{at:%Y-%m-%d %H:%M:%S} 落ちた（終了コード 139・動いた {ran} 秒）。{wait:g} 秒待って起動し直す\n"
+
+
+def test_dying_at_every_start_is_told_though_the_log_is_fresh():
+    first = NOW - timedelta(minutes=5)
+    log = _crash(first - timedelta(days=3), 40, 10)
+    log += _crash(first, 9000, 10)
+    log += _crash(first + timedelta(minutes=1), 20, 10)
+    assert _judge("", restarts=log) == {"ok": True}
+    log += _crash(first + timedelta(minutes=2), 20, 15)
+    told = {"ok": False, "what": "down", "since": first.isoformat(timespec="seconds")}
+    assert _judge("", restarts=log) == told
+    assert _judge("", restarts=log, running=False) == told
+
+
+def test_old_crashes_are_forgotten_once_paju_has_run_for_ten_minutes():
+    last = NOW - timedelta(seconds=22.5 + 601)
+    log = "".join(_crash(last - timedelta(minutes=m), 20, 22.5) for m in (2, 1, 0))
+    assert _judge("", restarts=log) == {"ok": True}
+
+
+def test_the_restart_line_is_the_one_run_gui_writes():
+    assert "落ちた（終了コード ${code}・動いた ${ran} 秒）。${wait_sec} 秒待って起動し直す" in (
+        ROOT / "run-gui.sh"
+    ).read_text(encoding="utf-8")
+
+
+def test_a_log_moved_away_while_paju_writes_to_it_still_counts(tmp_path, monkeypatch):
+    """別の `familiar` を動かすと `app.log` は `logs/` へ移り、動いているパジュは移った先へ書き続ける。"""
+    (tmp_path / "logs").mkdir()
+    for name, age in (("app.log", 3600), ("logs/app.2026-12-31_07-00-00.log", 5)):
+        (tmp_path / name).write_text("x", encoding="utf-8")
+        at = datetime.now().timestamp() - age
+        os.utime(tmp_path / name, (at, at))
+    monkeypatch.setattr(watch, "LOG_DIR", tmp_path)
+    assert datetime.now().astimezone() - watch.last_log_at() < timedelta(seconds=30)
 
 
 def test_a_dead_paju_is_told_even_if_the_database_is_dead():
     def dead() -> str:
         raise OSError("DB が無い")
 
-    said = watch.judge(now=NOW, last_log=NOW - timedelta(hours=1), running=False, alerts=dead)
+    said = watch.judge(
+        now=NOW, last_log=NOW - timedelta(hours=1), running=False, restarts="", alerts=dead
+    )
     assert said["what"] == "down"
 
 
@@ -135,3 +189,15 @@ def test_paju_still_writes_the_lines_the_watch_counts():
     cut = '"event-loop %s により求めを打ち切る"'
     assert cut in source
     assert watch.CUT.search(cut)
+
+
+def test_paju_still_records_the_words_the_blocked_count_asks_for(monkeypatch):
+    source = (ROOT / "src/familiar_agent/loop/event_loop.py").read_text(encoding="utf-8")
+    asked: "list[str]" = []
+    monkeypatch.setattr(watch, "query", lambda sql: asked.append(sql) or "0")
+    monkeypatch.setattr(watch, "log_files", lambda: [])
+    watch.count(NOW)
+    assert 'outcome=violation or "破っていない"' in source
+    assert 'path="発話前の検査"' in source
+    assert "path = '発話前の検査'" in asked[0]
+    assert "outcome <> '破っていない'" in asked[0]
