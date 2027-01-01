@@ -8,6 +8,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
+import sys
+import time
 from datetime import datetime, timedelta
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -45,11 +48,13 @@ def stored(monkeypatch):
     credit.forget_cache()
 
 
-def _judge(raw: str, *, quiet_min: float = 0, running: bool = True, restarts: str = "") -> dict:
+def _judge(
+    raw: str, *, quiet_min: float = 0, running: bool = True, restarts: str = "", up_min: float = 1
+) -> dict:
     return watch.judge(
         now=NOW,
         last_log=NOW - timedelta(minutes=quiet_min),
-        running=running,
+        up=timedelta(minutes=up_min) if running else None,
         restarts=restarts,
         alerts=lambda: raw,
     )
@@ -120,6 +125,40 @@ def test_old_crashes_are_forgotten_once_paju_has_run_for_ten_minutes():
     assert _judge("", restarts=log) == {"ok": True}
 
 
+def test_one_crash_is_not_joined_to_the_crashes_of_another_day():
+    """実物の `restart.log` の形：12/08 に続けて落ち、ふつうに動いた数日のあと、12/12 に 1 回だけ落ちた。"""
+    days = NOW - timedelta(days=4)
+    log = "".join(_crash(days + timedelta(seconds=s), 8, 10) for s in (0, 18, 44))
+    log += _crash(NOW - timedelta(minutes=1), 85, 10)
+    assert _judge("", restarts=log) == {"ok": True}
+
+
+def test_a_fixed_paju_is_well_again_after_ten_minutes_however_long_the_wait_was():
+    log = "".join(
+        _crash(NOW - timedelta(minutes=m), 8, w) for m, w in ((40, 576), (30, 865), (15, 1297))
+    )
+    assert _judge("", restarts=log, up_min=9)["what"] == "down"
+    assert _judge("", restarts=log, up_min=10) == {"ok": True}
+
+
+def test_how_long_a_process_has_run_is_read_from_the_system(monkeypatch, tmp_path):
+    fake = tmp_path / "familiar"
+    fake.write_text("import time; time.sleep(30)", encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, str(fake), "--gui"])
+    try:
+        time.sleep(0.5)
+        real = Path.glob
+        mine = Path(f"/proc/{proc.pid}/cmdline")
+        monkeypatch.setattr(
+            Path, "glob", lambda self, pat: [mine] if str(self) == "/proc" else real(self, pat)
+        )
+        up = watch.up_for()
+    finally:
+        proc.kill()
+        proc.wait()
+    assert up is not None and timedelta(0) < up < timedelta(seconds=20)
+
+
 def test_the_restart_line_is_the_one_run_gui_writes():
     assert "落ちた（終了コード ${code}・動いた ${ran} 秒）。${wait_sec} 秒待って起動し直す" in (
         ROOT / "run-gui.sh"
@@ -142,7 +181,7 @@ def test_a_dead_paju_is_told_even_if_the_database_is_dead():
         raise OSError("DB が無い")
 
     said = watch.judge(
-        now=NOW, last_log=NOW - timedelta(hours=1), running=False, restarts="", alerts=dead
+        now=NOW, last_log=NOW - timedelta(hours=1), up=None, restarts="", alerts=dead
     )
     assert said["what"] == "down"
 

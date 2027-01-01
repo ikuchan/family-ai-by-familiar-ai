@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -51,16 +52,19 @@ def query(sql: str) -> str:
     return done.stdout.strip()
 
 
-def is_running() -> bool:
-    """家のパジュ（`…/.venv/bin/familiar --gui`）が居るか。"""
+def up_for() -> "timedelta | None":
+    """家のパジュ（`…/.venv/bin/familiar --gui`）が動き始めてからの長さ。居なければ None。"""
     for path in Path("/proc").glob("[0-9]*/cmdline"):
         try:
             args = path.read_bytes().decode(errors="replace").split("\0")
+            if "--gui" in args and any(a.endswith("/familiar") for a in args):
+                # 名前（括弧の中）に空白が入りうるので、閉じ括弧のあとから数える。20 番目が始まりの刻み
+                ticks = int((path.parent / "stat").read_text().rpartition(")")[2].split()[19])
+                since_boot = float(Path("/proc/uptime").read_text().split()[0])
+                return timedelta(seconds=since_boot - ticks / os.sysconf("SC_CLK_TCK"))
         except OSError:
             continue  # 読む前に終わった
-        if "--gui" in args and any(a.endswith("/familiar") for a in args):
-            return True
-    return False
+    return None
 
 
 def log_files() -> "list[Path]":
@@ -79,17 +83,23 @@ def restart_lines() -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
 
-def crashing_since(now: datetime, restarts: str) -> "datetime | None":
-    """起動のたびに落ち続けているなら、その始まり。10 分動いたら、それより前のことは忘れる。"""
+def crashing_since(now: datetime, up: "timedelta | None", restarts: str) -> "datetime | None":
+    """起動のたびに落ち続けているなら、その始まり。いまのパジュが 10 分動いていれば、前のことは忘れる。"""
+    if up is not None and up >= SETTLED:
+        return None
     runs = [
-        (datetime.fromisoformat(at).astimezone(), timedelta(seconds=int(ran)), float(wait))
+        (datetime.fromisoformat(at).astimezone(), timedelta(seconds=int(ran) + 60), float(wait))
         for at, ran, wait in CRASH.findall(restarts)
     ]
     if not runs or now - runs[-1][0] > timedelta(seconds=runs[-1][2]) + SETTLED:
         return None
     first = len(runs) - 1
-    while first > 0 and runs[first][1] < SETTLED:
-        first -= 1  # もたなかった起動の前に落ちたときまで戻る
+    while first > 0:
+        (before, _, wait), (at, ran, _) = runs[first - 1], runs[first]
+        # ふつうに止めたことは残らないので、時刻がつながらなければ別のときの話（60 秒は起動と片づけのゆとり）
+        if ran >= SETTLED or at - before > ran + timedelta(seconds=wait):
+            break
+        first -= 1
     return runs[first][0] if len(runs) - first >= CRASHES else None
 
 
@@ -97,16 +107,16 @@ def judge(
     *,
     now: datetime,
     last_log: datetime,
-    running: bool,
+    up: "timedelta | None",
     restarts: str,
     alerts: Callable[[], str],
 ) -> "dict[str, object]":
     """様子を 1 つに決める。止まっているときは DB を読まない（DB ごと落ちていても言えるように）。"""
-    crashing = crashing_since(now, restarts)
+    crashing = crashing_since(now, up, restarts)
     if crashing:
         return _bad("down", crashing)
-    if now - last_log >= (STUCK if running else GONE):
-        return _bad("stuck" if running else "down", last_log)
+    if now - last_log >= (GONE if up is None else STUCK):
+        return _bad("down" if up is None else "stuck", last_log)
     marks = json.loads(alerts() or "{}")
     if marks:
         since = min(datetime.fromisoformat(at) for at in marks.values())
@@ -147,7 +157,7 @@ def main(argv: "list[str]") -> int:
             said = judge(
                 now=now,
                 last_log=last_log_at(),
-                running=is_running(),
+                up=up_for(),
                 restarts=restart_lines(),
                 alerts=lambda: query(
                     f"SELECT value_json FROM agent_state WHERE state_key = '{KEY}'"
