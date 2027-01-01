@@ -27,14 +27,15 @@ from tests._arbiter_fakes import decide, ws_of
         ("ask_back", rc.ACK),
         ("reply_light", rc.ACK),
         ("state_light", rc.ACK),
-        ("play_music", rc.TOOL),
-        ("set_timer", rc.TOOL),
-        ("search_deferred", rc.TOOL),
-        ("music_suggestion_reply", rc.TOOL),
-        ("reply_full", rc.THINK),
+        ("play_music", rc.ACK),
+        ("set_timer", rc.ACK),
+        ("search_deferred", rc.ACK),
+        ("music_suggestion_reply", rc.ACK),
+        ("reply_full", rc.ACK),
     ],
 )
 def test_each_decision_has_its_cue(final, cue):
+    """声（はいっ・えっと）は出さない（出-fh・2027-01-01 本人「言わないようにして」）。"""
     assert rc.cue_for(final) == cue
 
 
@@ -191,7 +192,7 @@ def _deciding(final):
 def test_a_spoken_request_rings_then_cues():
     ip = _ip(source="voice")
     _decide_with(ip, _deciding("play_music"))
-    assert ip.cue_events == ["A 開始", "A 停止", f"合図 {rc.TOOL}", "A 停止"]
+    assert ip.cue_events == ["A 開始", "A 停止", f"合図 {rc.ACK}", "A 停止"]
 
 
 def test_a_light_reply_cues_the_sound_not_a_voice():
