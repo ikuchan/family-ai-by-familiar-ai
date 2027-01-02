@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 from ..poses import DIRECTIONS, asked_target, asks_to_turn, beside_a_place, nearest_pose, only_turn
 from ..scene import extract_entities, read_photo
 from ..store import clock
-from .arbiter import Arbiter, ArbiterInput, Decision as ArbiterDecision
+from .arbiter import _LIFTED, Arbiter, ArbiterInput, Decision as ArbiterDecision
 from ..store.relations import KIND_EXCHANGE, KIND_REACTION, KIND_REVISION
 from ..io.dif import DIF
 from ..voice_guard import get_shared_voice_guard
@@ -72,6 +72,7 @@ from ..core.speaker_claim import aliases_of
 from ..core.tool_gate import gate_personal_tools
 from ..core.tool_text import tool_calls_from_text
 from ..core.heard import HEARD_DIRECTION
+from ..core.inner_state import asks_mood
 from ..io.oif import MI, Recalled
 from ..person_memory_manager import AGENT_SELF_ID, DEFAULT_PERSON_ID
 from .speech_check import ARRIVED_CHARS, PAST_CHARS, facts_ctx, fit_arrived, past_rows
@@ -1098,6 +1099,8 @@ class InformationProcessing:
             )
         if not self._req.accepted_offer and (note := self._re_asked_note()):
             iter_ctx = (iter_ctx + "\n\n" + note) if iter_ctx else note
+        if self._req.lifted and all(lk.action == "主LLM" for lk in self._req.lookups):
+            iter_ctx = (iter_ctx + "\n\n" + _LIFTED) if iter_ctx else _LIFTED  # 出-fm
         if self._req.accepted_offer:
             # 申し出を受けた返事（出-dj・本人の決定 b）。添えないと「しましょうか？」と聞き直しうる。差し戻しの書き直しにも載せる。
             accepted = (
@@ -1121,6 +1124,7 @@ class InformationProcessing:
             season_env=_season_env_text(),
             present_ctx=present_ctx,
             pi_ctx=_pi_ctx(self._req),
+            mood_asked=self._mood_asked(),
             iter_ctx=iter_ctx,
             workspace_ctx=workspace_ctx,
             # 角括弧タグを許すかは合成の担い手が決める（`根拠台帳` §9）。
@@ -3384,7 +3388,7 @@ class InformationProcessing:
         )
         self._pending_lifted = False
         self._req.cue_rang = False
-        self._req.cue_played = False
+        self._req.cue_played = self._req.hai = False
         self._req.skills = []  # 窓の外で選んだスキルは、その求めのあいだだけ（環-au）
         self._req.accepted_offer = ""  # 器は求めをまたいで使い回す（出-dj）
         self._req.re_asked = False
@@ -3403,6 +3407,7 @@ class InformationProcessing:
         await self._open_request(
             "quiet_request_opened" if self._unheard_at_home() else "request_opened"
         )
+        self._say_hai()
         # 窓の会話の番号は、人の言葉なら門が決めた番号（環-ar 段 B）。始めるまでに窓が切れても、窓で受けた言葉の求めにする。
         # 門を通らない求め（情動・機器）と、門が番号を付けていない言葉は、いま窓が開いているかで決める。
         wake = self._wake_window()
@@ -4187,6 +4192,10 @@ class InformationProcessing:
         """
         if device:
             self._to_device("closed", {}, device=device)
+
+    def _mood_asked(self) -> bool:
+        """この求めで、気分を聞かれたか（出-fn）。調べているあいだに言い足した言葉も見る。"""
+        return any(asks_mood(t) for t in (self._req.utterance, *(t for _, t in self._req.added)))
 
     def _re_asked_note(self) -> str:
         """聞き直されたときに主LLM へ添える 1 行（2026-12-21・本人の決定）。聞き直しでなければ空。"""
@@ -5585,6 +5594,27 @@ class InformationProcessing:
         )
         return decision
 
+    def _say_hai(self) -> None:
+        """家で名前を呼ばれたら、どう返すかを決める前にすぐ「はいっ」と言う（出-fo・2027-01-02 本人「言ってほしい」「もっと早く」
+        「名前を呼んだときだけ」）。録音を流すだけで、声は作らない。"""
+        from ..core import reaction_cue as rc
+
+        req = self._req
+        if (
+            req.trigger_kind != "発話"
+            or req.source != "voice"
+            or not req.named
+            or self._req_device()
+            or self._confirm_answered_here()  # 耳が開いていて、自分の「はいっ」を確認への答えと聞きうる
+        ):
+            return
+        try:
+            self._dif.play_cue(rc.TOOL)
+        except Exception:  # noqa: BLE001
+            logger.warning("event-loop 「はいっ」を鳴らせなかった", exc_info=True)
+            return
+        req.hai = req.cue_played = True
+
     def _start_reaction_cue(self, returned_lookups) -> "_ReactionCue | None":
         """声で話しかけた求めの最初の判断なら、機械音 A を鳴らし始める（出-bg・2026-10-10 本人の決定）。
 
@@ -6286,6 +6316,7 @@ class InformationProcessing:
             me=self._me(),
             schedule=self._req.schedule_block,
             common=self._req.from_knowledge,
+            mood=_mood_ctx() if self._mood_asked() else "",
         )
 
     def _arrived(self, memories: "list[Recalled]") -> "list[str]":
@@ -9400,6 +9431,8 @@ class _ReactionCue:
         if cue == rc.NONE or self._gen != getattr(self._ip, "_request_generation", 0):
             # 決まるまでに打ち切られて次の求めになっていたら、古い求めの合図も待ちの電子音も鳴らさない（出-dc）。
             return
+        if self._ip._req.hai:
+            return  # もう「はいっ」と言った（出-fo）
         task = self._ip._dif.play_cue(cue)
         if task is None:
             return

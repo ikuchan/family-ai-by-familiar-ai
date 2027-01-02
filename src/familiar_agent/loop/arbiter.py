@@ -39,6 +39,7 @@ from ..core.common_knowledge import is_common
 from ..core.utterance_meaning import ASK_BACK_MAX_CHARS
 from ..core.schedule_reach import schedule_days
 from ..core.skills import Skill, merged, skills_frame
+from ..core.inner_state import asks_mood
 from ..core.redact import chars
 
 logger = logging.getLogger(__name__)
@@ -1620,6 +1621,7 @@ class Arbiter:
             fields["not_person"] = name
         # 黙る依頼・名乗りの返事は、本当にやることを伝えるので約束を止めない（出-dg は）。置き換える前の名前で決める。
         acting = final in ("quiet", "lift_quiet", "claim", "deny")
+        lifted = final == "lift_quiet" or m == "入口で解いた"
         if acting:
             final = "reply_light"
         from ..core.timer_rules import is_control_word
@@ -1632,6 +1634,12 @@ class Arbiter:
                 "調停（発話）：道具が要る頼みを軽く返さず full へ：%s", chars(inp.utterance)
             )
             final = "reply_full"
+        if (
+            final in _SILENCE_JUDGED
+            and not (acting or misheard or heard)
+            and asks_mood(inp.utterance)
+        ):
+            final = "reply_full"  # 気分の数字と理由を持っている主LLM がくわしく答える（出-fn）
         if final in ("look", "see") and not inp.can_see:
             final = "reply_full"  # カメラが無いのに見ない
         if inp.capped and final not in ("silent", "reply_full") and final not in _LIGHT_WORDS:
@@ -1662,7 +1670,7 @@ class Arbiter:
             effort=effort,
             refers_time=final == "recall",
             guess=guess,
-            happened=_MISHEARD if misheard else "",
+            happened=_MISHEARD if misheard else _LIFTED if lifted else "",
             judge_silence=judge,
             # 沈んで黙るか（記-al 決定 139、158）。軽く返す・聞き返す家族の言葉で、気分と基準（晩ごとの掌握の p05）が読めたときに
             # Jev に聞く。打った言葉も聞く（仮）。
@@ -2032,6 +2040,12 @@ _SILENCE_JUDGED = frozenset({"reply_light", "ask_back"})
 _MISHEARD = (
     "名前で呼ばれたが、続きの言葉は崩れて聞き取れなかった。"
     "聞き取れなかったと伝えて、もう一度言ってほしいと短く問いかける（「？」で終える）"
+)
+
+#: 黙るのを解いた言葉への返事で、書き手に渡すこと（出-fm・2027-01-02 17:23 に、解けたと言わず、許しを問い返して終わった）。
+_LIFTED = (
+    "頼まれて黙っていたが、相手のこの言葉でいま解けた。"
+    "また話せるようになったと短く伝える（許しを問い返さない。「？」で終えない）"
 )
 
 #: 返すか黙るかの判定の決まり（出-db 段 E・2026-10-25・本人の決定ウ・形 2）。書く呼び出しの中で確かめさせると、長い指示に

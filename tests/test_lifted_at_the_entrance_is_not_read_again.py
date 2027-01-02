@@ -118,3 +118,41 @@ def test_with_things_heard_while_silent_the_main_llm_replies():
         )
     )
     assert d.branch == "full" and not d.silence_minutes
+
+
+def test_the_writer_is_told_that_the_silence_has_just_ended():
+    """書き手に、黙るのがいま解けたことを渡す（出-fm・2027-01-02 17:23 に、許しを問い返して終わった）。"""
+    from familiar_agent.loop.arbiter import _LIFTED
+
+    lifted = writer_says({"text": "うん、また話せるよ"})
+    asyncio.run(
+        decide(
+            jev=_jev(_QUIET),
+            writer=lifted,
+            utterance="パジュ、話していいよ",
+            origin="発話",
+            lifted=True,
+        )
+    )
+    assert _LIFTED in lifted.complete.call_args.args[0]
+    other = writer_says({"text": "やあ"})
+    answers = {"meaning": _a("other", 0.9), "action_other": _a("reply_light", 0.9)}
+    asyncio.run(decide(jev=_jev(answers), writer=other, utterance="パジュ、やあ", origin="発話"))
+    assert _LIFTED not in other.complete.call_args.args[0]
+
+
+def test_the_main_llm_is_told_it_too():
+    """黙っていたあいだに聞いたことがあると主LLM が返す。そちらにも、いま解けたことを渡す。"""
+    from familiar_agent.loop.arbiter import _LIFTED
+    from familiar_agent.loop.request import Lookup
+    from tests.test_reaction_cues import _ip
+
+    ip = _ip(source="voice")
+    kw = dict(present_ctx="", workspace_ctx="", iter_ctx="")
+    assert _LIFTED not in "\n".join(ip._build_system(**kw))
+    ip._req.lifted = True
+    ip._req.lookups.append(Lookup(index=1, action="主LLM", query="主LLM1", generation=0))
+    assert _LIFTED in "\n".join(ip._build_system(**kw))
+    # 道具を投げたあとの回では、もう伝えてあるので繰り返させない
+    ip._req.lookups.append(Lookup(index=2, action="get_weather", query="x", generation=0))
+    assert _LIFTED not in "\n".join(ip._build_system(**kw))

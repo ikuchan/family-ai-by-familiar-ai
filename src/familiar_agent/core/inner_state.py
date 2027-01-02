@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import math
-
+import re
 from dataclasses import dataclass
 
 #: 気分の軸の日本語名（プロンプトに出る語・設計の言葉・決定 120）と、計測ログの列名。
@@ -147,6 +147,22 @@ def drive_words(drives, fired: str, p70: DriveP70) -> str:
     if weak:
         return f"{head}（ほかに {'・'.join(weak)} がやや）"
     return head
+
+
+_MOOD_ASKED = re.compile(
+    r"((気分(?!転換)|機嫌|調子|気持ち)(は|って|を)[^。？?]{0,8}|(気分|機嫌|調子|気持ち)[、 　]*)"
+    r"(どう(?![もし])|どんな|いかが|(何|なに)(?![かでも])|教えて|聞かせて)"
+    r"|(どんな|どういう)(気分|機嫌|調子|気持ち|感情)"
+    r"|(気分|機嫌|調子|気持ち)(は|って)?[、。 　]*[？?]"
+    r"|(気分|機嫌|調子|気持ち)(は|って)[、。 　]*$"
+    r"|(気分|機嫌|調子)は?(いい|良い|よい|悪い|わるい)(の|です)?か?[？?]"
+    r"|元気(です|だった|にして(る|た|ます))?(の|か)?[。？? 　]*$"
+)
+
+
+def asks_mood(utterance: str) -> bool:
+    """気分や調子を尋ねる言葉か（出-fn）。だれの気分かは見ない（広く当て、主LLM が読んで決める）。"""
+    return bool(_MOOD_ASKED.search(utterance or ""))
 
 
 def pi_line(mood, drives, *, fired: str, usual: UsualRange, p70: DriveP70) -> str:

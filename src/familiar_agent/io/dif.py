@@ -241,6 +241,9 @@ class DIF:
         from ..core.reaction_cue import THINKING_WAV
 
         sm = self._chart()
+        # 「はいっ」に重ねない（出-fo）。`wait` なら、待つあいだに止められても「はいっ」は続く
+        if self._cue_task is not None:
+            await asyncio.wait({self._cue_task})
         try:
             if sm is not None:
                 await self._tell(sm, "thinking_cue_began")
@@ -306,8 +309,11 @@ class DIF:
             return None
 
         sm = self._chart()
+        before = self._cue_task
 
         async def _play() -> None:
+            if before is not None:
+                await asyncio.wait({before})  # 前の合図（「はいっ」）に重ねない（出-fo）
             if sm is not None:
                 await self._tell(sm, "cue_began")
             try:

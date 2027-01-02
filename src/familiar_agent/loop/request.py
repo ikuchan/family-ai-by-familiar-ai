@@ -209,6 +209,8 @@ class Request:
     skills: list[str] = field(default_factory=list)
     # 話しかけたときの合図（出-bg）。機械音 A を鳴らしたか（求めに 1 回だけ）。
     cue_rang: bool = False
+    # 名前を呼ばれて、決める前に「はいっ」と言ったか（出-fo）。言った回は、決まったあとの効果音を鳴らさない。
+    hai: bool = False
     # 決まった動作の合図（返事の合図・作り置きの声）が実際に鳴ったか（出-dc）。黙る音は、これが立っているときだけ鳴らす。
     cue_played: bool = False
     # この反復で取込が受けた返り（`lookups` の index）。W の最上部に「いま道具から返った」として

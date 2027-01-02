@@ -82,6 +82,7 @@ def facts_ctx(
     me: str | None = None,
     schedule: str = "",
     common: bool = False,
+    mood: str = "",
 ) -> str:
     """この反復でループが知っていることを、そのまま並べる。
 
@@ -108,6 +109,8 @@ def facts_ctx(
 
     `schedule` は W の頭に毎回載る家族の予定の枠（`schedule_now.schedule_block`・出-eg）。渡していなかったので、そこから
     答えた予定を「根拠が無い」と 3 回差し戻した（2027-01-01 13:49・知-ci）。
+
+    `mood` は、気分を聞かれた回の、いまの気分の数字とふだんの幅（出-fn）。
 
     `common` は、だれでも知っていて変わらないことに答える回か（`Request.from_knowledge`）。
     """
@@ -151,9 +154,14 @@ def facts_ctx(
     else:
         arrived_line = ""
     schedule_line = f"\n{_SCHEDULE_HEAD}\n{schedule}" if schedule else ""
+    mood_line = (
+        f"\nあなたのいまの気分（1 が最大。10 のうちいくつかに直して言ってよい。快＝楽しさ、不快＝嫌な感じ、高ぶり＝気持ちの高ぶり、掌握＝自信）：{mood}"
+        if mood
+        else ""
+    )
     return (
         f"[この反復で分かっていること]\n見たか：{seen_line}\n画像を受け取った：{pic}\n"
-        f"作業状態に並んだ記憶：{mem}\n{leaned_line}{schedule_line}{asked_line}{arrived_line}"
+        f"作業状態に並んだ記憶：{mem}\n{leaned_line}{mood_line}{schedule_line}{asked_line}{arrived_line}"
         f"{_KNOWN_LINE if common else ''}"
     )
 

@@ -307,3 +307,91 @@ def test_the_tool_word_is_hai():
     for folder in (sounds, *(sounds / "voices" / v for v in voices)):
         got = sorted(p.name for p in folder.glob("react_tool_*.wav"))
         assert got == ["react_tool_0.wav"], folder
+
+
+# ── 名前を呼ばれたら、決める前にすぐ「はいっ」（出-fo・2027-01-02 本人「言ってほしい」「もっと早く」「名前を呼んだときだけ」）──
+
+
+@pytest.mark.parametrize(
+    ("named", "source", "device", "said"),
+    [
+        (True, "voice", "", True),
+        (False, "voice", "", False),
+        (True, "keyboard", "", False),
+        (True, "voice", "phone", False),
+    ],
+)
+def test_hai_is_said_as_soon_as_it_is_called(named, source, device, said):
+    from familiar_agent.loop.event_loop import Trigger
+
+    ip = _ip(source=source)
+    ip._iterate = AsyncMock(return_value="")  # type: ignore[method-assign]
+
+    async def go():
+        fut = asyncio.get_running_loop().create_future()
+        await ip._begin_utterance(
+            Trigger(
+                kind="会話入力",
+                query="パジュ、明日の天気は？",
+                source=source,
+                named=named,
+                device=device,
+                future=fut,
+            )
+        )
+        await ip.close()
+
+    asyncio.run(go())
+    assert ip.cue_events == ([f"合図 {rc.TOOL}"] if said else [])
+    assert ip._req.hai is said and ip._req.cue_played is said
+
+
+def test_hai_is_not_said_while_a_confirm_is_waiting(monkeypatch):
+    """確認待ちでは耳が開いていて、自分の「はいっ」を確認への「はい」と聞きうるので言わない。"""
+    ip = _ip(source="voice")
+    ip._req.named = True
+    monkeypatch.setattr(ip, "_confirm_answered_here", lambda: True)
+    ip._say_hai()
+    assert ip.cue_events == [] and ip._req.hai is False
+    monkeypatch.setattr(ip, "_confirm_answered_here", lambda: False)
+    ip._say_hai()
+    assert ip.cue_events == [f"合図 {rc.TOOL}"]
+
+
+def test_after_hai_the_sound_effect_is_not_played():
+    ip = _ip(source="voice")
+    ip._req.hai = True
+    _decide_with(ip, _deciding("reply_full"))
+    assert ip.cue_events == ["A 開始", "A 停止", "A 停止"]
+
+
+def test_sounds_wait_for_hai_and_do_not_cut_it(monkeypatch):
+    """「はいっ」のあいだは機械音も次の合図も待つ。待っている機械音を止めても「はいっ」は途切れない。"""
+    from familiar_agent.io import dif as dif_mod
+
+    log: list[str] = []
+
+    async def play(path, *_a, **_k):
+        log.append(f"始 {path.name}")
+        await asyncio.sleep(0.05)
+        log.append(f"終 {path.name}")
+        return True
+
+    monkeypatch.setattr(dif_mod, "_play_wav", play)
+
+    async def go():
+        dif = dif_mod.DIF()
+        dif.play_cue(rc.TOOL)
+        await asyncio.sleep(0.01)
+        thinking = dif.start_thinking()
+        await asyncio.sleep(0.01)
+        thinking.stop()
+        await dif.play_cue(rc.SILENT)
+
+    asyncio.run(go())
+    assert log == [
+        "始 react_tool_0.wav",
+        "終 react_tool_0.wav",
+        "始 react_silent.wav",
+        "終 react_silent.wav",
+    ]

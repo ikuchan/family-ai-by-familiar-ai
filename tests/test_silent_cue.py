@@ -79,7 +79,7 @@ def test_without_a_cue_nothing_rings():
     ip._dif.play_cue.assert_not_called()
 
 
-def _closed_early(judged: bool):
+def _closed_early(judged: bool, hai: bool = False):
     from familiar_agent.loop.arbiter import Decision
     from familiar_agent.loop.iteration import Iteration
 
@@ -87,6 +87,7 @@ def _closed_early(judged: bool):
     ip._agent.config.event_max_iterations = 5
     ip._request_generation = 1
     ip._req.trigger_kind = "発話"
+    ip._req.hai = hai
     ip._finish = AsyncMock()
     it = Iteration(ip)
     it.decision = Decision(branch="light", text="", judged_silent=judged)
@@ -102,6 +103,11 @@ def test_the_iteration_rings_when_the_writer_judged_silent():
 def test_the_iteration_does_not_ring_when_jev_chose_silence():
     """**反証の側**：Jev が最初から黙ると決めて閉じる回は鳴らさない。"""
     _closed_early(False)._play_silent_cue.assert_not_called()
+
+
+def test_the_iteration_rings_when_hai_was_already_said():
+    """「はいっ」と言ったあとで Jev が黙ると決めたら、黙る音で伝える（出-fo）。"""
+    _closed_early(False, hai=True)._play_silent_cue.assert_called_once()
 
 
 def test_the_main_llm_silence_mark_rings():
