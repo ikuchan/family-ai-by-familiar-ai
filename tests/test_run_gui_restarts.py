@@ -283,14 +283,19 @@ def test_parts_left_by_a_killed_paju_are_ended_before_the_restart(tmp_path, unit
 
 @pytest.mark.parametrize(("unit", "limit"), [("paju-test", "3221225472"), ("other-test", "max")])
 def test_only_a_part_of_paju_may_be_moved_to_the_disk(tmp_path, unit, limit):
-    """自分の枠（`paju-…`）でだけ、ディスクへ追い出してよい量を 3 GiB までにする（環-bv）。ほかの枠は変えない。"""
+    """自分の枠（`paju-…`）でだけ、ディスクへ追い出してよい量を 3 GiB までにする（環-bv）。ほかの枠は変えない。
+
+    systemd は枠の設定を当て直すことがあり、そのとき自分の知らない上限を消す。当て直したあとの値を見る。
+    """
     if subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True).returncode:
         pytest.skip("ユーザーの systemd に届かない")
     fake = tmp_path / "fake.sh"
     seen = tmp_path / "seen"
     fake.write_text(
         "#!/usr/bin/env bash\n"
-        f"cat \"/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)/memory.swap.max\" > {seen}\n",
+        "own=$(sed -n 's/^0:://p' /proc/self/cgroup)\n"
+        'systemctl --user set-property --runtime "${own##*/}" CPUWeight=100\n'
+        f'cat "/sys/fs/cgroup$own/memory.swap.max" > {seen}\n',
         encoding="utf-8",
     )
     fake.chmod(0o755)

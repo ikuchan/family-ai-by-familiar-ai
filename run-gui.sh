@@ -52,8 +52,9 @@ esac
 
 # ほかの仕事がメモリを使ったとき、ディスクへ追い出してよい量を 3 GiB までにする（環-bv）。上限が無いと、いつも使う分まで
 # 追い出され、次の一言で思い出すのに 5〜7 秒かかった。使わない分（2027-01-01 に 3.3 GiB ほど）は、いままでどおり追い出せる。
+# 枠のファイルに直に書くと、systemd が設定を当て直したときに消える（2027-01-02 に上限なしで動いていた）。systemd に覚えさせる。
 if [ -n "$own_scope" ]; then
-    echo 3G 2>/dev/null > "$own_scope/memory.swap.max" \
+    systemctl --user set-property --runtime "${own_scope##*/}" MemorySwapMax=3G 2>/dev/null \
         || echo "$(now) 追い出してよい量の上限を決められなかった" | tee -a "$restart_log"
 fi
 
