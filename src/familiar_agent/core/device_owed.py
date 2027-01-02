@@ -30,6 +30,8 @@ STATE_KEY = "device_owed"
 LAST_KEY = "device_owed_last"
 QUESTION = "問い"
 MORE = "続き"
+#: 足りない答えを伝えて「もう一度聞く？」と尋ねた（環-bz）。覚えたときから、答えを待っている。
+AGAIN = "聞き直し"
 #: 覚えておく長さ（2026-12-28 本人。cl の答えを 3 日待つようにしたあとも、聞かれたことは 24 時間のまま）。
 KEEP = timedelta(hours=24)
 #: 確かめたあと、次の言葉をその答えとして読む長さ（仮）。
@@ -62,6 +64,18 @@ def _load() -> "list[dict] | None":
     if not ok:
         return None  # 読めないときは書かない（空として上書きしない）
     return [x for x in raw if isinstance(x, dict)] if isinstance(raw, list) else []
+
+
+def asked_again(device: str, person: str, text: str, now: datetime) -> None:
+    """「もう一度聞く？」と尋ねたところなので、次の言葉をその答えとして読む。`text` は「はい」のときにすること。"""
+    row = {"id": uuid.uuid4().hex, "device": device, "person": person, "kind": AGAIN}
+    row |= {"text": str(text)[:TEXT_MAX], "at": now.isoformat(), "asked": now.isoformat()}
+    with _LOCK:
+        items = _load()
+        if items is not None:
+            rest = [x for x in items if _alive(x, now)]
+            rest = [x for x in rest if (x.get("device"), x.get("kind")) != (device, AGAIN)]
+            state_json.write(STATE_KEY, [*rest, row])
 
 
 def owe(device: str, person: str, kind: str, text: str, now: datetime, item_id: str = "") -> str:
@@ -196,7 +210,7 @@ def reopen(item_id: str, now: datetime) -> None:
 def asked_text(item: dict, now: datetime) -> str:
     """答えるときに読む問い。時間がたっていれば聞かれた時刻を添える（きのうの夜の「明日」を、今日から数えないように）。"""
     text, at = str(item.get("text") or ""), _time(item, "at")
-    if at is None or item.get("kind") == MORE:
+    if at is None or item.get("kind") in (MORE, AGAIN):
         return text
     tz = clock.local_tz()
     if now - at < cl_requests.JUST_NOW and at.astimezone(tz).date() == now.astimezone(tz).date():
@@ -210,6 +224,8 @@ def question(item: dict, now: datetime) -> str:
     when = cl_requests.asked_when(_time(item, "at"), now)
     if item.get("kind") == MORE:
         return f"{when}お伝えしたことに、まだ続きがあります。聞きますか？"
+    if item.get("kind") == AGAIN:
+        return f"{when}お伝えしたことは、足りないところがありました。もう一度聞きますか？"
     text = str(item.get("text") or "")
     quote = text if len(text) <= QUOTE_MAX else text[:QUOTE_MAX] + "…"
     return f"{when}聞かれた「{quote}」に、まだ答えていません。答えますか？"

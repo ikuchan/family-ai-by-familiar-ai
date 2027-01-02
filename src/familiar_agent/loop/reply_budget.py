@@ -17,6 +17,8 @@ from dataclasses import dataclass
 _DEFAULT = (40, 80)  # low／medium・調べていない
 _HIGH = (80, 160)  # 人が「よく考えて」と明示したとき
 _RESEARCHED = (160, 240)  # この求めでネット調査をした（effort に依らず優先）
+#: 遅れた答えを伝えるとき（仮・環-bz）。何のことかを先に言い、足りないことともう一度聞くかまで入る長さ。
+_RELAYED = (60, 120)
 _SOLILOQUY = (20, 40)  # 情動が起点（独り言・情-e）
 
 #: 思考分（トークン）。effort ごとに、考えるかもしれない分を積む。
@@ -64,7 +66,13 @@ class ReplyBudget:
 
 
 def decide(
-    *, effort: str, researched: bool, w_count: int, origin: str = "発話", talking: bool = False
+    *,
+    effort: str,
+    researched: bool,
+    w_count: int,
+    origin: str = "発話",
+    talking: bool = False,
+    relayed: "int | None" = None,
 ) -> ReplyBudget:
     """長さと `max_tokens` を決める。
 
@@ -72,10 +80,13 @@ def decide(
     - `researched`：この求めで `search_deferred`／`fetch_deferred` を投げたか
     - `w_count`：W に載った記憶の件数（申告 1 件ずつぶんのトークン）
     - `talking`：情動が話しかける軸で起きたか（`TALKING_AXES`・出-at）。字数は独り言と同じ
+    - `relayed`：遅れた答えを伝える求めなら、縮めずに言う答えの字数（縮めてよければ 0・環-bz）
     """
     effort = effort if effort in _THINKING else "low"
     if origin == "情動":
         target, limit = _SOLILOQUY
+    elif relayed is not None:
+        target, limit = (relayed + n for n in _RELAYED) if relayed else _RELAYED
     elif researched:
         target, limit = _RESEARCHED
     elif effort == "high":

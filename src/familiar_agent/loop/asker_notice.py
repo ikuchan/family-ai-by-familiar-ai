@@ -4,7 +4,7 @@
 返事の声でその人だと分かれば、次の回に中身を言う。ほかの家族だと分かっているあいだは、何も言わない。
 
 答えは頼み中の行（`core/cl_requests`）に持ったままにし、声になったのを確かめてから外す。ここが持つのは、いま伝えている最中かと、
-だれかが来てからの時刻だけで、消えても同じ答えをもう一度言うだけである。パジュの状態（耳・頭・口・体）ではない。
+だれかが来てからの時刻だけで、消えても同じ答えをもう一度言うだけである（`設計方針_パジュの状態` §3.7 の「伝えている」）。
 """
 
 from __future__ import annotations
@@ -33,6 +33,20 @@ AWAY_SEC = 300.0
 #: 来てから名前を呼ぶまで待つ長さ（秒・仮）。そのあいだに話せば、声でだれか分かる。だれか分かっていた人が見えなくなったときは、
 #: 同じ人がまだ居るとみて `AWAY_SEC` のあいだ呼ばない（顔の持ち時間は 10 秒で切れる）。
 LOOK_SEC = 5.0
+#: 1 つの答えを、主LLM に考えさせる回数（仮・環-bz）。そのあとは届いた文で伝える。
+THINK_MAX = 2
+
+
+@dataclass(frozen=True)
+class Relay:
+    """主LLM が考えて伝える、遅れた答えの宛先（環-bz）。`device` が空なら家。`request` と `name` は頼みの文と頼んだ相手。"""
+
+    device: str
+    person: str
+    who: str
+    request: str
+    name: str
+    whole: int = 0  # 詳しく頼まれた答えの字数（縮めずに言う）。縮めてよければ 0
 
 
 @dataclass(frozen=True)
@@ -43,6 +57,7 @@ class Notice:
     still: "Callable[[], bool]"
     told: "Callable[[bool | None], None]"
     refused: "Callable[[], None]" = lambda: None
+    relay: "Relay | None" = None
 
 
 def _key(n: dict) -> str:
@@ -63,6 +78,9 @@ class AskerNotices:
         self._pushed = 0  # 積んだ数。前に積んだ求めが待ち行列に残っていても、2 度言わない
         self._failed: dict[str, int] = {}  # 発話前の検査に止まった回数
         self._retry = RETRY_SEC
+        # 主LLM で伝えられなかった答え。次は考えずに、届いた文で伝える（環-bz）
+        self._plain: set[str] = set()
+        self._thought: dict[str, int] = {}  # 考える求めにした回数
 
     async def round(self, notices: "list[dict]", now: float, at: datetime) -> None:
         """知らせを見て、伝えられるものを 1 つだけ積む。"""
@@ -122,19 +140,38 @@ class AskerNotices:
                 self._failed.pop(_key(n), None)
 
     def _push(
-        self, content: str, now: float, still, done, *, keys: "list[str]", passes_gate: bool
+        self,
+        content: str,
+        now: float,
+        still,
+        done,
+        *,
+        keys: "list[str]",
+        passes_gate: bool,
+        relay: "Relay | None" = None,
     ) -> None:
         self._wait_until = now + GIVE_UP_SEC
         self._pushed += 1
         mine = self._pushed
+        if relay is not None:
+            # 考えるあいだに相手が居なくなることが続いても、主LLM を何度も呼ばない
+            for k in keys:
+                self._thought[k] = self._thought.get(k, 0) + 1
 
         def told(spoken: "bool | None") -> None:
             if spoken:
                 self._retry = RETRY_SEC
                 done()
+            elif relay is not None:
+                # 積んだ時に決めると、待っているあいだに届いた文も送って、2 度伝える
+                self._plain.update(
+                    k for k in keys if spoken is False or self._thought[k] >= THINK_MAX
+                )
             if mine != self._pushed:
                 return
-            self._wait_until = self._now + self._retry if spoken is False else 0.0
+            # 端末へは、次は届いた文をそのまま送れるので待たない。家は声が出なかったのかもしれないので、あけてやり直す
+            wait = spoken is False and (relay is None or not relay.device)
+            self._wait_until = self._now + self._retry if wait else 0.0
             if spoken is False:
                 self._retry = min(self._retry * 2, GIVE_UP_SEC)
 
@@ -147,7 +184,10 @@ class AskerNotices:
             content,
             passes_gate=passes_gate,
             notice=Notice(
-                lambda: mine == self._pushed and self._may_notify() and still(), told, refused
+                lambda: mine == self._pushed and self._may_notify() and still(),
+                told,
+                refused,
+                relay,
             ),
         )
 
@@ -161,14 +201,52 @@ class AskerNotices:
 
         logger.info("cl：頼んだ人だと分かったので、%s %d 件を伝える", group[0]["kind"], len(group))
         # 声で分かった人はカメラに映っていないことがあるので、出口の門（在席）は通り抜ける。
+        relay = self._relay(group[0])
         self._push(
-            cl_requests.for_asker(group[0]),
+            cl_requests.for_asker(group[0]) if relay is None else cl_requests.to_think(group[0]),
             now,
             lambda: self._agent.is_here(person),
             done,
             keys=keys,
             passes_gate=True,
+            relay=relay,
         )
+
+    def _relay(self, n: dict) -> "Relay | None":
+        """主LLM に考えさせる答えなら宛先。声で言わない人の答え、届かなかった頼み、途中の知らせ、前に主LLM で伝えられなかった
+        答えは None（決まった文か、届いた文で伝える）。"""
+        if n["kind"] != "answer" or _key(n) in self._plain:
+            return None
+        whole = len(n["text"]) if n["whole"] else 0
+        return Relay(n["device"], n["person"], n["who"], n["request"], n["name"], whole)
+
+    def delivered(self, n: dict) -> bool:
+        """端末へ、もう伝えたか。行から外せなくても 2 度伝えないよう、忘れない。"""
+        return _key(n) in self._told
+
+    def to_device(self, n: dict, now: float) -> bool:
+        """端末から頼まれたことの答えを、主LLM が考えて伝える求めにする（環-bz）。引き受けたら真。
+
+        偽なら、呼び手が届いた文をそのまま送る。家で黙っているあいだと音楽のあいだは引き受けない（求めが入口で止まるため）。
+        """
+        self._now = now
+        key = _key(n)
+        relay = self._relay(n)
+        if relay is None or not self._may_notify():
+            return False
+        if now < self._wait_until:
+            return True  # ほかの答えを伝えている最中
+        logger.info("cl：端末から頼まれたことの答えを、考えてから伝える")
+        self._push(
+            cl_requests.to_think(n),
+            now,
+            lambda: self._ip.device_ready(n["device"], n["person"], relaying=True),
+            lambda: self._told.add(key),
+            keys=[key],
+            passes_gate=True,
+            relay=relay,
+        )
+        return True
 
     def _in_talk(self) -> bool:
         """会話の窓が開いているか。返事を 1 つ終えても、遊びややりとりは続いている。"""

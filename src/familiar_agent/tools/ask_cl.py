@@ -93,12 +93,14 @@ class AskClTool:
         speaker: "Callable[[], str]",
         judge: Any,
         device: "Callable[[], tuple[str, str]]" = lambda: ("", ""),
+        said: "Callable[[], str]" = lambda: "",
         wait_sec: float = WAIT_SEC,
         poll_sec: float = POLL_EVERY_SEC,
     ) -> None:
         self._speaker = speaker
         self._judge = judge  # 判定の相手（メールを送る頼みかを聞く）。必ず渡す（渡し忘れで守りが抜けないように・見直しの指摘）
         self._device = device  # いまの求めの端末（家は空）と人の id。遅れた答えを返す先
+        self._said = said  # 家族が言った元の言葉。答えが遅れて来たときに、主LLM が見る（環-bz）
         self._wait_sec = wait_sec
         self._poll_sec = poll_sec
         self.people: "tuple[dict[str, str], ...]" = ()  # 頼める人の名簿（口から読む・無ければ宛先なしで頼む）
@@ -182,6 +184,7 @@ class AskClTool:
             logger.warning("cl：話し手を読めなかったので頼まない", exc_info=True)
             who = ""
         device, person = self._device()  # 送るのを待つあいだに求めが替わりうるので、先に読む
+        said = self._said()
         if not who:
             logger.info("cl：話し手が分からないので頼まない（%s）", chars(request))
             return NO_SPEAKER, False
@@ -219,6 +222,7 @@ class AskClTool:
             person=person,
             name=name,
             who=who,
+            said=said,
         )
         wait_sec = min(self._wait_sec, WAIT_NAMED_SEC) if to else self._wait_sec
         if device:  # 続きを頼み直せたので、返せていない「続き」を消す

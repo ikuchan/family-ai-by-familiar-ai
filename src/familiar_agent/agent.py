@@ -292,6 +292,7 @@ class EmbodiedAgent:
             speaker=self._speaker_name_if_known,
             judge=self._jev,
             device=self._asking_device,
+            said=lambda: self._info_processing.said_so_far(),
         )
         # ストップウォッチ（知-u・2026-09-18）。タイマーとは別物：表 `stopwatches`・鳴らない・確認しない・
         # 黙らない・同時 1 本・寿命 6 時間で T が止める。止める口は道具 `stop_stopwatch` と命令 `/stopwatch stop`。

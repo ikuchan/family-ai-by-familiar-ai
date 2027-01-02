@@ -532,9 +532,7 @@ class Tonic:
         self._cl_polled_at = now
         at = clock.now_utc()
         try:
-            notices = await cl_requests.settle(
-                at, getattr(getattr(self, "_agent", None), "backend", None)
-            )
+            notices = await cl_requests.settle(at)
         except Exception:  # noqa: BLE001
             logger.warning("cl：頼み中の返事を確かめられなかった", exc_info=True)
             self._cl_polled_at = now + cl_requests.RETRY_SEC
@@ -542,11 +540,16 @@ class Tonic:
         sent: set[str] = self.__dict__.setdefault("_cl_sent", set())  # 端末へ送った頼み
         gone: list[str] = []
         told: list[str] = []
+        asker: "AskerNotices | None" = getattr(self, "_asker", None)
+        # 端末あては別の器にする。家で声にできずに待っているあいだも、端末への答えを止めない（環-bz）
+        phones: "AskerNotices | None" = getattr(self, "_phones", None)
         if getattr(self, "_agent", None) is not None:  # 殻だけの器（試験）でも落ちない
-            if getattr(self, "_asker", None) is None:
-                self._asker = AskerNotices(self._agent, self._ip, self._dif, self._may_notify)
+            if asker is None:
+                parts = (self._agent, self._ip, self._dif, self._may_notify)
+                asker, phones = AskerNotices(*parts), AskerNotices(*parts)
+                self._asker, self._phones = asker, phones
             # 知らせが無くても、だれが居たかを見ておく
-            await self._asker.round(notices, now, at)
+            await asker.round(notices, now, at)
         for n in notices:
             if n["person"] and not n["device"]:
                 continue
@@ -557,13 +560,15 @@ class Tonic:
             if n["device"]:
                 # 端末からの頼みは、その端末へ返す。つながるまで頼み中のまま残し、家では言わない（2026-12-28 本人）。
                 # 送るのは 1 度だけ（頼み中から外せないと、同じ答えを毎回読み上げる）。
-                if n["id"] in sent:
+                if n["id"] in sent or (phones is not None and phones.delivered(n)):
                     gone.append(n["id"])
                 elif not await asyncio.to_thread(
                     device_owed.waiting, n["device"], at
                 ) and self._ip.device_ready(n["device"], n["person"]):
                     # 「答えますか？」の答えを待つあいだは重ねない（「はい」がどちらへの答えか分からなくなる・環-br）。
                     # 端末は送る直前に見る（待つあいだに切れると、答えが消える）
+                    if phones is not None and phones.to_device(n, now):
+                        continue  # 主LLM が考えて伝える。送れたら、次の回に行を外す（環-bz）
                     sent.add(n["id"])
                     gone.append(n["id"])
                     await self._ip.tell_device_later(

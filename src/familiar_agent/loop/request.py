@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from dataclasses import dataclass, field
 
 if TYPE_CHECKING:
-    from .asker_notice import Notice
+    from .asker_notice import Notice, Relay
 
 
 @dataclass
@@ -102,6 +102,8 @@ class Request:
     passes_gate: bool = False
     #: 伝わったかを知らせ返す相手（頼んだ人への答え・環-bw）。閉じるときに 1 度だけ知らせる。
     notice: "Notice | None" = None
+    # 主LLM が考えて伝える、遅れた答えの宛先（環-bz）。知らせ（`notice`）を外したあとも、求めを閉じるまで残る。
+    relay: "Relay | None" = None
     #: 名前だけ呼んだあとの言葉に添える 1 行（中身を作らせない・環-bw）。
     after_call: str = ""
     # **決める反復**（軽量LLM が司る反復）を数える。上限に達した反復は recall を渡さない。

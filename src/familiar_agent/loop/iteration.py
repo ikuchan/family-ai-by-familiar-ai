@@ -291,6 +291,7 @@ class Iteration:
             w_count=len(memories),
             origin=ip._req.trigger_kind,
             talking=ip._talking(),
+            relayed=None if ip._req.relay is None else ip._req.relay.whole,
         )
         skills_text = await ip._skills_text()
         system = ip._build_system(
@@ -315,10 +316,9 @@ class Iteration:
             window=ws.window_blocks,  # 窓の会話の見出しと行（環-ar 段 D）
             skills=skills_text,  # 載せているスキル（環-au）
         )
+        said = self.utterance or ip._asked_in_full()
         # 起点が人の発話ならそのまま、情動・機器なら内的な出来事として渡す（空文字は API が受けない）。
-        user_msg = agent.backend.make_user_message(
-            ip._user_content(self.utterance or ip._req.cue, memories)
-        )
+        user_msg = agent.backend.make_user_message(ip._user_content(said, memories))
         # **投げて終わる。** 返りは QC を通り、次の反復（出す反復）が実行する。
         ip._dispatch_main_llm(
             messages=[user_msg],

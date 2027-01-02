@@ -21,6 +21,8 @@ MARK = "〔最終版 "
 COURSE_MARK = "。経緯："
 #: 最終版の向き（記-u 段 1）。窓の最終版も同じ向き。
 DIRECTION = "最終版"
+#: 遅れた答えを、頼んだ人の端末へ送って閉じた（環-bz）。言った中身は、頼んだ人だけの面の記録が持つ。
+SENT = "端末へ伝えた"
 
 
 def head(start: datetime, end: datetime, tz: "tzinfo | None" = None) -> str:
@@ -55,6 +57,8 @@ def _answer(outcome: str, answer: str, block_reason: str, timed_out: bool = Fals
         return "打ち切った"
     if outcome == "発話":
         return f"「{answer}」と答えた"
+    if outcome == SENT:
+        return "頼んだ人の端末へ伝えた"
     if outcome == "独白":
         reason = f"（{block_reason}）" if block_reason else ""
         return f"「{answer}」と言おうとしたが、言えなかった{reason}"

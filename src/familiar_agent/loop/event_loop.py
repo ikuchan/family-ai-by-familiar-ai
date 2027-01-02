@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ..backends.types import TurnResult
-    from .asker_notice import Notice
+    from .asker_notice import Notice, Relay
 
 from ..poses import DIRECTIONS, asked_target, asks_to_turn, beside_a_place, nearest_pose, only_turn
 from ..scene import extract_entities, read_photo
@@ -353,6 +353,10 @@ def heard_note(kind: str, at: "datetime | None") -> str:
     if kind != "発話" or at is None:
         return ""
     return f'\n(heard :datetime "{clock.now_local_str(at)}")'
+
+
+#: 遅れた答えを伝える求めで、主LLM へ渡す文の長さ（字）。元の言葉と頼みの文が 400 字ずつ、答えが 1,000 字（環-bz）。
+RELAY_MAX = 2500
 
 
 def _has_more(text: str) -> bool:
@@ -822,9 +826,12 @@ class InformationProcessing:
         head = final_version.head(start, end)
         body = final_version.body(
             trigger_kind=req.trigger_kind or "発話",
-            asked=req.request_text
-            if outcome == "発話" or req.trigger_kind != "機器"
-            else cl_requests.noted(req.request_text),
+            asked=cl_requests.noted(req.request_text)
+            if outcome != "発話" and req.trigger_kind == "機器"
+            # 主LLM への指示（「いまは頼み直せない」など）を記憶に残さない（環-bz）
+            else cl_requests.relayed(req.relay.who, req.relay.request, req.relay.name)
+            if req.relay is not None
+            else req.request_text,
             added=[t for _, t in req.added],
             outcome="打ち切り" if aborted else outcome,
             answer=text,
@@ -1286,7 +1293,9 @@ class InformationProcessing:
 
     def _version_content(self, *, aborted: bool = False) -> str:
         """いまの求めの状態を、1つの版の content として組み立てる（組み方は `workspace.version_text`・出-bw）。"""
-        return workspace.version_text(self._req, aborted=aborted)
+        text = workspace.version_text(self._req, aborted=aborted)
+        # 遅れた答えの中身は、伝える前に記録へ書かない（環-bz・ほかの人との会話で思い出されないように）
+        return text if self._req.relay is None else cl_requests.noted(text)
 
     @property
     def _in_flight_count(self) -> int:
@@ -1683,6 +1692,8 @@ class InformationProcessing:
                 # （決定ロ・2026-11-15）。
                 if not kind or self._delivery_block_reason() or self._never_speaks():
                     played: "bool | None" = True
+                elif self._req.relay is not None and self._req.relay.device:
+                    played = True  # 端末が頼んだ求めではないので、考え中と知らせない（環-bz）
                 elif self._req_device():
                     # 端末の求めでは家で鳴らさず、何の合図かだけを端末へ送る（b1・端-b 段 1-ろ-2）
                     says = getattr(self, "_device_says", 0)
@@ -1855,13 +1866,15 @@ class InformationProcessing:
             # この求めで調べものを使い切った・失敗したなら通さない（窓の中は道具の一覧で外せないので、ここで外す）。
             retry_search = (
                 retries > 0
+                and self._req.relay is None
                 and not capped
                 and not say_asked
                 and "search_deferred" not in self._req.spent_actions
                 and "search_deferred" not in self._req.failed_actions
             )
             narrow = ("say", "search_deferred") if retry_search else ("say",)
-            say_only = capped or retries > 0 or say_asked
+            # 遅れた答えを伝える求めも say だけ（環-bz）。頼み直しは、家族に聞いてから次の言葉でする。
+            say_only = capped or retries > 0 or say_asked or self._req.relay is not None
             # プロンプトキャッシュを使うか（出-bs 段 2）。層 3 が直近 7 日の続き方で入り切りする。使わないなら固定部分と
             # 道具の印を付けない（組を 1 本の文にすれば、どの backend も印を付けない）。
             cache_on = main_llm_cache_on()
@@ -3324,19 +3337,28 @@ class InformationProcessing:
         self._pending_source = ""
         self._req.named = bool(getattr(self, "_pending_named", False)) if kind == "発話" else False
         self._pending_named = False
-        self._req.device = str(getattr(self, "_pending_device", "")) if kind == "発話" else ""
+        # 遅れた答えを伝える機器の求め（環-bz）は、宛先の端末と人を知らせが持つ。家の求めなら端末は空。
+        notice: "Notice | None" = self.__dict__.pop("_pending_notice", None)
+        self._req.notice = notice
+        self._req.relay = relay = notice.relay if notice is not None else None
+        self._req.device = (
+            str(getattr(self, "_pending_device", ""))
+            if kind == "発話"
+            else (relay.device if relay is not None else "")
+        )
         self._req.closed_told = False
-        self._req.notice = None
         self._req.after_call = self._after_call() if kind == "発話" and not self._req.device else ""
         self._req.credit_told = False
         self._pending_device = ""
         # 端末の求めの話者は求めが持つ（家の顔ぶれにも明示の話者にも書かない・端-b 段 1-ろ-3・b3）。
         self._req.speaker = (
-            self._resolve_device_speaker(str(getattr(self, "_pending_speaker", "") or ""))
-            if self._req.device
-            else None
+            None
+            if not self._req.device
+            else (relay.person or None, relay.who)
+            if relay is not None
+            else self._resolve_device_speaker(str(getattr(self, "_pending_speaker", "") or ""))
         )
-        if self._req.speaker is not None:
+        if self._req.speaker is not None and relay is None:
             self._note_device_person(self._req.device, self._req.speaker[0])
         self._pending_speaker = ""
         # 端末が添えた居場所も求めが持つ（ログにも DB にも書かない・家の求めでは空）
@@ -3378,7 +3400,7 @@ class InformationProcessing:
         # 頭が寝ていれば、起きるまで待ってから開く（案 A′・2026-11-18 本人の決定）。種別が決まった直後に開くので、窓の番号と
         # 起点の書き込みは起きたあとに決まる。
         await self._open_request(
-            "quiet_request_opened" if self._never_speaks() else "request_opened"
+            "quiet_request_opened" if self._unheard_at_home() else "request_opened"
         )
         # 窓の会話の番号は、人の言葉なら門が決めた番号（環-ar 段 B）。始めるまでに窓が切れても、窓で受けた言葉の求めにする。
         # 門を通らない求め（情動・機器）と、門が番号を付けていない言葉は、いま窓が開いているかで決める。
@@ -3391,7 +3413,8 @@ class InformationProcessing:
             if self._paju().window_owner_at(time.monotonic()) == self._req.device
             else 0
         )
-        self._req.request_text = text[:500]
+        limit = 500 if relay is None else RELAY_MAX  # 遅れた答えは切らずに渡す
+        self._req.request_text = text[:limit]
         self._req.live_version_id = None
         self._close_open_lookups(self._req.lookups, state=_intents.CLOSED)
         self._req.lookups.clear()
@@ -3422,7 +3445,7 @@ class InformationProcessing:
         # このターンを起こした記録を控え、前のターンとつなぐ。控えないと、問いだけが
         # やりとりの関係にも拡散想起の母集合にも入らない。
         self._note_origin(obs_id)
-        self._req.cue = text[:500]
+        self._req.cue = text[:limit]
 
     async def push_utterance(
         self,
@@ -4149,8 +4172,8 @@ class InformationProcessing:
         家の求めと、もう知らせた求めは空。待つ前に同期で呼ぶ（待つあいだに次の求めが器を使い始めると、その求めに印してしまう）。
         """
         req = self.__dict__.get("_req")  # 殻だけの器（テスト）でも落ちない
-        if req is None or getattr(req, "closed_told", False):
-            return ""
+        if req is None or getattr(req, "closed_told", False) or getattr(req, "relay", None):
+            return ""  # 遅れた答えを考えている求めは、端末に見せていない（環-bz）
         device = self._req_device()
         if device:
             req.closed_told = True
@@ -4186,8 +4209,13 @@ class InformationProcessing:
 
         device = self._req_device()
         req = self.__dict__.get("_req")
-        if not device or req is None or getattr(req, "credit_told", False):
-            return
+        if (
+            not device
+            or req is None
+            or getattr(req, "credit_told", False)
+            or getattr(req, "relay", None)
+        ):
+            return  # 遅れた答えは、次の回に届いた文のまま送る（環-bz）
         name = str(getattr(getattr(self._agent, "backend", None), "credit_name", "") or "")
         key = credit.notice_key(name, err)
         if key is None:
@@ -4197,8 +4225,8 @@ class InformationProcessing:
         logger.info("event-loop 端末の求めへ、主LLM が使えないことを知らせる（%s）", key)
         self._to_device("say", {"text": text, "display": text, "recorded": f"credit_{key}"})
 
-    def _to_device(self, kind: str, payload: dict, *, device: "str | None" = None) -> None:
-        """端末へ送る（`device` を渡さなければ、いまの求めの端末）。送り先が無い・落ちたら、ログに残して続ける（家では鳴らさない）。"""
+    def _to_device(self, kind: str, payload: dict, *, device: "str | None" = None) -> bool:
+        """端末へ送る（`device` を渡さなければ、いまの求めの端末）。送り先が無い・落ちたら、ログに残して偽を返す（家では鳴らさない）。"""
         current = device is None
         device = self._req_device() if device is None else device
         if kind == "say":
@@ -4209,11 +4237,13 @@ class InformationProcessing:
         listener = getattr(self, "_on_device", None)  # 殻だけの器（テスト）でも落ちない
         if listener is None:
             logger.warning("event-loop 端末へ返す口が無いまま送ろうとした（%s）", kind)
-            return
+            return False
         try:
             listener(device, kind, payload)
         except Exception:  # noqa: BLE001
             logger.exception("event-loop 端末へ送れなかった（%s）", kind)
+            return False
+        return True
 
     def _note_device_person(self, device: str, person: "str | None") -> None:
         """その端末で最後に名前を押した人を覚える（共用の端末で、別の人に答えを見せないため・環-bj）。"""
@@ -4230,8 +4260,8 @@ class InformationProcessing:
         言い足しも一緒に覚える。`last`＝言い足した人（聞いた人と違うことがある）。
         """
         device, speaker = self._req_device(), self._device_speaker()
-        if not device or speaker is None:
-            return
+        if not device or speaker is None or self._req.relay is not None:
+            return  # 遅れた答えは `cl_requests` の行が覚えている
         words = [self._req.owed_text or self._req.request_text, *(t for _, t in self._req.added)]
         names = "|".join(re.escape(n) for n in self._agent.config.agent_names or [] if n)
         if names:  # 確かめる文に、呼びかけの名前を入れない
@@ -4260,6 +4290,8 @@ class InformationProcessing:
         device = self._req_device()
         if not device or (gen is not None and gen != self._request_generation):
             return
+        if self._req.relay is not None:
+            return  # 遅れた答えを伝える求めは、端末から聞かれたことではない（環-bz）
         said = outcome == "発話"
         # cl に頼んで待っている答えは、来たら端末へ届く（`cl_requests`）。返せていないとは数えない
         handed = any(
@@ -4304,26 +4336,43 @@ class InformationProcessing:
         got = self.__dict__.get("_device_more", {}).get(device)
         return got is not None and clock.now_utc() - got[3] <= device_owed.ANSWER_WITHIN
 
-    def device_ready(self, device: str, person: str) -> bool:
+    def device_ready(self, device: str, person: str, *, relaying: bool = False) -> bool:
         """端末へ、`person` が頼んだことの遅れた答えを送れるか（環-bj）。
 
         その端末の求めが開いていれば、返事と取り違えるので送らない。最後に使ったのが別の人なら、頼んだ人が使うまで待つ。
+        `relaying`＝その答えを考えている求め自身が聞いている（環-bz）。ほかの知らせや問いは、終わるまで待たせる。
         """
         if self.__dict__.get("_device_last", {}).get(device, person) != person:
             return False
         link = getattr(self._agent, "_device_link", None)
         if link is None or not link.ready(device):
             return False
+        if relaying and self._req.relay is not None and self._req.relay.device == device:
+            return True  # いま開いているのは、その答えを伝える求め（環-bz）
         return not (self._req_device() == device and self._device_speaker() is not None)
 
     async def tell_device_later(
-        self, device: str, text: str, person: str, *, request: str = "", name: str = ""
-    ) -> None:
+        self,
+        device: str,
+        text: str,
+        person: str,
+        *,
+        request: str = "",
+        name: str = "",
+        display: str = "",
+        on_sent: "Callable[[bool], None] | None" = None,
+    ) -> bool:
         """端末から cl に頼んだこと（`request`）の、遅れて来た答えを、その端末へ送る（環-bj）。家では言わない。
 
-        続けて「詳しく」と聞かれたときに分かるよう、言った事実を、頼んだ人（`person`）だけの面で記憶に書く。
+        続けて「詳しく」と聞かれたときに分かるよう、言った事実を、頼んだ人（`person`）だけの面で記憶に書く。返りと `on_sent` は
+        送れたか。`on_sent` は、記憶に書くのを待つ前に呼ぶ（待つあいだに止められても、2 度送らない）。
         """
-        self._to_device("say", {"text": text, "display": text, "late": True}, device=device)
+        say = {"text": text, "display": display or text, "late": True}
+        sent = self._to_device("say", say, device=device)
+        if on_sent is not None:
+            on_sent(sent)
+        if not sent:
+            return False
         self._to_device("closed", {}, device=device)  # 声が続かなくても、アプリの耳を戻す
         if request and _has_more(text):
             self.__dict__.setdefault("_device_more", {})[device] = (
@@ -4334,7 +4383,8 @@ class InformationProcessing:
                 name or "cl",
             )
         face = dict(writer_id=AGENT_SELF_ID, participants=[person] if person else [])
-        await self._write_said(f"自分が答えた：{text}", "発話", face, aborted=True)
+        await self._write_said(f"自分が答えた：{display or text}", "発話", face, aborted=True)
+        return True
 
     def note_called(self, people: "dict[str, str]") -> None:
         """「◯◯あての知らせがあるよ」と呼んだ相手（id → 名前）を控える（環-bw）。"""
@@ -4383,7 +4433,11 @@ class InformationProcessing:
         logger.info("event-loop %s により求めを打ち切る", reason)
         # 打ち切りは画面の仕事から呼ばれ、待つあいだに次の求めが始まることがある。端末は待つ前に控える。
         hushed, owed_id = self._req_device(), getattr(self._req, "owed_id", "")
-        if hushed:
+        if self._req.relay is not None and self._req.relay.device and self._req.notice is not None:
+            # 考えるのをやめる。答えは次の回に、届いた文のまま送る（環-bz）
+            self._req.notice.told(False)
+            self._req.notice = None
+        if hushed and self._req.relay is None:  # 遅れた答えは、考えるあいだ端末に声を出していない
             # 作っている返事の声もやめる（端-c c5・端末へは送らない）。閉じたと知らせたあと（閉じる途中）でもやめるので、
             # 宛先はいまの求めの端末から取る。待つ前に渡す（待つあいだに同じ端末の次の求めが始まると、その声までやめる）。
             self._to_device("hush", {}, device=hushed)
@@ -5330,9 +5384,9 @@ class InformationProcessing:
 
         `passes_gate` は配信ゲートを通り抜ける印（確かめて掛けたタイマーとアラーム、音楽の知らせ。知-n、知-q、知-aa）。
         """
+        self._pending_notice = notice
         await self._begin_request(kind="機器", text=f"[{kind}] {content}")
         self._req.passes_gate = bool(passes_gate)
-        self._req.notice = notice
         await self._iterate()
 
     async def close(self) -> None:
@@ -5413,6 +5467,9 @@ class InformationProcessing:
         # 同じ W を使うので、早く戻る道より前で入れる。
         await self._to_state("decide_began")  # 頭は考えている/決めている（環-aw 決定チ）
         ws.set_window(self._talk_of(self._req.window_session))
+        if self._req.relay is not None:
+            # 遅れた答えは主LLM が考える（環-bz）
+            return ArbiterDecision(branch="full", effort="low")
         if ws.window_talk is not None:
             logger.debug(
                 "event-loop 窓の会話 %d 行（%d 字）:\n%s",
@@ -5939,7 +5996,7 @@ class InformationProcessing:
                     messages=[
                         agent.backend.make_user_message(
                             self._user_content(
-                                f"{utterance or self._req.cue}\n\n"
+                                f"{utterance or self._asked_in_full()}\n\n"
                                 f"[SELF-CHECK] いま言おうとした「{text}」には問題がある："
                                 f"{violation}\n使ってよい事実は次のとおり。事実に無いことは"
                                 f"言わない（分からないなら分からないと言う）。\n"
@@ -6174,6 +6231,14 @@ class InformationProcessing:
             final="差し戻した" if violation else "話す",
         )
 
+    def said_so_far(self) -> str:
+        """この求めで家族が言ったこと。途中の言い足し（「女子のほうね」）も続けて書く。"""
+        return "／".join([self._req.request_text, *(t for _, t in self._req.added)])
+
+    def _asked_in_full(self) -> str:
+        """人の言葉が無い求めで、主LLM に渡す頼みの文。手がかり（`cue`）は版の中身なので、遅れた答えは伏せてある（環-bz）。言い直しの回でも全文を渡す。"""
+        return self._req.cue if self._req.relay is None else self._req.request_text
+
     def _checker_facts(
         self,
         memories: "list[Recalled]",
@@ -6210,6 +6275,7 @@ class InformationProcessing:
                     and r.mi.content
                     # 記録は「はい」なので、元の問いを渡す
                     and not (self._req.look_again or self._req.owed_text)
+                    and self._req.relay is None  # 遅れた答えの記録は、中身を伏せてある（環-bz）
                 ),
                 self._req.request_text,
             ),
@@ -6351,6 +6417,8 @@ class InformationProcessing:
             self._req.notice.told(None)
             self._req.notice = None
             return "", "沈黙"
+        if (relay := self._req.relay) is not None and relay.device:
+            return await self._tell_relay(text, relay)
         # **頼まれたことへの返事は窓を見ない**（出-bj・2026-10-11・本人の決定イ）。窓で独り言にしていたが、7.5 秒話し・
         # 書き起こし 2.58 秒・調停 1.5 秒で 10 秒を超え、受けた入力への返事を独り言にした。窓は開け直さない（延ばすのは
         # 開いているときだけ）。
@@ -6383,7 +6451,8 @@ class InformationProcessing:
         ):
             logger.warning("event-loop 声（録音 %s）を鳴らせなかったので、黙って閉じる", recording)
             return text, "沈黙"
-        if notice is not None:  # 声のあいだに止められても、聞いた答えを言い直さない（環-bw）
+        if notice is not None:
+            # 声のあいだに止められても、聞いた答えを言い直さない（環-bw）
             notice.told(True)
             if self._req.notice is notice:
                 self._req.notice = None
@@ -6400,6 +6469,31 @@ class InformationProcessing:
             return text, "沈黙"
         self._emit(text)
         return text, "発話"
+
+    async def _tell_relay(self, text: str, relay: "Relay") -> tuple[str, str]:
+        """主LLM が考えた遅れた答えを、頼んだ端末へ送る（環-bz）。届いた文をそのまま送るとき（`tell_device_later`）と同じ口を
+        使うので、家の窓を開けず、記憶も頼んだ人だけの面に書く。文は返さない（`_finish` がもう一度書かないように）。
+        """
+        from .._ui_helpers import clean_spoken_text, strip_stage_directions
+
+        notice, self._req.notice = self._req.notice, None
+        sent = await self.tell_device_later(
+            relay.device,
+            strip_stage_directions(text),
+            relay.person,
+            request=relay.request,
+            name=relay.name,
+            display=clean_spoken_text(text),
+            on_sent=notice.told if notice is not None else None,
+        )
+        if sent and cl_requests.AGAIN.rstrip("？") in text:
+            # 次の「うん」を、頼み直してよいという答えとして読む（家では申し出として預ける所・`device_owed`）
+            to = relay.name or "cl "
+            again = f"{to}に頼んだ「{relay.request[:200]}」を、もう一度{to}に頼んで。前の返事を伝えたときの言葉「{text[:200]}」"
+            await asyncio.to_thread(
+                device_owed.asked_again, relay.device, relay.person, again, clock.now_utc()
+            )
+        return "", final_version.SENT if sent else "沈黙"
 
     def _delivery_block_reason(self) -> str:
         """配信ゲート。発話を出せない理由を返す（出せるなら空文字）。
@@ -6696,7 +6790,9 @@ class InformationProcessing:
                     self._keep_name_like(trigger, "パジュ宛てでない")
                     return self._swallowed(trigger)
                 await self._paju().extend_window(self._arrival(trigger))
-        if self._muted:
+        relay = trigger.notice.relay if trigger.notice is not None else None
+        # 黙っていたあいだの家の言葉は、家の求めへ渡す。端末へ伝える求めには載せない（環-bz）
+        if self._muted and not (relay is not None and relay.device):
             self._pending_heard = self._take_muted()
         return False
 
@@ -7972,9 +8068,15 @@ class InformationProcessing:
         """
         return self._req.trigger_kind == "情動" and not self._talking()
 
+    def _unheard_at_home(self) -> bool:
+        """家では声にせず、だれも返事を待っていない求めか。話しかけない発火と、端末へ伝える遅れた答え（環-bz）。耳を閉じず、
+        言葉が届いたら打ち切って、そちらに答える。"""
+        relay = self._req.relay
+        return self._never_speaks() or (relay is not None and bool(relay.device))
+
     def _quiet_request_open(self) -> bool:
-        """話しかけない求め（`_never_speaks`）が、いま開いているか。届いた言葉はこの求めを打ち切って答える（決定ジ）。"""
-        return self._req.request_id is not None and self._never_speaks()
+        """家で声にしない求め（`_unheard_at_home`）が、いま開いているか。届いた言葉はこの求めを打ち切って答える（決定ジ）。"""
+        return self._req.request_id is not None and self._unheard_at_home()
 
     def _known_person_in_view(self) -> bool:
         """誰か分かった人（顔・声・手入力のどれかで）が、いま顔ぶれに居るか（情-r・本人の決定ア）。読めなければ偽。
@@ -9259,6 +9361,8 @@ class InformationProcessing:
             origin = self._req.utterance or self._req.cue
             if not spoken and self._req.trigger_kind == "機器":
                 origin = cl_requests.noted(origin)
+            elif (relay := self._req.relay) is not None:
+                origin = cl_requests.relayed(relay.who, relay.request, relay.name)
             arousal = await agent._turn_arousal(origin, text)
             agent._spawn_background_task(
                 agent._run_post_response_pipeline(
