@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""箱の中だけの `pw-play` の代わり（環-bx）。音は出さず、声の長さだけ時間をかけて読み終える。
+
+箱には音の口が無く、本物の `pw-play` はすぐ失敗して終わる。それでは、話している最中の割り込みを試せない。
+"""
+
+import sys
+import time
+import wave
+
+RATE = next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--rate=")), 24000)
+if sys.argv[-1] == "-":
+    until = time.monotonic()
+    while chunk := sys.stdin.buffer.read1(4800):
+        until = max(until, time.monotonic()) + len(chunk) / 2 / RATE
+        time.sleep(max(0.0, until - time.monotonic()))
+else:
+    try:
+        with wave.open(sys.argv[-1]) as w:
+            time.sleep(w.getnframes() / w.getframerate())
+    except (wave.Error, EOFError):
+        pass  # 読めない形の音は、長さ 0 とする

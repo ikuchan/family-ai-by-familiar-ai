@@ -1518,7 +1518,7 @@ LLM の引数から消えた（主LLM が聞く前に `confirmed=true` を付け
   最初の音までは 0.67〜1.08 秒（1 回ずつ・3 声とも同じくらい）。
   - **感情の渡し方**：日本語専用の声は、文の頭の「次の文を、ふつうに読んで：」を**読み上げる**（30 声は読み上げなかった）。英語の前置き（`Say cheerfully:`）も読み上げる。文の外の指示の欄（`system_instruction`）は 400（`Developer instruction is not enabled for this model`）。**文の頭の角括弧の札（`[happy]` など）は読み上げない**ので、上の感情 6 つは札で渡した（札なし・`[happy]`・`[sad]`・`[excited]`・`[angry]`・`[whispering]`）。札の感情は大半が △ だった。本体は Gemini に札を渡していない（`tools/tts.py` の `TAG_AWARE_ENGINES`）。
   - **決定**：既定を `ja-jp-commercial-3` にした。2 位の `ja-jp-csagent-8` は `.env` の `GEMINI_TTS_VOICE` で選べる。作り置きの声（合図 6・残高切れの知らせ 6）を 2 声とも作った（本人が聞いて OK）。Laomedeia・Puck の組も残してある。
-  - **1 日の上限**：この聞き比べで、TTS の 1 日の上限を使い切った（429・`GenerateRequestsPerDayPerProjectPerModel`）。上限はプロジェクトごと・モデルごとで、AI Studio の画面では Tier 1 で 1 分 10・1 日 100、Tier 2 で 1 分 1,000・1 日 10,000（無料枠は 1 分 3・1 日 10）。本体と同じ鍵で試験したので、パジュの声も止まりうる状態にした。以後の試験は別のプロジェクトの鍵（`.env` の `GEMINI_TTS_TEST_API_KEY`。本体は読まない）で回す。
+  - **1 日の上限**：この聞き比べで、TTS の 1 日の上限を使い切った（429・`GenerateRequestsPerDayPerProjectPerModel`）。上限はプロジェクトごと・モデルごとで、AI Studio の画面では Tier 1 で 1 分 10・1 日 100、Tier 2 で 1 分 1,000・1 日 10,000（無料枠は 1 分 3・1 日 10）。本体と同じ鍵で試験したので、パジュの声も止まりうる状態にした。以後の試験は別のプロジェクトの鍵（`.env` の `GEMINI_TTS_TEST_API_KEY`。本体は読まない）で回す。箱の試し（`verify-paju`）は 2027-01-02 まで家の鍵を使っていて、家の枠を使い切った。いまは家の鍵を渡さず、声は無音の写しにする（環-bx）。
 
 
 ## 46. 語の列の区切りが、書き起こしの書き方を決める（実測・知-ah・2026-09-24）

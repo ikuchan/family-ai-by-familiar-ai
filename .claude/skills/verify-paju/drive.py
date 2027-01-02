@@ -51,6 +51,9 @@ async def main(script: Path, out: Path) -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     logging.getLogger("familiar_agent.io.oif").setLevel(logging.DEBUG)  # どの面を引いたかを見る
+    import quota  # 同じフォルダの部品
+
+    quota.install(int(os.environ.get("REAL_VOICE", "0")), out)  # 声は無音の写し（環-bx）
     from familiar_agent.agent import EmbodiedAgent
     from familiar_agent.config import AgentConfig, DeviceLinkConfig
     from familiar_agent.core.wake_window import KeyText
