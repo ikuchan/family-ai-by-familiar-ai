@@ -41,6 +41,7 @@ from ..core.schedule_reach import schedule_days
 from ..core.skills import Skill, merged, skills_frame
 from ..core.inner_state import asks_mood
 from ..core.redact import chars
+from ..core.wake_window import called_part
 
 logger = logging.getLogger(__name__)
 
@@ -2129,7 +2130,7 @@ def _silence_timeout_of(arbiter: "Arbiter") -> float:
     return AgentConfig().silence_judge_timeout_sec
 
 
-def _silence_prompt(arbiter: "Arbiter", inp: ArbiterInput) -> str:
+def _silence_prompt(arbiter: "Arbiter", inp: ArbiterInput, said: str) -> str:
     """返すか黙るかに渡す文。調停の Jev と同じ状態（窓の前のやりとりも入っている・記-ar）に、いまの掌握と沈んで黙る線を足す
     （2026-12-19、2026-12-20 本人）。"""
     state = inp.jev_state or arbiter._jev_state(inp, "発話")
@@ -2137,19 +2138,44 @@ def _silence_prompt(arbiter: "Arbiter", inp: ArbiterInput) -> str:
         # Jev の W が長すぎるときの予備：書き手の W には窓の会話が載らないので、窓の会話（無ければ直近）を足す。
         talk = inp.window_ctx or inp.recent_ctx
         state = arbiter._state(inp) + (f"\n\n[窓の会話（古い順）]\n{talk}" if talk else "")
+    if said != inp.utterance:
+        # 後ろに混ざった声を隠す。窓の会話の行は日付を言い直してあり、字の一致では見つからないので、名前で始まる最後の行を替える。
+        rows = list(
+            re.finditer(rf"(?m)^- \d\d:\d\d:\d\d [^：\n]*：({re.escape(said[:2])}.*)$", state)
+        )
+        if rows:
+            state = state[: rows[-1].start(1)] + said + state[rows[-1].end(1) :]
+        state = state.replace(inp.utterance, said)
     # 快や不快の数字は見せない。見せると、線の近くで誤り、不快が高いだけで無言で黙った（2026-12-20 の試し・決定 157）。
     hold = inp.hold_now or "測れていない"
     line = inp.quiet_line.removeprefix("掌握 ") or "測れていない"
-    return f"{state}\n\n[いまの掌握]\n{hold}\n\n[沈んで黙る線]\n{line}\n\n[いま届いた言葉]\n{inp.utterance}"
+    return f"{state}\n\n[いまの掌握]\n{hold}\n\n[沈んで黙る線]\n{line}\n\n[いま届いた言葉]\n{said}"
 
 
 async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput, failed: str = "返す") -> str:
+    """返すか黙るか。名前で呼ばれたら、名前の入った文だけでも決めさせ、どちらかが返すなら返す（出-fp・2027-01-02 本人「A」）。
+
+    後ろに家の話し声が混ざると、全体では意味が通らず黙った。最初の文が「あのね」やお礼のときは、全体のほうが頼みを読む。
+    書く呼び出しには、いつも全部渡る。
+    """
+    part = called_part(inp.utterance, inp.agent_names) if inp.named else inp.utterance
+    if part == inp.utterance:
+        return await _judged_silence(arbiter, inp, inp.utterance, failed)
+    logger.info("調停：名前の入った文だけでも決める（%d／%d 字）", len(part), len(inp.utterance))
+    whole, called = await asyncio.gather(
+        _judged_silence(arbiter, inp, inp.utterance, failed),
+        _judged_silence(arbiter, inp, part, failed),
+    )
+    return next((v for v in ("返す", "気分で黙る") if v in (whole, called)), whole)
+
+
+async def _judged_silence(arbiter: "Arbiter", inp: ArbiterInput, said: str, failed: str) -> str:
     """人の言葉に返すか（出-db 段 E）。「返す」「黙る」（返しようがない）「気分で黙る」（お礼・あいさつに、沈んだ気分で・
     2026-12-19 本人）のどれか。失敗・時間切れ・読めない答えは `failed`。本文はログに出さない。"""
     system = _SILENCE_JUDGE.format(names="、".join(inp.agent_names) or "（なし）")
     started = time.monotonic()
     try:
-        prompt = _silence_prompt(arbiter, inp)  # W を組み直す（DB を読む）。失敗も倒し先へ
+        prompt = _silence_prompt(arbiter, inp, said)  # W を組み直す（DB を読む）。失敗も倒し先へ
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001

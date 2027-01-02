@@ -261,7 +261,7 @@ def test_when_jev_could_not_take_the_state_the_judge_still_reads_the_window_talk
         window_ctx="- 20:27:54 パパ：もう書いてあるわ",
         jev_workspace=lambda room: None,  # 収まらない
     )
-    prompt = _silence_prompt(Arbiter(jev=None, writer=None), inp)
+    prompt = _silence_prompt(Arbiter(jev=None, writer=None), inp, inp.utterance)
     assert "もう書いてあるわ" in prompt and prompt.rstrip().endswith("大丈夫だよ")
 
 
@@ -595,3 +595,107 @@ def test_a_hanging_decision_model_does_not_stretch_the_wait():
     assert time.monotonic() - started < 1.5
     # 止まった口は待つ秒の 4 分の 1 しか取らないので、軽量LLM が黙ると決められる（「返す」に倒れてテレビに返さない）
     assert d.text == ""
+
+
+def _called(utterance: str, replies_if, *, named: bool = True, **inp):
+    """名前を呼んだ言葉を流す。判定は、渡った文が `replies_if` に当たれば返す、当たらなければ黙る。決定と判定の文を返す。"""
+    judged: list[str] = []
+    written: list[str] = []
+
+    async def complete(prompt, max_tokens=300, *, system=None):
+        if "「判定：返す」か「判定：黙る」" in (system or ""):
+            judged.append(prompt)
+            return "判定：返す" if replies_if(prompt) else "判定：黙る"
+        written.append(prompt)
+        return json.dumps({"text": "うん。"}, ensure_ascii=False)
+
+    w = MagicMock()
+    w.complete = AsyncMock(side_effect=complete)
+    d = asyncio.run(
+        decide(
+            jev=_jev(_LIGHT),
+            writer=w,
+            utterance=utterance,
+            origin="発話",
+            agent_names=("パジュ",),
+            named=named,
+            **inp,
+        )
+    )
+    return d, judged, written
+
+
+_NOISE = "それはあっちに置いといてね。もう行くよ。"
+
+
+def test_a_question_to_paju_is_answered_though_talk_is_mixed_in_behind():
+    """名前を呼んだ問いの後ろに家の話し声が混ざっても、問いの文だけで返すと読めれば返す（出-fp・2027-01-02 18:22）。
+
+    後ろの言葉は捨てない。返事を書く呼び出しには全部渡す。
+    """
+    d, _, written = _called("パジュ、何時?" + _NOISE, lambda p: "あっちに" not in p)
+    assert d.text == "うん。"
+    assert "あっちに" in written[0]
+
+
+def test_the_mixed_in_talk_is_hidden_in_the_window_line_too():
+    """窓の会話の行は日付を言い直してあり、いま届いた言葉と字が同じとは限らない。前の行には触らない。"""
+    window = (
+        "- 18:20:00 パパ：パジュ、おはよう。\n- 18:20:05 パジュ：おはよう。\n"
+        "- 18:22:38 パパ：パジュ、1月3日（日）の天気は?それはあっちに置いといてね。もう行くよ。"
+    )
+    d, judged, _ = _called(
+        "パジュ、明日の天気は?" + _NOISE, lambda p: "あっちに" not in p, workspace_ctx=window
+    )
+    assert d.text == "うん。"
+    assert all("18:20:00 パパ：パジュ、おはよう。" in p for p in judged)
+
+
+def test_a_sunken_silence_in_the_part_wins_over_a_plain_silence(monkeypatch):
+    """名前の文が「気分で黙る」なら、混ざった声で全体が「黙る」でも「気分で黙る」（「話したくない」と言う）。"""
+    from familiar_agent.loop import arbiter as ar
+
+    async def judged(_arbiter, inp, said, _failed):
+        return "黙る" if said == inp.utterance else "気分で黙る"
+
+    monkeypatch.setattr(ar, "_judged_silence", judged)
+    inp = MagicMock(utterance="パジュ、ありがとう。" + _NOISE, agent_names=("パジュ",), named=True)
+    assert asyncio.run(ar._stays_silent(MagicMock(), inp)) == "気分で黙る"
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["パジュ、明日の天気は？", "パジュ。明日の天気は？", "パジュちゃん。明日の天気は？"]
+    + ["パジュ、あのね。明日の天気は？", "パジュ、ありがとう。明日の天気は？"],
+)
+def test_a_request_after_a_pause_or_a_filler_is_still_answered(words):
+    """最初の文に頼みが無くても、後ろの頼みで返すと読めれば返す（見直しの指摘）。"""
+    d, _, _ = _called(words + _NOISE, lambda p: "天気" in p)
+    assert d.text == "うん。"
+
+
+def test_when_both_say_silent_it_is_silent():
+    d, judged, _ = _called("パジュ、何時?" + _NOISE, lambda p: False)
+    assert d.text == "" and len(judged) == 2
+
+
+def test_words_not_to_paju_are_judged_once_and_whole():
+    """名前に似ただけの言葉（「ジュース…」）は切らない。"""
+    _, judged, _ = _called("パジュスこぼした。拭くものどこ？", lambda p: True, named=False)
+    assert len(judged) == 1 and "拭くもの" in judged[0]
+
+
+@pytest.mark.parametrize(
+    "text, part",
+    [
+        ("パジュ、雨？" + _NOISE, "パジュ、雨？"),
+        ("パジュ。明日は？いいね。", "パジュ。明日は？"),
+        ("パジュ、3.5度って寒い？うん。", "パジュ、3.5度って寒い？"),
+        ("パジュ、明日の天気", "パジュ、明日の天気"),
+        ("ねえ。今日はね。", "ねえ。今日はね。"),
+    ],
+)
+def test_the_part_with_the_name(text, part):
+    from familiar_agent.core.wake_window import called_part
+
+    assert called_part(text, ("パジュ",)) == part

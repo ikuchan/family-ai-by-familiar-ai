@@ -54,6 +54,24 @@ def from_name(text: str, names: "list[str]") -> str:
     return text
 
 
+def called_part(text: str, names: "list[str] | tuple[str, ...]") -> str:
+    """名前で始まる言葉の、最初の文（出-fp・2027-01-02 本人「A」）。名前だけの文なら次の文まで。名前で始まらなければそのまま。
+
+    家の話し声が続いていると、書き起こしは「パジュ、何時?」の後ろに別の話を 1 つにまとめる。返すか黙るかをまとめて決めると、
+    意味が通らない言葉と読んで黙った（2027-01-02 18:22）。「.」は小数（3.5 度）にもあるので、文の終わりと見ない。
+    """
+    if not names or not names_me(text, names):
+        return text
+    from .wake_strictness import is_name_only, is_name_repeat
+
+    for i, ch in enumerate(text):
+        if ch == "." or ch not in _BREAKS:
+            continue
+        if not (is_name_only(text[:i], names) or is_name_repeat(text[:i], names)):
+            return text[: i + 1]
+    return text
+
+
 def _plain(s: str) -> str:
     """呼び方の違いだけを均す：カタカナをひらがなに、長音を落とす（濁点と小書きは残す）。"""
     out = []
