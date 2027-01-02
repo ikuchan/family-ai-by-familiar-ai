@@ -105,12 +105,18 @@ def test_without_a_spare_nothing_is_woken(home):
     assert home.spawned == 0
 
 
-@pytest.mark.parametrize(("gpu", "ram"), [(1.5, 7.0), (6.0, 4.0)])
+@pytest.mark.parametrize(("gpu", "ram"), [(1.5, 7.0), (6.0, 3.5)])
 def test_it_is_not_woken_without_room(home, gpu, ram):
     """夜の学習が GPU を使っているあいだは起こさない。"""
     home.gpu, home.ram = gpu, ram
     assert "話せなかった" in _say(_tool())
     assert home.spawned == 0
+
+
+def test_it_is_woken_with_the_room_the_home_usually_has(home):
+    """パジュが動いている家の空きは 4.5〜7 GB（2027-01-02 実測）。"""
+    home.ram = 4.5
+    assert _say(_tool()).startswith("Said:")
 
 
 def test_it_rests_after_a_while_without_use(home, monkeypatch):
