@@ -766,7 +766,7 @@ def _what_happened(kind: str, action: str, failed: bool, result: "str | None") -
     10/13 19:58 に音楽が失敗したのに「タイマーをセットしますね」と書き、20:00:33 に掛けた後で「開始しますね」と書いた。
     「軽く伝える」しか渡しておらず、頼みの言葉に引っぱられた。調べものの返りは長く W に載っているので繰り返さない。
     """
-    from ..core.completion_kind import is_research
+    from ..core.completion_kind import ALREADY_TURNED, is_research
 
     parts = [f"起きたこと：{kind}", f"結果：{'できなかった' if failed else 'できた'}"]
     text = (result or "").strip()
@@ -775,6 +775,8 @@ def _what_happened(kind: str, action: str, failed: bool, result: "str | None") -
     parts.append(
         "できなかったことを、できたように言わない"
         if failed
+        else "いま動いたようにではなく、もう向いていると言う"
+        if ALREADY_TURNED in text
         else "これからするようにではなく、できたと言う"
     )
     return "。".join(parts)

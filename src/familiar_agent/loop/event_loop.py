@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from ..backends.types import TurnResult
     from .asker_notice import Notice
 
-from ..poses import asked_pose, nearest_pose, only_turn
+from ..poses import asked_target, asks_to_turn, nearest_pose, only_turn
 from ..scene import extract_entities, read_photo
 from ..store import clock
 from .arbiter import BEFORE_WINDOW_HEADING, Arbiter, ArbiterInput, Decision as ArbiterDecision
@@ -56,6 +56,7 @@ from ..core import (
 from ..core.aio import spawn_outside, wait_within
 from ..core.completion_kind import (
     NOT_OPENED,
+    ALREADY_TURNED,
     NOT_TURNED,
     REPLACED_BY_REACTION,
     TURN_ONLY,
@@ -259,7 +260,7 @@ _NEVER_HELD_KINDS = ("会話入力",)
 #: （誰が出したかを控え、出した側が判断し、写真と見た印を残す・2026-09-16）。
 _CAMERA_ACTIONS = ("see", "look")
 #: カメラの返りのうち、道具が働いたと言えるもの（その先に場所が無くて向かなかったときも、道具は壊れていない）。
-_CAMERA_DID = ("見えたもの", TURNED, NOT_TURNED)
+_CAMERA_DID = ("見えたもの", TURNED, ALREADY_TURNED, NOT_TURNED)
 #: 合間の反応へのひとことを軽量LLM に書かせる文（環-bd 段 2）。
 GAP_REPLY_PROMPT = """\
 家族に聞かれたこと：{asked}
@@ -2720,7 +2721,8 @@ class InformationProcessing:
             and only_turn(getattr(self._agent, "_poses", None) or [], self._req.utterance or "")
         )
         if action not in _CAMERA_ACTIONS or not image_b64:
-            return f"{text}{TURN_ONLY}" if turn_only and TURNED in str(text) else str(text)
+            turned = any(w in str(text) for w in (TURNED, ALREADY_TURNED))
+            return f"{text}{TURN_ONLY}" if turn_only and turned else str(text)
         # 写真の場所は撮った直後に、待ちを挟まずに読む。調べものは並んで走るので、下の定点の名前を
         # 待つあいだに次の `see`・`look` が撮ると、場所が次の写真に書き換わる（出-es 第 6 段）。
         image_path = getattr(self._dif.camera(), "last_capture_path", None)
@@ -6415,11 +6417,17 @@ class InformationProcessing:
         `see`・`look` は帰りの判断も調停がするので、誰が出したかを控える（`_decide`）。
         """
         tool_input = _tool_input_of(decision)
-        if decision.action == "look":
+        action = decision.action
+        poses = getattr(self._agent, "_poses", None) or []
+        if action == "see" and asks_to_turn(poses, utterance) and self._target_in_words(utterance):
+            # 「正面向いて」に首を動かさず撮り、「向きました」と答えた（知-m・2027-01-02 実機 09:24）。
+            logger.info("event-loop 向く所を名指しされたので、see ではなく look にする")
+            action = "look"
+        if action == "look":
             tool_input = self._fill_look_target(tool_input, said=utterance)
-        if decision.action in _CAMERA_ACTIONS:
+        if action in _CAMERA_ACTIONS:
             self._req.see_by = "調停"
-        self._start_lookup(utterance, tool_input, action=decision.action)
+        self._start_lookup(utterance, tool_input, action=action)
 
     # ── 黙っているあいだ（情-h）────────────────────────────────────────────
 
@@ -8275,19 +8283,23 @@ class InformationProcessing:
         parts = [f"{p} 未" if s is None else f"{p} {int(s // 60)} 分" for p, s in order]
         return "\n見ていない順：" + "・".join(parts)
 
+    def _target_in_words(self, said: str) -> dict:
+        """人の言葉だけで決まる首の行き先。無ければ空（知-m）。"""
+        if (
+            getattr(self._req, "trigger_kind", "") != "発話"
+            or self._req.added  # 言い足しで行き先が変わりうる
+            or any(lk.action == "look" for lk in self._req.lookups)  # 2 回目は別の所へ行ける
+        ):
+            return {}
+        return asked_target(getattr(self._agent, "_poses", None) or [], said)
+
     def _fill_look_target(self, tool_input: dict, *, said: str = "") -> dict:
         """情動が起点で調停が `look` の行き先を書かなかったら、最も長く見ていない定点を機械で入れる。
 
         人に頼まれた `look`（起点が発話）は、言葉に定点の名前があればそこへ、無ければ LLM が読んだ行き先をそのまま使う（知-m）。
         """
-        if (
-            getattr(self._req, "trigger_kind", "") == "発話"
-            and not self._req.added  # 言い足しで行き先が変わりうる
-            and not any(lk.action == "look" for lk in self._req.lookups)  # 2 回目は別の所へ行ける
-        ):
-            named = asked_pose(getattr(self._agent, "_poses", None) or [], said)
-            if named:
-                return {"pose": named}
+        if target := self._target_in_words(said):
+            return target
         if tool_input.get("pose") or tool_input.get("direction"):
             return tool_input
         if getattr(self._req, "trigger_kind", "") != "情動":

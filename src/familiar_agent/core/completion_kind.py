@@ -72,6 +72,8 @@ TURN_ONLY = "（頼まれたのは向くことだけ）"
 #: 首の道具（`tools/camera`）の返りに入る言葉：向いた・その先に知っている場所が無くて向かなかった。
 TURNED = "のほうを向いた"
 NOT_TURNED = "首は動かさなかった"
+#: 頼まれた所を、頼まれる前から向いていたときの返りの言葉（「向いた」と言うと、動かないのに動いたと聞こえる）。
+ALREADY_TURNED = "のほうは、もう向いていた"
 
 #: 端末の求めの音楽を端末の Spotify で開いたときの返りに入る字（端-c c6b・`event_loop._device_music`）。
 #: 家では鳴った音で分かるので黙るが、端末では何を開いたか・再生は端末で押すことを軽く伝える。
@@ -188,8 +190,12 @@ def kind_of(
             return "自分から見に行った結果が届いた", ("look", "talk_light", "silent")
         if NOT_TURNED in text:
             return "頼まれた向きへは、首を動かせなかった", ("tell_light",)
+        if ALREADY_TURNED in text and TURN_ONLY in text:
+            return "頼まれた所は、頼まれる前からもう向いていた", ("reply_light",)
         if TURN_ONLY in text:  # 見直すことは無いので、Jev に聞かずに短く伝える（知-m）
             return "頼まれて首を向けた結果が届いた", ("reply_light",)
+        if action == "see":  # 首を動かしていないのに「向きました」と言った（2027-01-02 実機 09:24）
+            return "頼まれて、首は動かさずに見た結果が届いた", ("reply_light", "look")
         return "頼まれて見た結果が届いた", ("reply_light", "look")
     if action in _ASKS_FIRST and text.startswith(_ASKS_FIRST[action]):
         # 確認の問いは機械が読み上げている（出-ag-ろ）ので、完了では話さない（10/13 19:19 に軽量LLM が同じ問いをもう一度言った）。

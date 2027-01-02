@@ -189,6 +189,30 @@ def asked_pose(poses: list[Pose], said: str) -> str:
     )
 
 
+def asked_target(poses: list[Pose], said: str) -> dict:
+    """言葉だけで決まる `look` の行き先。名指しの定点か、向くだけの頼みの「右」など。決まらなければ空（知-m）。"""
+    if named := asked_pose(poses, said):
+        return {"pose": named}
+    if any(p.name and p.name in said for p in poses) or not only_turn(poses, said):
+        return {}  # 名前が 2 つ当たる（「窓」と「窓側」）ときは、書き手の読みに任せる
+    return {"direction": next(d for d in DIRECTIONS if d in said)}
+
+
+def asks_to_turn(poses: list[Pose], said: str) -> bool:
+    """場所か向きに続く「向いて」「見て」が、頼みの形で終わっているか（知-m）。
+
+    「窓見てる人だれ？」「窓見てくれてありがとう」「窓見てた？これ見て」は、窓を向く頼みではない。
+    """
+    places = "|".join(re.escape(w) for w in (*DIRECTIONS, *(p.name for p in poses if p.name)))
+    return bool(
+        re.search(
+            f"(?:{places}){_TOWARD}(?:向[いけ]|見)て"
+            "(?:みて|ください|下さい|くれる|くれない|もらえる|ほしい)?[ねよ]?(?:[、。！？!?\\s]|$)",
+            said,
+        )
+    )
+
+
 def only_turn(poses: list[Pose], said: str) -> bool:
     """首を向けるだけの頼みか（「パジュ、右向いて」）。ほかの言葉が少しでも付いていれば偽（知-m）。
 

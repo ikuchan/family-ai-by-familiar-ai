@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from familiar_agent.core.completion_kind import kind_of
-from familiar_agent.poses import Pose, asked_pose, only_turn
+from familiar_agent.poses import Pose, asked_pose, asked_target, only_turn
 
 from tests.test_look_returns_like_see import _ip_with_camera
 
@@ -244,3 +244,99 @@ def test_a_camera_that_refuses_to_move_does_not_say_it_turned(target):
     cam.capture = AsyncMock(return_value=("B64", "/tmp/c.jpg"))
     text, image = asyncio.run(cam.call("look", target))
     assert "動かせなかった" in text and "向いた" not in text and image is None
+
+
+def _sent(said: str, *, action: str = "see", added: str = "", kind: str = "発話"):
+    """調停が `see` を選んだとき、実際に投げた動作と行き先。"""
+    from familiar_agent.loop.arbiter import Decision
+
+    _, ip = _ip_with_camera()
+    ip._agent._poses = POSES
+    ip._req.trigger_kind = kind
+    if added:
+        ip._req.added.append(added)
+    with patch.object(ip, "_start_lookup") as start:
+        asyncio.run(
+            ip._dispatch_arbiter_action(Decision(branch="action", action=action), utterance=said)
+        )
+    return start.call_args.kwargs["action"], start.call_args.args[1]
+
+
+@pytest.mark.parametrize(
+    ("said", "target"),
+    [
+        ("パジュ、正面向いて。", {"pose": "正面"}),  # 2027-01-02 実機 09:24
+        ("右向いて", {"direction": "右"}),
+        ("窓のほう見て", {"pose": "窓"}),
+    ],
+)
+def test_a_named_place_turns_the_neck_even_if_the_choice_was_to_see(said, target):
+    assert _sent(said) == ("look", target)
+
+
+@pytest.mark.parametrize(
+    ("said", "more"),
+    [
+        ("これ見て", {}),  # 目の前を見る頼み
+        ("窓見てる人だれ？", {}),  # 名前と「見て」が並んでも、向く頼みではない
+        ("窓見てくれてありがとう", {}),
+        ("窓見てた？これ見て", {}),  # 頼みの「見て」は、窓に付いていない
+        ("窓の反対を向いて", {}),  # 名前は目印でしかない
+        ("正面向いて", {"added": "やっぱり押入"}),
+        ("正面向いて", {"kind": "情動"}),
+    ],
+)
+def test_seeing_without_a_clear_place_is_left_alone(said, more):
+    assert _sent(said, **more)[0] == "see"
+
+
+def test_names_that_overlap_are_left_to_the_writer():
+    twice = [*POSES, Pose("窓", 0.6, 0.0), Pose("窓側", 0.4, 0.0), Pose("右の押入", 0.1, 0.1)]
+    for said in ("窓のほう向いて", "窓側向いて", "右の押入向いて"):
+        assert asked_target(twice, said) == {}
+
+
+def test_seeing_without_turning_is_told_as_such():
+    got = kind_of("see", failed=False, result="見えたもの：机", origin="発話")
+    assert got is not None and "首は動かさず" in got[0]
+
+
+@pytest.mark.parametrize(
+    ("here", "already"),
+    [((0.194, -0.143), True), ((-0.078, -0.143), False), (None, False)],
+)
+def test_a_camera_already_facing_there_says_so(here, already):
+    from familiar_agent.tools.camera import CameraTool
+
+    cam = CameraTool("192.0.2.1", "u", "p", 2020)
+    cam._poses = list(POSES)
+    cam._ensure_connected = AsyncMock(return_value=True)
+    cam._ptz = AsyncMock()
+    cam._settle = AsyncMock()
+    cam.position = AsyncMock(return_value=here)
+    cam.capture = AsyncMock(return_value=("B64", "/tmp/c.jpg"))
+    text, image = asyncio.run(cam.call("look", {"pose": "窓"}))
+    assert image == "B64" and ("もう向いていた" in text) is already
+    assert ("を向いた" in text) is not already
+
+
+def test_a_camera_that_is_off_is_tried_only_once():
+    from familiar_agent.tools.camera import CameraTool
+
+    cam = CameraTool("192.0.2.1", "u", "p", 2020)
+    cam._poses = list(POSES)
+    cam._ensure_connected = AsyncMock(return_value=False)
+    text, _ = asyncio.run(cam.call("look", {"pose": "窓"}))
+    assert "動かせなかった" in text and cam._ensure_connected.await_count == 1
+
+
+@pytest.mark.parametrize("image", ["B64", None])
+def test_already_facing_there_is_answered_at_once_and_not_as_a_failure(image):
+    from familiar_agent.loop.arbiter import _what_happened
+
+    back = ("窓のほうは、もう向いていた。", image)
+    result, actions = asyncio.run(_through_intake("窓のほう向いて", back))
+    assert actions == ("reply_light",) and "もう向いていた" in result
+    got = kind_of("look", failed=False, result=result, origin="発話")
+    assert got is not None and "もう向いていた" in got[0]
+    assert "できたと言う" not in _what_happened(got[0], "look", False, result)

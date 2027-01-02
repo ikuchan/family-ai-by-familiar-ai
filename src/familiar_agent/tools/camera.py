@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 import cv2
 from onvif import ONVIFCamera
 
-from ..core.completion_kind import NOT_TURNED, TURNED
+from ..core.completion_kind import ALREADY_TURNED, NOT_TURNED, TURNED
 from ..poses import DIRECTIONS, Pose, pose_toward
 from ..setup import _onvif_wsdl_dir
 
@@ -121,6 +121,8 @@ def _where(at: "tuple[float, float] | None") -> str:
 
 #: 首を動かす頼みをカメラが受け付けなかったとき（`move_to` の返りが Camera move… で始まる）の返り。
 _NECK_REFUSED = "首を動かせなかった（カメラが受け付けない）。"
+#: 動かす前から、もう着いていたときの `move_to` の返りの書き出し。
+_ALREADY_THERE = "Already at"
 
 
 class CameraTool:
@@ -527,6 +529,8 @@ class CameraTool:
                 logger.warning("Camera absolute move failed: %s", e)
                 return f"Camera move failed: {e}"
             await self._settle(pan, tilt, start)
+            if start is not None and self._arrived(start, pan, tilt):
+                return f"{_ALREADY_THERE} pan={pan:+.4f} tilt={tilt:+.4f}."
             return f"Turned to pan={pan:+.4f} tilt={tilt:+.4f}."
         finally:
             # 着いても、上限で諦めても、読めなくても、打ち切られても終わりを伝える（体が首を動かしているのまま残らない）
@@ -762,9 +766,11 @@ class CameraTool:
                 # 知らない場所へ動かすと、どの定点でもない向きで止まる（振動中ゲートに落ちて
                 # 在席も「普通」も更新されなくなる）。動かさずに、知らないことを伝える。
                 return f"「{name}」がどこか分からない。", None
-            if (await self.move_to(pose.pan, pose.tilt)).startswith("Camera move"):
+            moved = await self.move_to(pose.pan, pose.tilt)
+            if moved.startswith("Camera move"):
                 return _NECK_REFUSED, None
-            return await self._turned(f"{pose.name}{TURNED}。")
+            already = moved.startswith(_ALREADY_THERE)
+            return await self._turned(f"{pose.name}{ALREADY_TURNED if already else TURNED}。")
         return f"Unknown tool: {tool_name}", None
 
     async def _turned(self, text: str) -> tuple[str, str | None]:
