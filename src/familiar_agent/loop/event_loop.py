@@ -3396,6 +3396,7 @@ class InformationProcessing:
         self._req.trigger_kind = kind
         # 人が言った瞬間（タイマーの起点・知-n）。寝ていて待つときも、待つ前に取る（「3 分後」を内省の長さだけ遅らせない）
         self._req.began_at = datetime.now(timezone.utc)
+        self._req.said_at = self.__dict__.pop("_pending_said_at", 0.0) if kind == "発話" else 0.0
         # 頭は考えている、耳は聞かない（環-aw）。話しかけない発火は声にしないので、耳を閉じない（決定ザ・2026-11-15）。
         # 頭が寝ていれば、起きるまで待ってから開く（案 A′・2026-11-18 本人の決定）。種別が決まった直後に開くので、窓の番号と
         # 起点の書き込みは起きたあとに決まる。
@@ -5297,6 +5298,7 @@ class InformationProcessing:
             trigger
         )  # 答えのあとまで待たせたか（環-aw 第 1 段 項目 9）
         self._pending_rang = trigger.rang
+        self._pending_said_at = time.time() - (time.monotonic() - self._arrival(trigger))
         self._pending_lifted = trigger.lifted  # 入口で黙るのを解いた（出-dz）
         task = asyncio.create_task(self._utterance_iteration(trigger.query, trigger.voice))
 
@@ -5812,10 +5814,13 @@ class InformationProcessing:
 
         sm = self._paju()
         pc, last = sm.confirm(), sm.confirm_prompted_at()
+        # 問いを言い終える前に言い始めた言葉には、促さない（出-fl・声の鳴り始めは預けてから数秒遅れ、正しく測れない）
+        spoken = getattr(pc, "spoken_at", 0.0) or time.time()
+        before = 0 < self._req.said_at < spoken
         return {
             "confirm_question": str(getattr(pc, "text", "") or "確認の問い"),
             "confirm_prompt": prompt_text(pc),
-            "confirm_prompt_due": prompt_due(last, now=time.time()),
+            "confirm_prompt_due": not before and prompt_due(last, now=time.time()),
         }
 
     def _note_confirm_prompt(self, decision) -> None:
@@ -8217,7 +8222,10 @@ class InformationProcessing:
         pc = self._paju().confirm()
         if pc is None or pc is before:
             return
-        await self._ask_confirm_aloud(pc)
+        try:
+            await self._ask_confirm_aloud(pc)
+        finally:
+            pc.spoken_at = time.time()
 
     async def _ask_confirm_aloud(self, pc) -> None:
         """確認の問いを**機械が出す**（出-ag-ろ・本人の決定）。

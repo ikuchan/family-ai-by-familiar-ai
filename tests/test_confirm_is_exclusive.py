@@ -15,6 +15,8 @@ import asyncio
 import time
 from unittest.mock import AsyncMock
 
+import pytest
+
 from familiar_agent.core.confirm_state import PendingConfirm
 from familiar_agent.loop.event_loop import InformationProcessing, Lookup, Trigger
 from familiar_agent.loop.arbiter import Decision
@@ -143,6 +145,46 @@ def test_the_first_non_answer_is_prompted_right_away():
     assert (
         ip2._arbiter_input(utterance="x", workspace_ctx="", present_ctx="").confirm_question == ""
     )
+
+
+@pytest.mark.parametrize(
+    "said, spoken, due",
+    [(-9.0, 0.0, False), (-3.0, 0.0, False), (-3.0, -1.0, False), (-1.0, -3.0, True)],
+)
+def test_words_begun_before_the_question_ended_are_not_prompted(said, spoken, due):
+    """確かめの問いを言い終える前に言い始めた言葉には、答えを促さない（出-fl・2027-01-02 17:12）。
+
+    時刻はいまからの秒。問いを預けたのは 5 秒前、`spoken` が 0 ならまだ言い終えていない。
+    """
+    ip, a = _ip()
+    now = time.time()
+    pc = PendingConfirm(action="set_timer", asked_at=now - 5, text=ASKED)
+    pc.spoken_at = now + spoken if spoken else 0.0
+    asyncio.run(ip._paju().ask_confirm(pc))
+
+    async def go():
+        ip._iterate = AsyncMock(return_value="")  # type: ignore[method-assign]
+        fut = asyncio.get_running_loop().create_future()
+        arrived = time.monotonic() + said
+        await ip._begin_utterance(Trigger(kind="会話入力", query="x", arrived=arrived, future=fut))
+
+    asyncio.run(go())
+    got = ip._arbiter_input(utterance="x", workspace_ctx="", present_ctx="")
+    assert got.confirm_question == ASKED and got.confirm_prompt_due is due
+
+
+def test_the_end_of_the_question_is_stamped_on_the_held_confirm():
+    """言い終えた時刻は、状態図が持つ預かりに残る。言っているあいだは、まだ 0（出-fl）。"""
+    ip, a = _ip()
+    during: list = []
+
+    async def say(_text, **_k):
+        during.append(ip._paju().confirm().spoken_at)
+        return True
+
+    ip._say_aloud = say  # type: ignore[method-assign]
+    asyncio.run(ip._ask_confirm_if_fresh(None))
+    assert during == [0.0] and ip._paju().confirm().spoken_at >= ip._paju().confirm().asked_at
 
 
 def test_a_prompt_is_stamped():

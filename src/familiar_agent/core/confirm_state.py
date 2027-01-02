@@ -22,6 +22,7 @@ class PendingConfirm:
     action: str  # 掛ける・刷る道具（`set_timer`・`set_alarm`・`print_document`）
     tool_input: dict = field(default_factory=dict)  # 預かった入力（そのまま呼び直す）
     asked_at: float = 0.0  # 聞いた時刻（`time.time()`）
+    spoken_at: float = 0.0  # 問いを言い終えた時刻（`time.time()`・まだなら 0・出-fl）
     text: str = ""  # 本人に聞いた文
     what: str = ""  # 何を（枠の見出し・例「タイマーを掛ける「パスタ」（3 分）」）
 

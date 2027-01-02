@@ -645,6 +645,25 @@ def says_not_to_paju(text: str, names: "tuple[str, ...] | list[str]") -> bool:
     return False
 
 
+#: 黙ると軽く返すの確率の差がこれ以下なら、僅差と見る（出-fk・〔仮〕2027-01-02。お礼に黙った回は 0.55 と 0.45）。
+NARROW_SILENCE = 0.15
+
+
+def narrow_silence(meaning: str, action: "dict[str, Any] | None") -> bool:
+    """その他の会話で、黙るが軽く返すに僅差でまさったか（出-fk）。頼みや考える返事が残る回は含めない。
+
+    割り直す前の確率で見る。聞き返すは 0.7 未満なら採らないので数えない。
+    """
+    probs = _probs(action)
+    silent, light = probs.get("silent", 0.0), probs.get("reply_light", 0.0)
+    others = [p for k, p in probs.items() if k not in ("silent", "reply_light", "ask_back")]
+    return (
+        meaning == OTHER
+        and light > max(others, default=0.0)
+        and round(silent - light, 3) <= NARROW_SILENCE
+    )
+
+
 def decide(
     meaning: "dict[str, Any]", action: "dict[str, Any] | None", *, about_paju: bool = False
 ) -> Outcome:

@@ -71,6 +71,36 @@ def test_a_light_reply_judged_silent_is_silent_without_the_main_llm():
     assert (d.branch, d.text) == ("light", "")
 
 
+def _narrow(silent: float = 0.55) -> dict:
+    probs = {"silent": silent, "reply_light": round(1 - silent, 2)}
+    return {"meaning": _a("other"), "action_other": {**_a("silent"), "probabilities": probs}}
+
+
+def test_a_narrow_silence_is_settled_by_the_judge():
+    """Jev が僅差で黙るを選んだ言葉は、判定が返すと言えば返す（出-fk）。"""
+    d = _run(_narrow(), _writer(text="どういたしまして。"))
+    assert d.text == "どういたしまして。"
+
+
+@pytest.mark.parametrize(
+    "writer",
+    [{"judge": "判定：黙る"}, {"judge_raises": RuntimeError("x")}, {"judge": "わからない"}],
+)
+def test_a_narrow_silence_stays_silent_and_makes_no_sound_unless_the_judge_replies(writer):
+    """判定が黙るか、決められなければ黙る。合図は「黙る」だけを知らせ、一言は書かせない。"""
+    told: list = []
+    w = _writer(**writer)
+    d = _run(_narrow(), w, on_decided=told.append)
+    assert (d.branch, d.text) == ("light", "") and told == ["silent"]
+    assert [c[0] for c in w.calls] == ["judge"]
+
+
+@pytest.mark.parametrize("silent, inp", [(0.8, {}), (0.55, {"silenced": True})])
+def test_a_clear_silence_and_an_asked_for_silence_are_not_judged(silent, inp):
+    w = _writer()
+    assert _run(_narrow(silent), w, **inp).text == "" and w.calls == []
+
+
 def test_an_ask_back_judged_silent_is_silent_and_keeps_no_heard_check():
     w = _writer(judge="判定：黙る", text="しりとりのこと？")
     d = _run(_ASK, w)

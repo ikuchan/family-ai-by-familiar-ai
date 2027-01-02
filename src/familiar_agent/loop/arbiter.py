@@ -1450,6 +1450,18 @@ class Arbiter:
         ):
             # 「なに？」「パパだよ」は、呼んだことへの返事。聞き返さない（環-bw）。頼みの見立てがある言葉は、いつもどおり確かめる。
             outcome = um.Outcome("reply_light", why="名前を呼んだ直後なので聞き返さない")
+        if (
+            outcome.final == "silent"
+            and not inp.typed
+            and not inp.silenced
+            and um.narrow_silence(m, got.get(f"action_{m}"))
+        ):
+            # 僅差の黙るは、返すか黙るかの判定が返すと言えば返す（出-fk）。お礼に黙るかは気分で決める（自尊と期待の決定 157）。
+            # 合図を鳴らす前に聞き、決められなければ黙る。
+            asked = time.monotonic()
+            if await _stays_silent(self, inp, failed="黙る") != "黙る":
+                outcome = um.Outcome("reply_light", why="黙るが僅差→判定が返すと決めた")
+            self._judge_extra += time.monotonic() - asked
         final = outcome.final
         if reread:
             outcome = um.Outcome(final, outcome.name, f"{reread}・{outcome.why}")
@@ -1788,7 +1800,7 @@ class Arbiter:
                 _timed("write", write),
             )
             if judge_silence and "judge" in ends and "write" in ends:
-                self._judge_extra = max(0.0, ends["judge"] - ends["write"])
+                self._judge_extra += max(0.0, ends["judge"] - ends["write"])
             if verdict == "気分で黙る" and not (inp.hold_now and inp.quiet_line):
                 verdict = (
                     "返す"  # 掌握か線が測れていないのに「話したくない」とは言わない（見直しの指摘）
@@ -2117,18 +2129,18 @@ def _silence_prompt(arbiter: "Arbiter", inp: ArbiterInput) -> str:
     return f"{state}\n\n[いまの掌握]\n{hold}\n\n[沈んで黙る線]\n{line}\n\n[いま届いた言葉]\n{inp.utterance}"
 
 
-async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput) -> str:
+async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput, failed: str = "返す") -> str:
     """人の言葉に返すか（出-db 段 E）。「返す」「黙る」（返しようがない）「気分で黙る」（お礼・あいさつに、沈んだ気分で・
-    2026-12-19 本人）のどれか。失敗・時間切れ・読めない答えは「返す」。本文はログに出さない。"""
+    2026-12-19 本人）のどれか。失敗・時間切れ・読めない答えは `failed`。本文はログに出さない。"""
     system = _SILENCE_JUDGE.format(names="、".join(inp.agent_names) or "（なし）")
     started = time.monotonic()
     try:
-        prompt = _silence_prompt(arbiter, inp)  # W を組み直す（DB を読む）。失敗も返す側へ
+        prompt = _silence_prompt(arbiter, inp)  # W を組み直す（DB を読む）。失敗も倒し先へ
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001
-        logger.warning("返すか黙るかを決められなかった（返す）", exc_info=True)
-        return "返す"
+        logger.warning("返すか黙るかを決められなかった（%s）", failed, exc_info=True)
+        return failed
     names = "、".join(inp.agent_names) or "（なし）"
     budget = _silence_timeout_of(
         arbiter
@@ -2152,14 +2164,14 @@ async def _stays_silent(arbiter: "Arbiter", inp: ArbiterInput) -> str:
     except asyncio.CancelledError:
         raise
     except Exception:  # noqa: BLE001
-        logger.warning("返すか黙るかを決められなかった（返す）", exc_info=True)
-        return "返す"
+        logger.warning("返すか黙るかを決められなかった（%s）", failed, exc_info=True)
+        return failed
     verdicts = _JUDGED.findall(reply)
     got = verdicts[-1] if verdicts else ""
     took = time.monotonic() - started
-    logger.info("調停：返すか黙るか %.2f 秒（%s・軽量LLM）", took, got or "読めないので返す")
+    logger.info("調停：返すか黙るか %.2f 秒（%s・軽量LLM）", took, got or f"読めないので{failed}")
     measure.record("返すか黙るか", 秒=f"{took:.2f}", 判定=got or "読めない", 担い手="軽量LLM")
-    return got or "返す"
+    return got or failed
 
 
 async def _decided_by_model(

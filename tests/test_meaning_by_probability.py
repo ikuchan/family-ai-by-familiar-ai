@@ -53,6 +53,22 @@ def test_asking_back_wins_only_over_the_sum_of_the_answers():
     assert got.final == "ask_back"
 
 
+def test_only_a_silence_that_barely_beats_a_light_reply_is_narrow():
+    """2027-01-02 13:36 アプリの「ありがとう」は黙る 0.55・軽く返す 0.45（出-fk）。"""
+
+    def narrow(meaning="other", **probs):
+        return um.narrow_silence(meaning, _p("silent", 0.5, **probs))
+
+    assert narrow(silent=0.55, reply_light=0.45)
+    assert narrow(silent=0.36, reply_light=0.3, ask_back=0.34)  # 聞き返すは 0.7 未満なら採らない
+    # **反証の側**：差が大きい・考える返事や頼みが残る・ほかの意味は、いままでどおり黙る
+    assert not narrow(silent=0.69, reply_light=0.31)
+    assert not narrow(silent=0.5, reply_light=0.05, reply_full=0.45)
+    assert not narrow(silent=0.4, reply_light=0.28, ask_cl=0.32)
+    assert not narrow("time", silent=0.55, reply_light=0.45)
+    assert not um.narrow_silence("other", None)
+
+
 def test_a_tool_is_taken_by_its_probability():
     got = um.decide(
         _p("time", 0.5, time=0.5, music=0.3, other=0.2),
