@@ -4,9 +4,8 @@
 それは壊れたのと区別がつかない。ローカルの SBV2 は読み 9/10・感情 △△△ と主に劣るが、
 ネットが要らない。そこだけは代えられないので、控えに回す。
 
-**控えは起動時から温めておく**（本人の決定・2026-09-24）。切れてからモデルを読むと 26.3 秒
-黙ることになり、控えの役を果たさない。GPU 1.4 GB を常に占める代償は払う（`根拠台帳` §8 で
-空きは 8.1 GB）。
+控えは起動時には起こさない（環-by・本人の決定・2027-01-02）。回数切れで断られたときに起こす道は
+`test_the_spare_voice_wakes_on_quota.py` が見る。
 
 **落ちるのは 1 回だけ。** 控えでも駄目なら、主が何と言ったかをそのまま返す——「何が起きたか」
 が消えると、後から追えない。
@@ -109,7 +108,7 @@ def test_the_spare_is_not_the_main_one_again():
     assert used == ["gemini"]
 
 
-# ── 控えを温めておく ──────────────────────────────────────────────────────
+# ── 起動時に起こすのは主だけ ──────────────────────────────────────────────────────
 
 
 def _spawned(engine: str, fallback: str, output: str = "local") -> bool:
@@ -123,13 +122,18 @@ def _spawned(engine: str, fallback: str, output: str = "local") -> bool:
     return spawn.called
 
 
-def test_the_spare_is_warmed_up_at_startup():
-    """主が Gemini でも、控えが SBV2 なら起こしておく。**これが今回足した道である。**"""
-    assert _spawned("gemini", "sbv2") is True
+def test_the_spare_is_not_warmed_up_at_startup():
+    """使わないままメモリを使い続けない（環-by）。"""
+    assert _spawned("gemini", "sbv2") is False
 
 
 def test_the_main_one_is_still_warmed_up():
     assert _spawned("sbv2", "") is True
+
+
+def test_a_spare_behind_elevenlabs_is_still_warmed_up():
+    """断られたときに起こす道は Gemini にしか無い。"""
+    assert _spawned("elevenlabs", "sbv2") is True
 
 
 def test_nothing_is_warmed_up_without_a_reason():
@@ -140,4 +144,4 @@ def test_nothing_is_warmed_up_without_a_reason():
 
 def test_nothing_is_warmed_up_when_silent():
     """音を出さない構成（実機テスト用）でも起こさない。"""
-    assert _spawned("gemini", "sbv2", output="silent") is False
+    assert _spawned("sbv2", "", output="silent") is False

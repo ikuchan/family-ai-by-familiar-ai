@@ -640,4 +640,10 @@ class FamiliarApp(App):
         except BaseException:
             pass
         finally:
+            with contextlib.suppress(
+                Exception
+            ):  # 止める途中の返事が控えの声を起こしていたら、残さない（環-by）
+                from .tools.tts import stop_sbv2_server
+
+                stop_sbv2_server()
             os._exit(0)

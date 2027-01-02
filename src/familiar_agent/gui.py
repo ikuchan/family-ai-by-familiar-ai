@@ -2742,6 +2742,10 @@ def run_gui(config: "AgentConfig") -> None:
     # pools, etc.) keep the process alive after the Qt event loop exits.
     # Force-exit so the CMD window closes cleanly — same pattern as the REPL.
     # 起動に失敗した回は 1 で終わる（環-ax）。0 だと run-gui.sh は「画面を閉じた」と見て起こし直さない。
+    # 止める途中の返事が控えの声を起こしていたら、残さず止める（環-by）。
+    from .tools.tts import stop_sbv2_server
+
+    stop_sbv2_server()
     os._exit(_exit_code(window))
 
 

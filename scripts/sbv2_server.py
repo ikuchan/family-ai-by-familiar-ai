@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -37,6 +38,7 @@ _PORT = int(os.environ.get("SBV2_PORT", "5001"))
 _DEVICE = os.environ.get("SBV2_DEVICE", "cuda")
 
 _model = None
+_one_at_a_time = threading.Lock()  # 長い返事は 2 つ同時に頼まれる（環-by）
 _styles: dict[str, int] = {}
 
 
@@ -74,7 +76,10 @@ def _load_model():
         _styles = json.load(f)["data"]["style2id"]
     logger.info(
         "モデルを読んだ：%s（%.1f 秒・device=%s・style=%s）",
-        _MODEL_NAME, time.monotonic() - started, _DEVICE, list(_styles),
+        _MODEL_NAME,
+        time.monotonic() - started,
+        _DEVICE,
+        list(_styles),
     )
 
 
@@ -83,24 +88,31 @@ def _synth(text: str, style: str, weight: float) -> bytes:
     import soundfile as sf
 
     if style not in _styles:
-        logger.warning("style %r はこのモデルに無いので Neutral にする（あるのは %s）",
-                       style, list(_styles))
+        logger.warning(
+            "style %r はこのモデルに無いので Neutral にする（あるのは %s）", style, list(_styles)
+        )
         style = "Neutral"
     # **ここで正規化しない。** `infer()` の中の `clean_text` が `normalize_text` を呼んでから
     # `g2p` へ渡すので、呼び出し側でやると二重になる。
     started = time.monotonic()
-    rate, audio = _model.infer(text=text, style=style, style_weight=weight)
+    with _one_at_a_time:
+        rate, audio = _model.infer(text=text, style=style, style_weight=weight)
     buf = io.BytesIO()
     sf.write(buf, audio, rate, format="WAV")
-    logger.info("合成 %.2f 秒（%d 字・style=%s w=%.1f）",
-                time.monotonic() - started, len(text), style, weight)
+    logger.info(
+        "合成 %.2f 秒（%d 字・style=%s w=%.1f）",
+        time.monotonic() - started,
+        len(text),
+        style,
+        weight,
+    )
     return buf.getvalue()
 
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt: str, *args) -> None:      # noqa: A003
+    def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         logger.debug("http %s", fmt % args)
 
     def _send(self, code: int, body: bytes, content_type: str) -> None:
@@ -110,15 +122,16 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self) -> None:                             # noqa: N802
+    def do_GET(self) -> None:  # noqa: N802
         if self.path.rstrip("/") != "/health":
             self._send(404, b"not found", "text/plain")
             return
-        payload = json.dumps({"ok": _model is not None, "model": _MODEL_NAME,
-                              "styles": list(_styles)}).encode()
+        payload = json.dumps(
+            {"ok": _model is not None, "model": _MODEL_NAME, "styles": list(_styles)}
+        ).encode()
         self._send(200, payload, "application/json")
 
-    def do_POST(self) -> None:                            # noqa: N802
+    def do_POST(self) -> None:  # noqa: N802
         if self.path.rstrip("/") != "/synth":
             self._send(404, b"not found", "text/plain")
             return
@@ -129,8 +142,7 @@ class _Handler(BaseHTTPRequestHandler):
             if not text:
                 self._send(400, b'{"error":"text is empty"}', "application/json")
                 return
-            wav = _synth(text, str(req.get("style", "Neutral")),
-                         float(req.get("weight", 1.0)))
+            wav = _synth(text, str(req.get("style", "Neutral")), float(req.get("weight", 1.0)))
         except Exception as e:  # noqa: BLE001
             logger.exception("合成に失敗した: %s", e)
             self._send(500, json.dumps({"error": str(e)}).encode(), "application/json")

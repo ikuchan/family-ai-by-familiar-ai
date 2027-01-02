@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import AsyncGenerator, cast
 from urllib.parse import quote
 
+from ..core import redact
 from ..voice_guard import VoiceLoopGuard, get_shared_voice_guard
 
 logger = logging.getLogger(__name__)
@@ -150,6 +151,17 @@ GEMINI_RATE = 24000
 
 _sbv2_proc: "subprocess.Popen | None" = None
 
+#: 控えを起こすのに要る空き（GB・GPU と主記憶）。使うのは 1.9 と 3.4（2027-01-02 実測）。夜の学習が GPU を使っている
+#: あいだは足りなくなるので、起こさない（環-by）。
+_SPARE_NEEDS_GB = (2.5, 5.0)
+#: 起こした控えが話せるようになるのを待つ上限と、見に行く間隔（秒）。読み込みは 13 秒（2027-01-02 実測）。
+_SPARE_WAKE_SEC = 40.0
+_SPARE_POLL_SEC = 0.5
+#: 控えを使わないまま、これだけたったら止める（秒・〔仮〕）。
+_SPARE_REST_SEC = 1800.0
+_spare_lock = threading.Lock()
+_spare_rest: "threading.Timer | None" = None
+
 
 def stop_sbv2_server() -> None:
     """自分で起こした合成サーバーを止める。
@@ -159,7 +171,10 @@ def stop_sbv2_server() -> None:
 
     自分が起こしていないなら何もしない。人が別に立てている場合がある。
     """
-    global _sbv2_proc
+    global _sbv2_proc, _spare_rest
+    if _spare_rest is not None:
+        _spare_rest.cancel()
+        _spare_rest = None
     proc = _sbv2_proc
     _sbv2_proc = None
     if proc is None or proc.poll() is not None:
@@ -233,19 +248,91 @@ def ensure_sbv2_server(cfg, *, engine: str, output: str) -> None:
     **待たない。** モデルの読み込みに十数秒かかるので、起動を塞がずに投げておく。最初の
     発話までに間に合わなければ、その1回だけ話せない（degrade して次から鳴る）。
 
-    **控えに回っているときも起こす**（環-v）。主（Gemini）が話せなくなるのはネットが切れた
-    ときで、そこからモデルを読むと 26.3 秒黙る。それでは控えの役を果たさない。既定では控えを
-    置かないので起こさない（2026-11-10 本人の決定ア）。
+    主が Gemini なら、控えの SBV2 は起こさない（環-by・本人の決定 2027-01-02）。回数切れで断られたときに `_wake_spare` が
+    起こす。断られたときに起こす道は Gemini にしか無いので、ほかの主の控えは起動時から起こす。
 
     使わない構成（別のエンジン・音を出さない）では起こさない。GPU と十数秒を無駄にしない。
     """
     if output == "silent":
         return
-    if "sbv2" not in (engine, getattr(cfg, "fallback_engine", "")):
+    spare = getattr(cfg, "fallback_engine", "")
+    if engine != "sbv2" and not (spare == "sbv2" and engine != "gemini"):
         return
     if _sbv2_is_alive(cfg.sbv2_url):
         return
     _spawn_sbv2(cfg)
+
+
+def _free_gb() -> tuple[float, float]:
+    """GPU と主記憶の空き（GB）。GPU を読めなければ 0。"""
+    gpu = 0.0
+    with contextlib.suppress(Exception):
+        import torch
+
+        gpu = torch.cuda.mem_get_info()[0] / 1e9
+    with open("/proc/meminfo", encoding="ascii") as f:
+        ram = next(int(line.split()[1]) for line in f if line.startswith("MemAvailable"))
+    return gpu, ram / 1e6
+
+
+def _refused_for_quota(error: Exception) -> bool:
+    """1 日の回数の枠が尽きて断られたか（429）。1 分あたりの枠と残高切れも同じ符号で返るので、枠の名前で分ける。"""
+    return "RESOURCE_EXHAUSTED" in str(error) and "per_day" in str(error)
+
+
+def _wake_spare() -> None:
+    """控えの合成サーバーを起こす（環-by）。待たない。空きが足りなければ起こさない。
+
+    起こしてあれば何もしない。読み込めずに終わったものも、休ませる時計が片付けるまでは起こし直さない（返事のたびに
+    待たせない）。
+    """
+    from ..config import TTSConfig
+
+    cfg = TTSConfig()
+    with _spare_lock:
+        if _sbv2_proc is None and not _sbv2_is_alive(cfg.sbv2_url):
+            gpu, ram = _free_gb()
+            if gpu < _SPARE_NEEDS_GB[0] or ram < _SPARE_NEEDS_GB[1]:
+                logger.warning(
+                    "控えの声を起こせない（空きが足りない・GPU %.1f GB・主記憶 %.1f GB）", gpu, ram
+                )
+                return
+            _spawn_sbv2(cfg)
+    _rest_spare(True)
+
+
+def _wait_for_spare(url: str) -> None:
+    """自分で起こした合成サーバーが、読み込みを終えて応えるまで待つ。起こしていなければ待たない。
+
+    上限まで待っても応えなければ止める（次の返事も同じだけ待たせない）。
+    """
+    limit = time.monotonic() + _SPARE_WAKE_SEC
+    while (proc := _sbv2_proc) is not None and proc.poll() is None:
+        if _sbv2_is_alive(url):
+            return
+        if time.monotonic() > limit:
+            logger.warning("控えの声が %.0f 秒で起きなかったので止めた", _SPARE_WAKE_SEC)
+            proc.terminate()
+            return
+        time.sleep(_SPARE_POLL_SEC)
+
+
+def _rest_spare(later: bool) -> None:
+    """控えを止める時計を、置き直す（`later`）か外す。使っているあいだは外す。自分で起こしていなければ置かない。
+
+    もう落ちている控えの時計は動かさない（返事が続いても、片付けて起こし直せるように）。
+    """
+    global _spare_rest
+    with _spare_lock:
+        if _spare_rest is not None:
+            if _sbv2_proc is not None and _sbv2_proc.poll() is not None:
+                return
+            _spare_rest.cancel()
+            _spare_rest = None
+        if later and _sbv2_proc is not None:
+            _spare_rest = threading.Timer(_SPARE_REST_SEC, stop_sbv2_server)
+            _spare_rest.daemon = True
+            _spare_rest.start()
 
 
 class _SynthRefused(Exception):
@@ -396,14 +483,17 @@ class TTSTool:
         if len(parts) > 1:
             return await self._say_parts(parts, output, careful=careful)
         result = await self._say_with(self.engine, text, output, careful=careful)
-        # 控えへ落ちる（環-v）。控え（`TTS_FALLBACK`、既定は無し）にローカルの SBV2 を置けば、ネットが切れても話せる。
+        # 控えへ落ちる（環-v）。控え（`TTS_FALLBACK`）はローカルの SBV2。回数切れで断られたときに起こす・環-by。
         # **1 回だけ**。控えでも駄目なら、主の言い分をそのまま返す（何が起きたかが残る）。
         # 控えは既存のテストが `__new__` で組む道具にも無い。他の後付けの属性（`speed`・
         # `careful_model`）と同じく `getattr` で受ける。
         fallback = getattr(self, "fallback_engine", "")
         if not result.startswith("Said:") and fallback and fallback != self.engine:
             logger.warning(
-                "%s で話せなかったので控え（%s）へ落ちる：%s", self.engine, fallback, result
+                "%s で話せなかったので控え（%s）へ落ちる（%s）",
+                self.engine,
+                fallback,
+                redact.chars(text),
             )
             spare = await self._say_with(fallback, text, output, careful=careful)
             if spare.startswith("Said:"):
@@ -463,14 +553,14 @@ class TTSTool:
                             played_via = ["local"]
                             return f"Said: {text[:50]}... (via local・逐次)"
                         if state == "failed":
-                            return f"話せなかった（合成に失敗）: {text[:40]}"
+                            return f"話せなかった（合成に失敗）: {redact.chars(text)}"
                     else:
                         audio, is_wav = await asyncio.to_thread(self._synth_gemini, text)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("Gemini で合成できなかったので話せなかった: %s", e)
-                    return f"話せなかった（合成に失敗）: {text[:40]}"
+                    return f"話せなかった（合成に失敗）: {redact.chars(text)}"
                 if not audio:
-                    return f"話せなかった（音が返らなかった）: {text[:40]}"
+                    return f"話せなかった（音が返らなかった）: {redact.chars(text)}"
                 tmp_path = (
                     _write_tmp_audio(audio, suffix=".wav")
                     if is_wav
@@ -593,10 +683,18 @@ class TTSTool:
                             items.put((blob.data, str(blob.mime_type or "")))
                 items.put(None)
             except Exception as e:  # noqa: BLE001
+                # 家の声（`stop` の無い道）が回数切れで断られたら、控えを起こす（環-by）。端末への声は控えを使わない。
+                if stop is None and self._wakes_spare() and _refused_for_quota(e):
+                    with contextlib.suppress(Exception):
+                        _wake_spare()
                 items.put(e)
 
         threading.Thread(target=_read, daemon=True, name="tts-stream").start()
         return items
+
+    def _wakes_spare(self) -> bool:
+        """断られたときに SBV2 を起こす構成か（主が Gemini、控えが SBV2）。"""
+        return self.engine == "gemini" and getattr(self, "fallback_engine", "") == "sbv2"
 
     def _stream_gemini(self, text: str, binary: str) -> "tuple[str, bytes, bool]":
         """Gemini から逐次に受け取りながら、`pw-play` の標準入力へ流し込んで鳴らす（出-by）。
@@ -838,7 +936,8 @@ class TTSTool:
                     tmp_path = await self._synth_file("sbv2", text, False)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("SBV2 で合成できなかったので話せなかった: %s", e)
-                    return f"話せなかった（合成に失敗）: {text[:40]}"
+                    return f"話せなかった（合成に失敗）: {redact.chars(text)}"
+                voice_guard.remember(text)  # 控えが起きるのを待つあいだに、覚えが切れる（15 秒）
                 played_via = await self._play_paths(tmp_path, output)
                 if not played_via:
                     return "話せなかった（鳴らせる出力が無い）"
@@ -851,7 +950,17 @@ class TTSTool:
                         os.unlink(tmp_path)
 
     async def _synth_sbv2(self, text: str) -> bytes:
-        """合成サーバーへ投げて WAV を受け取る。"""
+        """合成サーバーへ投げて WAV を受け取る。控えに回っているときは、起きるのを待ち、使い終えたら止める時計を置く。"""
+        if not self._wakes_spare():
+            return await self._post_sbv2(text)
+        _rest_spare(False)
+        try:
+            await asyncio.to_thread(_wait_for_spare, self.sbv2_url)
+            return await self._post_sbv2(text)
+        finally:
+            _rest_spare(True)
+
+    async def _post_sbv2(self, text: str) -> bytes:
         import aiohttp
 
         payload = {"text": text, "style": self.sbv2_style, "weight": self.sbv2_weight}
@@ -1036,6 +1145,7 @@ class TTSTool:
                 if path is None:
                     lost += 1
                     continue
+                voice_guard.remember(whole)  # 控えが起きるのを待つあいだに、覚えが切れる（15 秒）
                 try:
                     async with self._lock:
                         ok = bool(await self._play_paths(path, output))

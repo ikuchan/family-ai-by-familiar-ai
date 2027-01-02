@@ -176,8 +176,9 @@ def test_the_voice_guard_stays_up_for_the_whole_reply():
     guard = MagicMock()
     tool._voice_guard = guard
     asyncio.run(tool.say(LONG))
-    # 分けて鳴らしても、言った文は全文で覚える（言い始めと、鳴った言い終わりの 2 回）
-    assert [c.args for c in guard.remember.call_args_list] == [(LONG,), (LONG,)]
+    # 分けて鳴らしても、言った文は全文で覚える（言い始め、かたまりを鳴らす直前、鳴った言い終わり）
+    calls = [c.args for c in guard.remember.call_args_list]
+    assert set(calls) == {(LONG,)} and len(calls) > 2
 
 
 def test_another_voice_waits_until_the_long_reply_ends():

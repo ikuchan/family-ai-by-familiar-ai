@@ -200,7 +200,7 @@ flowchart TD
   B -->|2| O
   BOOT -->|2| C
   BOOT -->|6| CORE
-  BOOT -->|2| DIF
+  BOOT -->|3| DIF
   BOOT -->|1| O
   BOOT -->|1| RES
   BOOT -->|4| UI
@@ -221,7 +221,7 @@ flowchart TD
   CORE -->|8| W
   DIF -->|2| BOOT
   DIF -->|10| C
-  DIF -->|41| CORE
+  DIF -->|42| CORE
   DIF -->|12| O
   DIF -->|7| RES
   DIF -->|1| SS
@@ -260,7 +260,7 @@ flowchart TD
   UI -->|6| BOOT
   UI -->|3| C
   UI -->|10| CORE
-  UI -->|6| DIF
+  UI -->|8| DIF
   UI -->|4| GMD
   UI -->|1| RES
   UI -->|2| SS

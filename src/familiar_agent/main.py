@@ -208,6 +208,9 @@ async def repl(agent: EmbodiedAgent, debug: bool = False) -> None:
         print(f"\n{_t('repl_goodbye')}")
         # sys.stdin.readline runs in a non-daemon thread that cannot be
         # cancelled. Force exit so it doesn't prevent process termination.
+        from .tools.tts import stop_sbv2_server
+
+        stop_sbv2_server()  # 止める途中の返事が控えの声を起こしていたら、残さない（環-by）
         os._exit(0)
 
 
