@@ -104,7 +104,9 @@ capabilities:
     summary: Capture and interpret images from a camera (RTSP or USB webcam)
     detail: >
       `see()` captures a camera frame and describes the scene via vision LLM.
-      `look(direction, degrees)` rotates the camera head via ONVIF PTZ.
+      `look(pose | direction)` turns the camera head via ONVIF PTZ: to a known place, or 右/左 from
+      where it looks now by a fixed angle (about 45 degrees; it says so at the end of the range), or
+      上/下 to the nearest known place that way.
       Uses the `tools/camera.py` module.
       While patrolling the named views, an empty settled view that differs a lot from the last one
       kept for that view is shown side by side with it to the light vision model. When things in

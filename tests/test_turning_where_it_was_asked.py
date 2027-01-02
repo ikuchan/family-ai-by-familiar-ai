@@ -180,17 +180,17 @@ async def _through_intake(
     return result, got[1]
 
 
-TURNED = ("右の押入のほうを向いた。", "B64")
-STAYED = ("首は動かさなかった。これより右に、知っている場所が無い。", None)
+TURNED = ("右のほうを向いた。", "B64")
+STAYED = ("首は動かさなかった。これより右には回れない。", None)
 
 
 def test_after_the_intake_a_bare_turn_is_answered_without_asking_jev():
     result, actions = asyncio.run(_through_intake("右向いて", TURNED))
-    assert actions == ("reply_light",) and "押入のほうを向いた" in result
+    assert actions == ("reply_light",) and "右のほうを向いた" in result
 
 
 def test_a_bare_turn_without_a_photo_is_still_answered_at_once():
-    back = ("右の押入のほうを向いた。写真は撮れなかった。", None)
+    back = ("右のほうを向いた。写真は撮れなかった。", None)
     assert asyncio.run(_through_intake("右向いて", back))[1] == ("reply_light",)
     result, actions = asyncio.run(_through_intake("右を見て、だれかいる？", back))
     assert "写真は撮れなかった" in result and actions == ("reply_light", "look")
@@ -239,6 +239,9 @@ def test_a_camera_that_refuses_to_move_does_not_say_it_turned(target):
 
     cam = CameraTool.__new__(CameraTool)
     cam._poses = list(POSES)
+    cam._turn_degrees = 45.0
+    cam._move_lock = asyncio.Lock()
+    cam._move_to = AsyncMock(return_value="Camera move failed: x")
     cam.position = AsyncMock(return_value=(-0.078, -0.143))
     cam.move_to = AsyncMock(return_value="Camera move failed: x")
     cam.capture = AsyncMock(return_value=("B64", "/tmp/c.jpg"))
@@ -310,6 +313,7 @@ def test_a_camera_already_facing_there_says_so(here, already):
 
     cam = CameraTool("192.0.2.1", "u", "p", 2020)
     cam._poses = list(POSES)
+    cam._turn_degrees = 45.0
     cam._ensure_connected = AsyncMock(return_value=True)
     cam._ptz = AsyncMock()
     cam._settle = AsyncMock()
@@ -325,6 +329,7 @@ def test_a_camera_that_is_off_is_tried_only_once():
 
     cam = CameraTool("192.0.2.1", "u", "p", 2020)
     cam._poses = list(POSES)
+    cam._turn_degrees = 45.0
     cam._ensure_connected = AsyncMock(return_value=False)
     text, _ = asyncio.run(cam.call("look", {"pose": "窓"}))
     assert "動かせなかった" in text and cam._ensure_connected.await_count == 1

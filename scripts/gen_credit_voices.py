@@ -84,11 +84,14 @@ def main() -> int:
             print("合成サーバーが 120 秒で起きなかった。")
             return 1
     try:
-        for name in NAMES:
-            path = OUT / f"credit_{name}.wav"
+        texts = {f"credit_{name}": sentence(name) for name in NAMES}
+        texts[tts._SPARE_WAKING_WAV.stem] = (
+            tts.SPARE_WAKING
+        )  # 控えの声を起こすあいだの一言（環-by）
+        for stem, text in texts.items():
+            path = OUT / f"{stem}.wav"
             if path.exists():
                 continue  # 作ってある録音は作り直さない（声が変わらないように）
-            text = sentence(name)
             wav = _synth(cfg, text)
             path.write_bytes(wav)
             print(f"{path.name}：{text}（{len(wav)} バイト）")

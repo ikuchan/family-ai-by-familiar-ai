@@ -30,8 +30,10 @@ POSES = [Pose("押入", -0.254, -0.143), Pose("正面", -0.078, -0.143)]
 def _cam(position):
     cam = CameraTool.__new__(CameraTool)
     cam._poses = list(POSES)
+    cam._turn_degrees = 45.0
+    cam._move_lock = asyncio.Lock()
+    cam._move_to = cam.move_to = AsyncMock(return_value="ok")
     cam.position = AsyncMock(return_value=position)
-    cam.move_to = AsyncMock(return_value="ok")
     cam.capture = AsyncMock(return_value=("B64", "/tmp/c.jpg"))
     return cam
 
@@ -39,12 +41,12 @@ def _cam(position):
 def test_look_takes_a_picture_where_it_turned():
     cam = _cam((-0.078, -0.143))
     text, image = asyncio.run(cam.call("look", {"direction": "右"}))
-    assert "押入" in text and image == "B64"
+    assert "右のほうを向いた" in text and image == "B64"
     cam.capture.assert_awaited_once()
 
 
 def test_look_that_could_not_turn_takes_no_picture():
-    cam = _cam((-0.254, -0.143))  # 右端
+    cam = _cam((-1.0, -0.143))  # 右端
     text, image = asyncio.run(cam.call("look", {"direction": "右"}))
     assert image is None
     cam.capture.assert_not_awaited()

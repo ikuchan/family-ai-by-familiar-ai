@@ -159,6 +159,9 @@ _SPARE_WAKE_SEC = 40.0
 _SPARE_POLL_SEC = 0.5
 #: 控えを使わないまま、これだけたったら止める（秒・〔仮〕）。
 _SPARE_REST_SEC = 1800.0
+#: 控えを起こし始めたときに鳴らす録音の言葉（2027-01-02・本人の選択）。録音は `scripts/gen_credit_voices.py` が作る。
+SPARE_WAKING = "声の準備をしています。少し待ってね。"
+_SPARE_WAKING_WAV = Path(__file__).resolve().parent.parent / "sounds" / "spare_waking.wav"
 _spare_lock = threading.Lock()
 _spare_rest: "threading.Timer | None" = None
 
@@ -299,6 +302,12 @@ def _wake_spare() -> None:
                 return
             _spawn_sbv2(cfg)
     _rest_spare(True)
+
+
+def _spare_is_waking(url: str) -> bool:
+    """自分で起こした控えが、まだ読み込んでいる途中か。"""
+    proc = _sbv2_proc
+    return proc is not None and proc.poll() is None and not _sbv2_is_alive(url)
 
 
 def _wait_for_spare(url: str) -> None:
@@ -932,6 +941,9 @@ class TTSTool:
             tmp_path: str | None = None
             voice_guard.remember(text)
             try:
+                # 返事の最初の一言のときだけ鳴らす。続きのかたまりの声は、この道を通らずに作る。
+                if self._wakes_spare() and await asyncio.to_thread(_spare_is_waking, self.sbv2_url):
+                    await self._say_waking()
                 try:
                     tmp_path = await self._synth_file("sbv2", text, False)
                 except Exception as e:  # noqa: BLE001
@@ -959,6 +971,18 @@ class TTSTool:
             return await self._post_sbv2(text)
         finally:
             _rest_spare(True)
+
+    async def _say_waking(self) -> None:
+        """控えが起きるまで 20 秒ほど黙るので、待ってほしいと録音で伝える。鳴らせなくても返事は続ける。"""
+        try:
+            if self._voice_guard is not None:
+                self._voice_guard.remember(SPARE_WAKING)
+            played = await self._play_paths(str(_SPARE_WAKING_WAV), self.output)
+            logger.info(
+                "TTS: 控えを起こすあいだの録音を%s", "鳴らした" if played else "鳴らせなかった"
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("TTS: 控えを起こすあいだの録音を鳴らせなかった", exc_info=True)
 
     async def _post_sbv2(self, text: str) -> bytes:
         import aiohttp

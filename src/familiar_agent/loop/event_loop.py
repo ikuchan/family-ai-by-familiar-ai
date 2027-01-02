@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from ..backends.types import TurnResult
     from .asker_notice import Notice
 
-from ..poses import asked_target, asks_to_turn, nearest_pose, only_turn
+from ..poses import DIRECTIONS, asked_target, asks_to_turn, beside_a_place, nearest_pose, only_turn
 from ..scene import extract_entities, read_photo
 from ..store import clock
 from .arbiter import BEFORE_WINDOW_HEADING, Arbiter, ArbiterInput, Decision as ArbiterDecision
@@ -57,6 +57,7 @@ from ..core.aio import spawn_outside, wait_within
 from ..core.completion_kind import (
     NOT_OPENED,
     ALREADY_TURNED,
+    AT_END,
     NOT_TURNED,
     REPLACED_BY_REACTION,
     TURN_ONLY,
@@ -2706,6 +2707,17 @@ class InformationProcessing:
         カメラも VLM も落ちる前提の機器なので、例外はここで畳む。見た事実まで失うと
         求めが閉じないまま残る。
         """
+        direction = str(tool_input.get("direction", "") or "") if action == "look" else ""
+        if direction in ("右", "左"):
+            # 見回りと「テレビの右」は、知っている場所へ向く。ほかは決まった角度だけ回る（知-m・2027-01-02 本人）。
+            # 調停が選んだ look も主LLM が選んだ look もここを通る。
+            poses = getattr(self._agent, "_poses", None) or []
+            # 「はい」で調べ直す求めの言葉は、元の問い（`request_text`）にある。
+            asked = (self._req.request_text or "", self._req.utterance or "")
+            words = [*asked, *(t for _, t in self._req.added)]
+            said = next((w for w in reversed(words) if direction in w), "")  # 言い足しが新しい
+            if self._req.trigger_kind == "情動" or beside_a_place(poses, said, direction):
+                tool_input = {**tool_input, "to_place": True}
         try:
             text, image_b64 = await self._dif.perceive(action, tool_input)
         except asyncio.CancelledError:
@@ -2729,7 +2741,10 @@ class InformationProcessing:
         # どの定点を見たかを記録に残す。`ユースケース③` の「見た定点の印」で、これが
         # 根づきで薄れ、W 構築で薄れた順に上がることで巡回が創発する。
         where = await self._current_pose_name()
-        prefix = f"{where}を見た。" if where else ""
+        # 決まった角度だけ回った先には名前が無いので、向きの言葉を残す（知-m・2027-01-02）。
+        # 向きの欄には定点の名前も来るので（知-aw）、着いていない場所の名前は残さない。
+        side = f"{direction}のほう" if direction in DIRECTIONS else ""
+        prefix = f"{where or side}を見た。" if where or side else ""
         # **VLM を待たない。** 意味づけ（Gemini へ画像を送る）は実測 2.3 秒で、`see` の帰りの
         # ほぼ全部だった。まずローカルの人検出（YOLO・COCO 80 種・数十ミリ秒）で即席の印を
         # 書いて完了を積み、主LLM は画像そのものを見て話す（`_seen_image`）。VLM は背景で
@@ -2900,7 +2915,10 @@ class InformationProcessing:
 
                 seen = subject_line("観察", self._me())
                 if self._req.trigger_kind != "発話" or "見えたもの" in (result_text or ""):
+                    _, at_end, rest = (result_text or "").partition(AT_END)
                     result_text = f"（見えたものは、作業状態の『{seen}』の行にある）"
+                    if at_end:  # 端まで回ったことは、見えたものの行に無いので残す（知-m）
+                        result_text = f"{AT_END}{rest.split('。')[0]}。{result_text}"
                 # 頼まれて向けない・撮れないなら、返りの文のまま伝える（知-m）。言い足しがあれば、向くだけの頼みではない。
                 elif self._req.added:
                     result_text = (result_text or "").replace(TURN_ONLY, "")

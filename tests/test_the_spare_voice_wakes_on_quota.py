@@ -24,6 +24,7 @@ QUOTA = RuntimeError(
 def home(monkeypatch):
     """偽の家：起こした数、作った文、応えるか、空きを持つ。"""
     h = SimpleNamespace(spawned=0, spoken=[], alive=False, error=QUOTA, gpu=6.0, ram=7.0, code=None)
+    h.played = []
 
     def stream(**_kw):
         raise h.error
@@ -48,7 +49,9 @@ def home(monkeypatch):
         h.spoken.append(text)
         return b"RIFF"
 
-    async def play(_self, _path, _output):
+    async def play(_self, path, output):
+        h.played.append("録音" if path.endswith("spare_waking.wav") else "返事")
+        h.output = output
         return ["local"]
 
     client = SimpleNamespace(models=SimpleNamespace(generate_content_stream=stream))
@@ -257,3 +260,58 @@ def test_the_default_keeps_a_spare(monkeypatch):
     monkeypatch.delenv("TTS_FALLBACK", raising=False)
     monkeypatch.delenv("TTS_ENGINE", raising=False)
     assert TTSConfig().fallback_engine == "sbv2"
+
+
+def test_the_family_is_told_to_wait_while_it_wakes(home, monkeypatch):
+    """起きるまで 20 秒ほど黙るので、録音の一言を先に鳴らす（2027-01-02・本人「この言葉で鳴らす」）。"""
+    told = []
+    tool = _tool()
+    monkeypatch.setattr(tool, "_voice_guard", SimpleNamespace(remember=told.append), raising=False)
+    _say(tool)
+    assert home.played == ["録音", "返事"] and home.output == tool.output
+    assert tts.SPARE_WAKING in told  # 自分の声を家族の声と聞かない
+    _say(tool, "そうですね。")  # 起きているあいだは鳴らさない
+    assert home.played == ["録音", "返事", "返事"]
+    assert tts._SPARE_WAKING_WAV.exists()
+
+
+def test_a_long_reply_tells_the_family_only_once(home):
+    """分けて話す返事は、1 つ目と 2 つ目の声を同時に頼む。両方が断られても、録音は 1 回だけ鳴る。"""
+    _say(_tool(), "きょうは朝からよく晴れて、洗濯物がよく乾きます。" * 12)
+    assert home.played[0] == "録音" and home.played.count("録音") == 1
+    assert home.played.count("返事") >= 2
+
+
+def test_it_is_not_told_after_the_reply_has_begun(home, monkeypatch):
+    """1 つ目を話したあとで回数が切れたら、鳴らさない（起きたあとに「少し待ってね」と言ってしまう）。"""
+
+    async def first_by_gemini(self, engine, text, output, *, careful=False):
+        return "Said: 1 つ目"
+
+    monkeypatch.setattr(tts.TTSTool, "_say_with", first_by_gemini)
+    _say(_tool(), "きょうは朝からよく晴れて、洗濯物がよく乾きます。" * 12)
+    assert home.spawned == 1 and "録音" not in home.played and home.played
+
+
+def test_nothing_is_promised_when_it_cannot_wake(home, caplog):
+    home.ram = 1.0
+    _say(_tool())
+    assert home.played == [] and "控えの声を起こせない" in caplog.text
+
+
+def test_a_wake_that_fails_is_written_down(home, monkeypatch, caplog):
+    home.code = 1  # 読み込めずに落ちた
+    assert "話せなかった" in _say(_tool())
+    assert home.played == [] and "話せなかった" in caplog.text
+
+
+def test_a_broken_recording_does_not_stop_the_reply(home, monkeypatch):
+    play = tts.TTSTool._play_paths
+
+    async def broken(self, path, output):
+        if path.endswith("spare_waking.wav"):
+            raise OSError("鳴らせない")
+        return await play(self, path, output)
+
+    monkeypatch.setattr(tts.TTSTool, "_play_paths", broken)
+    assert _say(_tool()).startswith("Said:")

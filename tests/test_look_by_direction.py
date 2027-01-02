@@ -1,6 +1,7 @@
 """`look` に相対の向き（右／左／上／下）を足す（知-m ③・2026-09-16）。
 
-定点は pan/tilt を持つので、関係を人が書かなくても「いまの向きから右で最も近い定点」は機械で決まる。
+定点は pan/tilt を持つので、関係を人が書かなくても「いまの向きから右で最も近い定点」は機械で決まる。右・左がこの動きになるのは、
+見回りと「テレビの右」のとき（`to_place`）だけ（2027-01-02・`test_a_side_turn_is_a_fixed_angle`）。
 右＝pan が**小さい**側（実機 2026-09-16：仮置きの「右＝pan 正」で右を頼むと左を向いた。`RIGHT_IS_POSITIVE_PAN=False`）。名前の無い向きへは行かない。
 """
 
@@ -47,21 +48,21 @@ def _cam(position):
 
 def test_look_accepts_a_direction_and_reports_where_it_went():
     cam = _cam((-0.078, -0.143))
-    text, _ = asyncio.run(cam.call("look", {"direction": "左"}))
+    text, _ = asyncio.run(cam.call("look", {"direction": "左", "to_place": True}))
     assert "窓" in text
     cam.move_to.assert_awaited_once_with(0.194, -0.143)
 
 
 def test_look_says_when_nothing_is_further_that_way():
     cam = _cam((0.491, 0.485))
-    text, _ = asyncio.run(cam.call("look", {"direction": "左"}))
+    text, _ = asyncio.run(cam.call("look", {"direction": "左", "to_place": True}))
     assert "動かさなかった" in text and "これより左に" in text and "テレビ" not in text
     cam.move_to.assert_not_awaited()
 
 
 def test_look_says_when_the_current_direction_is_unknown():
     cam = _cam(None)
-    text, _ = asyncio.run(cam.call("look", {"direction": "左"}))
+    text, _ = asyncio.run(cam.call("look", {"direction": "左", "to_place": True}))
     assert "分からない" in text
     cam.move_to.assert_not_awaited()
 

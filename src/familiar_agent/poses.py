@@ -167,6 +167,14 @@ def pose_toward(
     return min(ahead, key=lambda p: _distance(p, Pose("", pan, tilt)))
 
 
+def turn_sideways(pan: float, direction: str, degrees: float) -> float:
+    """いまの pan から右か左へ `degrees` 度回った先の pan。端を越えるなら端（知-m・2027-01-02）。"""
+    step = degrees / (_PAN_RANGE_DEG / (2 * _LIMIT))
+    if (direction == "右") != RIGHT_IS_POSITIVE_PAN:
+        step = -step
+    return max(-_LIMIT, min(_LIMIT, pan + step))
+
+
 #: 行き先のすぐ後に続く言い方（「窓のほうを」「右に」）。
 _TOWARD = "(?:の?ほう|の方)?(?:を|に|へ|も)?"
 #: 向きを言う「右」「下」など（「下さい」「上着」の字は数えない）。
@@ -196,6 +204,18 @@ def asked_target(poses: list[Pose], said: str) -> dict:
     if any(p.name and p.name in said for p in poses) or not only_turn(poses, said):
         return {}  # 名前が 2 つ当たる（「窓」と「窓側」）ときは、書き手の読みに任せる
     return {"direction": next(d for d in DIRECTIONS if d in said)}
+
+
+def beside_a_place(poses: list[Pose], said: str, direction: str) -> bool:
+    """「テレビの右」「窓より左」のように、定点を目印にした右・左か（「左を見て、窓は開いてる？」は違う・知-m）。"""
+    places = "|".join(re.escape(p.name) for p in poses if p.name)
+    return bool(
+        places
+        and re.search(
+            f"(?:{places})(?:の|より)(?:もっと|すぐ|もう少し|少し|もうちょっと|ちょっと)?{direction}",
+            said,
+        )
+    )
 
 
 def asks_to_turn(poses: list[Pose], said: str) -> bool:

@@ -618,6 +618,7 @@ class EmbodiedAgent:
                 ptz_port=cam.ptz_port,
                 capture_keep_days=cam.capture_keep_days,
                 capture_prune_interval_sec=cam.capture_prune_interval_sec,
+                turn_degrees=cam.turn_degrees,
             )
 
         tts = self.config.tts

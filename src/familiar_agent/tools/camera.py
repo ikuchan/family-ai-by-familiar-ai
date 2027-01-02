@@ -28,8 +28,8 @@ from urllib.parse import urlparse
 import cv2
 from onvif import ONVIFCamera
 
-from ..core.completion_kind import ALREADY_TURNED, NOT_TURNED, TURNED
-from ..poses import DIRECTIONS, Pose, pose_toward
+from ..core.completion_kind import ALREADY_TURNED, AT_END, NOT_TURNED, TURNED
+from ..poses import DIRECTIONS, Pose, pose_toward, turn_sideways
 from ..setup import _onvif_wsdl_dir
 
 logger = logging.getLogger(__name__)
@@ -121,6 +121,8 @@ def _where(at: "tuple[float, float] | None") -> str:
 
 #: 首を動かす頼みをカメラが受け付けなかったとき（`move_to` の返りが Camera move… で始まる）の返り。
 _NECK_REFUSED = "首を動かせなかった（カメラが受け付けない）。"
+#: いまの向きを読めないときの返り。
+_WHERE_UNKNOWN = "いまどこを向いているか分からないので、右や左では動けない。"
 #: 動かす前から、もう着いていたときの `move_to` の返りの書き出し。
 _ALREADY_THERE = "Already at"
 
@@ -149,6 +151,7 @@ class CameraTool:
         ptz_port: int | None = None,
         capture_keep_days: float | None = None,
         capture_prune_interval_sec: float | None = None,
+        turn_degrees: float | None = None,
     ):
         self.host = host
         self.username = username
@@ -192,6 +195,7 @@ class CameraTool:
             if capture_prune_interval_sec is None
             else capture_prune_interval_sec
         )
+        self._turn_degrees = CameraConfig.turn_degrees if turn_degrees is None else turn_degrees
         self._last_frame_at: float | None = None
         self._lock = threading.Lock()
 
@@ -718,8 +722,9 @@ class CameraTool:
                     "name": "look",
                     "description": (
                         "Turn your neck. Either to one of the places you know (pose), or relative to "
-                        "where you are looking now (direction: 右/左/上/下 — moves to the nearest known "
-                        "place that way). Give exactly one of pose or direction."
+                        "where you are looking now (direction: 右/左 turn sideways by a fixed angle, "
+                        "上/下 move to the nearest known place that way). Give exactly one of pose or "
+                        "direction."
                     ),
                     "input_schema": {
                         "type": "object",
@@ -745,11 +750,14 @@ class CameraTool:
                 tool_input = {**tool_input, "pose": direction}
                 direction = ""
             if direction:
-                # 相対の向き（知-m ③）。いまの向きから、その方向で最も近い定点へ**絶対移動**する
-                # （名前の無い向きへは行かない——在席マップ・norm・見回りは定点名を鍵にする）。
+                # 相対の向き（知-m ③）。右・左は、いまの向きから決まった角度だけ横に回る（2027-01-02 本人の決定。
+                # 前は最も近い定点へ動き、窓の左を頼むと高い所のテレビへ向いた）。上・下と、`to_place`（見回りと
+                # 「テレビの右」）は、その方向で最も近い定点へ動く。名前の無い向きでは在席を数えない。
+                if direction in ("右", "左") and not tool_input.get("to_place"):
+                    return await self._turn_sideways(direction)
                 here = await self.position()
                 if here is None:
-                    return "いまどこを向いているか分からないので、右や左では動けない。", None
+                    return _WHERE_UNKNOWN, None
                 pose = pose_toward(self._poses, here, direction)
                 if pose is None:
                     # 場所の名前を並べると、返事が「いま見えるのは窓やテレビ」と言った（2027-01-01 の試し）。
@@ -772,6 +780,24 @@ class CameraTool:
             already = moved.startswith(_ALREADY_THERE)
             return await self._turned(f"{pose.name}{ALREADY_TURNED if already else TURNED}。")
         return f"Unknown tool: {tool_name}", None
+
+    async def _turn_sideways(self, direction: str) -> tuple[str, str | None]:
+        """いまの向きから横へ決まった角度だけ回る。足りなければ端まで回ってそう言い、もう端なら動かない（知-m）。
+
+        向きは、前の動きが終わってから読む（途中の位置から数えると、回る角度も縦もずれる）。
+        """
+        end = f"これより{direction}には回れない。"
+        async with self._move_lock:
+            here = await self.position()
+            if here is None:
+                return _WHERE_UNKNOWN, None
+            pan = turn_sideways(here[0], direction, self._turn_degrees)
+            if abs(pan - here[0]) <= self.SETTLE_TOLERANCE:
+                return f"{NOT_TURNED}。{end}", None
+            if (await self._move_to(pan, here[1])).startswith("Camera move"):
+                return _NECK_REFUSED, None
+        at_end = abs(pan) >= 1.0
+        return await self._turned(f"{direction}{TURNED}。" + (f"{AT_END}{end}" if at_end else ""))
 
     async def _turned(self, text: str) -> tuple[str, str | None]:
         """首を向けたあと、その場で 1 枚撮る（首振りと目は一続きの動作・2026-09-16）。
