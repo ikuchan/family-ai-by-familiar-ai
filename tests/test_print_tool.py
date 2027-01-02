@@ -69,7 +69,7 @@ def test_it_asks_once_with_the_title_before_printing(tmp_path):
 def test_confirmed_it_prints_and_writes_a_record(tmp_path):
     tool, asked, rendered, written = _tool(tmp_path)
     text, ok = asyncio.run(tool.call("print_document", INPUT, confirmed=True))
-    assert ok and asked == [] and text.startswith("刷った")
+    assert ok and asked == [] and text == "印刷したよ。"  # 中身も題も繰り返さない（出-fr）
     assert rendered == [
         ("カレーの作り方", "2026年11月22日", "- 玉ねぎを炒める\n- 煮込む", "print.pdf")
     ]
@@ -119,8 +119,53 @@ def test_the_prompt_and_the_completion_know_printing():
         "print_document", failed=False, result="まだ刷っていない。確かめてから", origin="発話"
     )
     assert asked == ("確認の問いを出した", ("silent",))
-    done = completion_kind.kind_of("print_document", failed=False, result="刷った", origin="発話")
-    assert done is not None and done[1] == ("tell_light",)
+
+
+def test_after_printing_it_says_only_that_it_printed():
+    """刷ったあと、軽量LLM が紙に出した予定をもう一度全部話した（14 秒・2027-01-02 21:31 の実機・出-fr）。"""
+    from familiar_agent.loop.arbiter import Arbiter, ArbiterInput
+
+    async def writer(*a, **k):
+        raise AssertionError("軽量LLM に書かせない")
+
+    async def say(result, failed=False):
+        i = ArbiterInput(
+            utterance="いい",
+            workspace_ctx="",
+            origin="発話",
+            returned=[("confirm", failed, result)],
+        )
+        return await Arbiter(jev=None, writer=writer, timeout=2.0)._completion_by_rule(i, 0.0)
+
+    d = asyncio.run(say("印刷したよ。"))
+    assert d is not None and (d.branch, d.text) == ("light", "印刷したよ。")
+
+
+def test_words_added_while_printing_are_still_answered():
+    """**反証の側**：刷っているあいだに「あと、明日の天気は？」と足されたら、一言で閉じずに主LLM が答える。ほかの結果が一緒に返ったときも同じ。"""
+    from familiar_agent.loop.arbiter import Arbiter, ArbiterInput
+
+    def branch(**kw):
+        i = ArbiterInput(utterance="いい", workspace_ctx="", origin="発話", **kw)
+        return asyncio.run(
+            Arbiter(jev=None, writer=None, timeout=2.0)._completion_by_rule(i, 0.0)
+        ).branch
+
+    done = ("confirm", False, "印刷したよ。")
+    assert branch(returned=(done,)) == "light"
+    assert branch(returned=(done,), added=True) == "full"
+    assert branch(returned=(("get_weather", False, "晴れ"), done)) == "full"
+
+
+def test_only_a_finished_print_is_said_as_it_is():
+    """**反証の側**：刷れなかったとき、タイマーを掛けたとき、断ったときは、いままでどおり軽量LLM が短く伝える。"""
+    for result, failed in (
+        ("刷れなかった：紙が無い", True),
+        ("3 分のタイマーを掛けた", False),
+        ("やめた：『予定』は刷らない", False),
+    ):
+        got = completion_kind.kind_of("confirm", failed=failed, result=result, origin="発話")
+        assert got is not None and got[1] == ("tell_light",)
 
 
 def test_a_print_pending_goes_to_the_print_tool_and_a_no_says_it_is_not_printed(monkeypatch):

@@ -598,6 +598,8 @@ class ArbiterInput:
     spent_actions: frozenset[str] = frozenset()
     #: この求めで、いま返った答えのほかにも道具を使ったか（失敗も思い出しも数える。伝え漏らさないほうを取る・環-bs）。
     other_lookups: bool = False
+    #: 動作の結果を待つあいだに、家族が言い足したか（`Request.added`・出-fr）。決まった一言で閉じると、その言葉に答えない。
+    added: bool = False
     #: この求めに、結果の届いた調べものがあるか（出-dh）。使い切ったあとの失敗を「使い切った」と同じに分けるのに使う。
     search_arrived: bool = False
     #: この求めに、結果のまだ届いていない調べもの（search_deferred・deep_research）があるか（出-dl）。調べもの中は
@@ -1170,7 +1172,7 @@ class Arbiter:
         （いままでの判定）。
         """
         from ..backends.jev import choice
-        from ..core.completion_kind import NOT_TURNED, is_research, kind_of
+        from ..core.completion_kind import NOT_TURNED, PRINTED, is_research, kind_of
         from ..core.football_watch import WATCH_MARK
         from ..core.jev_judges import _ask
 
@@ -1219,6 +1221,8 @@ class Arbiter:
                 return _FALLBACK
             final = picked
             self._keep(inp, "完了", state, questions, answer, final, kind)
+        if result == PRINTED and (inp.added or len(inp.returned) > 1):
+            return _FALLBACK  # 刷るあいだの言い足しや、一緒に届いた結果にも答えるので、主LLM がまとめて言う（出-fr）
         if final == "speak_result":
             # 深く調べた答えは、書き直さずにそのまま話す（出-dh・本人：主LLM にもう一回聞くのはやめて）。「いまの曲」の答えと
             # 同じ道で、話す前の検査は通さない（守りは別モデルへの指示が持つ）。

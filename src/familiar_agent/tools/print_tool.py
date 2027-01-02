@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..core.completion_kind import NOT_PRINTED_YET
+from ..core.completion_kind import NOT_PRINTED_YET, PRINTED
 from ..io import printer as printer_io
 from ..io.oif import MI
 from ..person_memory_manager import AGENT_SELF_ID
@@ -128,7 +128,10 @@ class PrintTool:
         await self._write(
             f"{who}に頼まれて『{title}』を {pages} 枚刷った（受付 {job or '番号なし'}）"
         )
-        return f"刷った：『{title}』{pages} 枚（受付 {job or '番号なし'}）", True
+        return (
+            PRINTED,
+            True,
+        )  # 題・枚数・受付は上の記録とログに残る。ここは家族が聞く言葉だけ（出-fr）
 
     def _pages(self, title: str, date_text: str, body: str) -> int:
         """組んだときの枚数（数えるだけで、ファイルは消す）。"""

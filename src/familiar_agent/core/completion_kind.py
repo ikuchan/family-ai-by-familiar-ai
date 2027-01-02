@@ -84,6 +84,8 @@ OPENED_ON_DEVICE = "頼んだ端末の Spotify"
 NOT_SET_YET = "まだ掛けていない"
 #: 印刷の道具が確認待ちを置いたときの返りの書き出し（知-bo・`tools/print_tool` がここから読む）。
 NOT_PRINTED_YET = "まだ刷っていない"
+#: 刷ったときの返り（出-fr・2027-01-02・本人）。このまま声にする。軽量LLM に渡すと、紙に出した中身をもう一度全部話した。
+PRINTED = "印刷したよ。"
 #: 確かめを置く道具と、そのときの返りの書き出し。
 _ASKS_FIRST = {
     "set_timer": NOT_SET_YET,
@@ -110,7 +112,6 @@ _DONE: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "cancel_alarm": ("タイマー・アラームを止めた・一時停止・再開した", ("tell_light",)),
     "start_stopwatch": ("ストップウォッチで測り始めた", ("tell_light",)),
     "stop_stopwatch": ("ストップウォッチを止めた", ("tell_light",)),
-    "print_document": ("印刷を頼んだ", ("tell_light",)),
     "set_destination": ("車の画面に行き先を出した・消した", ("tell_light",)),
     "confirm": ("確認待ちに答えた", ("tell_light",)),
     "decline": ("確認待ちに答えた", ("tell_light",)),
@@ -202,6 +203,8 @@ def kind_of(
         if action == "see":  # 首を動かしていないのに「向きました」と言った（2027-01-02 実機 09:24）
             return "頼まれて、首は動かさずに見た結果が届いた", ("reply_light", "look")
         return "頼まれて見た結果が届いた", ("reply_light", "look")
+    if text == PRINTED:
+        return "印刷を頼んだ", ("speak_result",)
     if action in _ASKS_FIRST and text.startswith(_ASKS_FIRST[action]):
         # 確認の問いは機械が読み上げている（出-ag-ろ）ので、完了では話さない（10/13 19:19 に軽量LLM が同じ問いをもう一度言った）。
         return "確認の問いを出した", ("silent",)

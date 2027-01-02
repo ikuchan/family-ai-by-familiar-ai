@@ -5750,6 +5750,7 @@ class InformationProcessing:
             ),
             spent_actions=frozenset(self._req.spent_actions),
             other_lookups=sum(lk.action != "主LLM" for lk in self._req.lookups) > 1,
+            added=bool(self._req.added),
             search_arrived=_search_arrived(self._req),
             search_in_flight=_search_in_flight(self._req),
             tool_return=bool(returned & workspace.RETURN_WITHOUT_RECALL),
