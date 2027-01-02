@@ -145,7 +145,10 @@ class MainActivity : Activity() {
         call = Button(this).apply {
             text = "話す（パジュを呼ぶ）"
             textSize = 22f
-            setOnClickListener { voice.call() }
+            setOnClickListener {
+                if (earLost) again()
+                voice.call()
+            }
         }
         val bottom = LinearLayout(this).apply {
             addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -184,7 +187,7 @@ class MainActivity : Activity() {
         started = true
         connect()
         askOnce()
-        startEar()
+        again()
         startPlace()
     }
 
@@ -232,13 +235,19 @@ class MainActivity : Activity() {
     }
 
     /**
-     * 聞き始める。マイクの許しが無ければ 1 度だけ求める（端末に残す・断られても字は打てる）。聞けなくなった訳は、アプリを
-     * 動かしているあいだ 1 度だけ出し、それからは聞き直さない。
+     * 聞き始める。マイクの許しが無ければ 1 度だけ求める（端末に残す・断られても字は打てる）。聞けなくなったら訳を出し、
+     * 画面を開き直すか「話す」を押すまで聞き直さない（[again]・出-fi）。
      */
     private fun startEar() {
         if (earLost) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
         if (!voice.listen()) onEarLost(Ear.CANNOT)
+    }
+
+    private fun again() {
+        earLost = false
+        startEar()
+        render()
     }
 
     /** マイクと大まかな位置の許しを、それぞれ 1 度だけまとめて求める（端末に残す・断られても字は打てる、位置は添えない）。 */
@@ -355,7 +364,11 @@ class MainActivity : Activity() {
             Screen.FREE -> "話せます"
             Screen.BUSY -> "いまはほかの人と話しています"
             Screen.WAITING -> "考えています…"
-        } + (if (talk.speaker.isNotEmpty()) "（${talk.speaker}）" else "") + (if (voice.listening) "・聞いています" else "")
+        } + (if (talk.speaker.isNotEmpty()) "（${talk.speaker}）" else "") + when {
+            voice.stuck -> "・声を聞けません（聞き直しています）"
+            voice.listening -> "・聞いています"
+            else -> ""
+        }
         val open = screen == Screen.FREE || screen == Screen.WAITING
         input.isEnabled = open
         send.isEnabled = open
@@ -364,7 +377,7 @@ class MainActivity : Activity() {
         send.alpha = alpha
         // 耳を止めている・話せない画面では、呼んでも届かない。聞き直しのすき間（一瞬グレー）では押せる（次に聞いた言葉から送る）
         // 考え中も押せない（呼んでも、届いた返事で会話の続きになる）
-        val canCall = screen == Screen.FREE && voice.listening
+        val canCall = screen == Screen.FREE && (voice.listening || voice.stuck || earLost) // 聞けていなければ、押すと聞き直す
         call.isEnabled = canCall
         call.alpha = if (canCall) 1f else 0.4f
         for (i in 0 until speakerBox.childCount) {
@@ -424,7 +437,7 @@ class MainActivity : Activity() {
         const val REQ_PERMS = 1
         const val PLACE_EVERY_MS = 60_000L // 位置を受け直す間隔（1 分・仮）
 
-        /** 聞けなくなった（許しが無い・書き起こせない）。アプリを動かしているあいだ覚える。 */
+        /** 聞けなくなった（許しが無い・書き起こせない）。画面を開き直すか「話す」を押すまで覚える。 */
         var earLost = false
         val TALK_ON = Color.rgb(0x8B, 0xD6, 0x8F) // 会話が続いていて、名前なしで話せる（はっきりした緑・仮）
         val CALL_NAME = Color.rgb(0x9E, 0xC9, 0xF2) // マイクは聞いているが、「パジュ」と呼びかけが要る（青・仮）

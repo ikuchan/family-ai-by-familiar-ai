@@ -90,6 +90,7 @@ class PajuVoice(context: Context, private val host: Host) {
         context,
         ::onHeard,
         onLost = { why -> wantEar = false; host.earLost(why); changed() },
+        onTrouble = { host.line(it); changed() },
         onMic = { mic = it; host.mic(it); changed() },
         onQuiet = ::playLater,
     )
@@ -121,6 +122,9 @@ class PajuVoice(context: Context, private val host: Host) {
 
     /** 耳が聞いているか（声を鳴らすあいだは止めている）。 */
     val listening: Boolean get() = ear.listening
+
+    /** 耳が失敗続きで、いまは聞けていない（間をあけて聞き直している・出-fi）。 */
+    val stuck: Boolean get() = ear.stuck
 
     /** つなぐ。つなぎ先か合言葉が読めなければ偽（つながない）。 */
     fun open(url: String, secret: String): Boolean {
@@ -165,6 +169,7 @@ class PajuVoice(context: Context, private val host: Host) {
 
     /** 「パジュ」とだけ言ったのと同じにする（画面の「話す」ボタン・§8.6）。そこから名前なしで話せる。 */
     fun call() {
+        if (wantEar && !speaking) ear.retryNow()
         listen.called(SystemClock.elapsedRealtime())
         changed()
     }
@@ -317,7 +322,10 @@ class PajuVoice(context: Context, private val host: Host) {
     }
 
     private val earBack = Runnable {
-        if (wantEar && !speaking && !ear.start()) wantEar = false
+        if (wantEar && !speaking && !ear.start()) {
+            wantEar = false
+            host.earLost(Ear.CANNOT)
+        }
         changed()
     }
 
