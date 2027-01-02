@@ -107,6 +107,8 @@ capabilities:
       `look(pose | direction)` turns the camera head via ONVIF PTZ: to a known place, or 右/左 from
       where it looks now by a fixed angle (about 45 degrees; it says so at the end of the range), or
       上/下 to the nearest known place that way.
+      It usually faces the front (the place named 正面). Five minutes after the head last moved away
+      from it, it turns back by itself without a word, once no talk is going on.
       Uses the `tools/camera.py` module.
       While patrolling the named views, an empty settled view that differs a lot from the last one
       kept for that view is shown side by side with it to the light vision model. When things in

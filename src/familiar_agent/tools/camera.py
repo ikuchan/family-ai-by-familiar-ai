@@ -173,6 +173,8 @@ class CameraTool:
         #: 首の動きを 1 本ずつにする鍵（環-aw 第 7 段）。重なると、前の動きの待ちが次の動きのあとで「着かない」を書き、
         #: 体の始めと終わりも入れ替わる（見回りの 1 歩と `look` が重なったとき）。
         self._move_lock = asyncio.Lock()
+        #: 最後に首を動かし終えた時刻（monotonic）。もう向いていたときと断られたときも残す。起動してからまだなら None（知-m）。
+        self.last_turned_at: float | None = None
 
         self._cap: cv2.VideoCapture | None = None
         self._last_frame: Any = None
@@ -537,6 +539,7 @@ class CameraTool:
                 return f"{_ALREADY_THERE} pan={pan:+.4f} tilt={tilt:+.4f}."
             return f"Turned to pan={pan:+.4f} tilt={tilt:+.4f}."
         finally:
+            self.last_turned_at = time.monotonic()
             # 着いても、上限で諦めても、読めなくても、打ち切られても終わりを伝える（体が首を動かしているのまま残らない）
             self._tell_neck("neck_ended")
 

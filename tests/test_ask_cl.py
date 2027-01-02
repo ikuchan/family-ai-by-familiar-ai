@@ -400,7 +400,7 @@ def test_a_slow_cl_does_not_hold_the_t_loop(monkeypatch):
         await asyncio.sleep(60)
 
     t = Tonic.__new__(Tonic)
-    t._task = t._cl_task = None
+    t._task = t._cl_task = t._home_task = None
     monkeypatch.setattr(t, "_maybe_poll_cl", slow)
 
     async def run():

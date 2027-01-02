@@ -27,6 +27,7 @@ from ..core.drive_autonomy import inner_voice_for, select_fired_axis
 from ..core.solitude import AXES, next_interval_minutes
 from ..drive_register import AiDrivers, load_drives, load_solitude, save_drives, save_solitude
 from ..mood_register import load_current_esteem, load_current_mood
+from ..poses import nearest_pose
 from . import (
     alarm_watch,
     music_watch,
@@ -142,6 +143,10 @@ def _names(names: set[str]) -> str:
     return "・".join(sorted(tag(n) for n in names)) or "（なし）"
 
 
+#: 首の向きを見る間隔（秒）。輪は毎秒ほど回るので、毎回はカメラに聞かない。
+_HOME_CHECK_SEC = 10.0
+
+
 class Tonic:
     """自律機構の常駐タスク。$P_T$ ごとに drive を進め、発火を QA へ積む。"""
 
@@ -177,6 +182,8 @@ class Tonic:
         self._cfg = drive_cfg or DriveConfig()
         self._task: asyncio.Task | None = None
         self._cl_task: asyncio.Task | None = None  # cl の返事を引く回（環-bj）
+        self._home_task: asyncio.Task | None = None  # 首を正面へ戻す回（知-m）
+        self._home_checked = float("-inf")
 
     def start(self) -> None:
         if self._task is None or self._task.done():
@@ -194,6 +201,10 @@ class Tonic:
             self._cl_task.cancel()
             await asyncio.gather(self._cl_task, return_exceptions=True)
             self._cl_task = None
+        if self._home_task is not None:
+            self._home_task.cancel()
+            await asyncio.gather(self._home_task, return_exceptions=True)
+            self._home_task = None
 
     def scan_presence(self) -> None:
         """顔ぶれの集合を見て、前回との差分を人の出入りとして QD へ積む。
@@ -452,6 +463,44 @@ class Tonic:
                     "サッカー：知らせ待ちに載せた試合を見守りから外せなかった（次の回にまた）"
                 )
             logger.info("サッカー：終わった %d 試合を知らせ待ちに載せた", len(told))
+
+    def _start_face_home(self, now: float) -> None:
+        """首を正面へ戻す回を、輪を待たせずに走らせる（着くまで数秒かかり、同じ輪のタイマーが遅れる）。前の回が続いていれば走らせない。"""
+        if now - self._home_checked < _HOME_CHECK_SEC:
+            return
+        if self._home_task is None or self._home_task.done():
+            self._home_checked = now
+            self._home_task = asyncio.create_task(self._face_home_quietly(now))
+
+    async def _face_home_quietly(self, now: float) -> None:
+        try:
+            await self._face_home(now)
+        except Exception:  # noqa: BLE001
+            logger.exception("首を正面へ戻せなかった（次の回にまた）")
+
+    async def _face_home(self, now: float) -> None:
+        """ふだんは正面を向く。正面を離れて `home_return_sec` たったら、黙って戻る（知-m・2027-01-02・本人）。
+
+        頼まれて向いたときも、見回りで向いたときも同じ。数えるのは最後に首を動かした時から。考えているあいだと、窓が開いて
+        いるあいだは待つ。起動してからまだ動かしていなければ、待たずに正面を向く。断られたら、同じ秒数だけ待ってまた試す。
+        """
+        agent = self._agent
+        cfg, camera = agent.config.camera, getattr(agent, "_camera", None)
+        home = next((p for p in agent._poses if p.name == cfg.home_pose), None)
+        if camera is None or home is None:
+            return
+        at = await camera.position()
+        if at is None:
+            return
+        if nearest_pose([home], at[0], at[1], cfg.pose_tolerance) is not None:
+            return
+        turned = camera.last_turned_at
+        if turned is not None and now - turned < cfg.home_return_sec:
+            return
+        sm = agent.paju_state
+        if not sm.is_head_idle() or sm.window_open_at(time.monotonic()):
+            return
+        logger.info("首を%sへ戻す：%s", home.name, await camera.move_to(home.pan, home.tilt))
 
     def _start_cl_poll(self, now: float) -> None:
         """cl の返事を引く回を、輪を待たせずに走らせる（口が遅いと、同じ輪のタイマーが遅れる）。前の回が続いていれば走らせない。
@@ -774,6 +823,7 @@ class Tonic:
                 # 試合の終わりを先回りの知らせより先に見る（載せた知らせを、知らせる頃合いならこの周のうちに知らせる）。
                 await self._maybe_poll_football(now)
                 self._start_cl_poll(now)
+                self._start_face_home(now)
                 await self._maybe_tell_prefetched()
                 await self._maybe_check_notes(now)
                 await self._maybe_check_schedule(now)
