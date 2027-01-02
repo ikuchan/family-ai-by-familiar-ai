@@ -318,7 +318,9 @@ def test_a_page_asked_again_gets_its_own_result():
 
         tool = DeferredFetchTool(read)
         tool.set_completion_sink(
-            lambda _u, text, *, failed=False, intent_id="": got.append((intent_id, text))
+            lambda _u, text, *, failed=False, intent_id="": got.append(
+                (intent_id, text.split("\n")[0])
+            )
         )
         for name in ("前", "後"):
             await tool.dispatch({"url": "https://example.com/", "_intent_id": name})

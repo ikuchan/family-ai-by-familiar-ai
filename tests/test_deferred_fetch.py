@@ -80,7 +80,9 @@ async def _delivered(page: str, *, ok: bool = True) -> str:
     tool.set_completion_sink(lambda url, result, *, failed=False: got.append(result))
     await tool.call("fetch_deferred", {"url": "https://example.com"})
     await asyncio.sleep(0)
-    return got[0]
+    return got[0].split("\n（このページはほとんど読めなかった", 1)[
+        0
+    ]  # 短い偽のページに付く文（知-ck）
 
 
 @pytest.mark.asyncio

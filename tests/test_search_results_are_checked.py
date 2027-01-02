@@ -251,7 +251,7 @@ def test_the_picked_page_is_read_and_delivered_with_the_list():
     text, failed = delivered[0]
     assert failed is False
     assert text.startswith(BRAVE) and "[読んだページ] https://b.example/yurai" in text
-    assert text.endswith(PAGE)
+    assert PAGE in text
 
 
 def _read(page: str) -> str:
@@ -261,7 +261,10 @@ def _read(page: str) -> str:
         Checked(BRAVE, read="https://b.example/yurai"),
     )
     asyncio.run(tool._run("霜降の由来", "brave_web_search", "brave"))
-    return delivered[0][0].split("[読んだページ] https://b.example/yurai\n", 1)[1]
+    page = delivered[0][0].split("[読んだページ] https://b.example/yurai\n", 1)[1]
+    return page.split("\n（このページはほとんど読めなかった", 1)[
+        0
+    ]  # 短い偽のページに付く文（知-ck）
 
 
 def test_links_and_images_keep_only_what_is_seen():
@@ -330,7 +333,9 @@ def test_an_unreadable_page_still_delivers_the_list():
         delivered: list = []
         t.set_completion_sink(lambda q, r, *, failed=False: delivered.append((r, failed)))
         asyncio.run(t._run("霜降の由来", "brave_web_search", "brave"))
-        assert delivered == [(BRAVE, False)]  # 失敗としては届けない
+        assert (
+            len(delivered) == 1 and delivered[0][0].startswith(BRAVE) and delivered[0][1] is False
+        )  # 失敗としては届けない
 
 
 def test_the_judge_is_told_the_tool_that_answered():

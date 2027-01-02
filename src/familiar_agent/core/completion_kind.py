@@ -6,7 +6,7 @@
 動作の鍵：`silent`（黙る）・`tell_light`（軽く伝える）・`reply_light`（軽く返す）・`talk_light`（軽く話しかける）・
 `reply_full`（考えて返す＝主LLM）・道具の名前（そのまま投げる）。
 
-失敗で特別に扱うのは 2 つだけ。「別の曲が鳴っている」（知-al）はかけ直し、検索の結果が空なら記憶か調べ直すかを Jev に聞く。
+失敗で特別に扱うのは 3 つだけ。頼まれて開いたページと人への頼みは、主LLM が続きを決める（知-ck）。「別の曲が鳴っている」（知-al）はかけ直し、検索の結果が空なら記憶か調べ直すかを Jev に聞く。
 ほかの失敗（使えない・見つからない・時間切れ・知らない文）は、どれも軽く伝える。道具ごとに言い回しが違うので、言い回しで
 細かく分けない。
 """
@@ -163,6 +163,9 @@ def kind_of(
     if failed:
         if "別の曲が鳴っている" in text:
             return "頼んだものと違うものになった", ("play_music",)
+        if action in ("fetch_deferred", "ask_cl") and origin != "情動":
+            # ページを開けなかった・人に頼めなかった（知-ck）。人に頼むか、ほかの結果から答えるかを主LLM が決める。
+            return "頼まれて開いたページか、頼んだ人が、うまくいかなかった", ("reply_full",)
         return "うまくいかなかった", ("tell_light",)
     if action == "search_deferred" and not text:
         return "検索の結果が 0 件", ("recall", "search_deferred")

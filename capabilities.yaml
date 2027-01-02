@@ -118,7 +118,7 @@ capabilities:
       Implemented in `view_change.py`, `occupancy_sensor.py` and `Agent._remember_view_change`.
     enabled_env: CAMERA_HOST
   - id: deferred_fetch
-    summary: Asynchronously fetch content from a URL and inject it on the next turn
+    summary: Asynchronously fetch content from a URL and inject it on the next turn (text only; a page that needs a real browser comes back almost empty, and `ask_cl` is then asked to read it)
     detail: >
       `fetch_deferred` is used for fire-and-forget URL fetching. The result is made available in the
       agent's workspace on the subsequent turn. Implemented in `tools/deferred_fetch.py`.

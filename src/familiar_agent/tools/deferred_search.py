@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from ..core.structured_ask import ask_yes_no
-from .page_text import FETCH_ALL, fit_page
+from .page_text import FETCH_ALL, fit_page, unread_note
 from ..core.redact import chars
 
 if TYPE_CHECKING:
@@ -332,15 +332,15 @@ class DeferredSearchTool:
         )
 
     async def _read_page(self, url: str) -> str:
-        """抜粋に答えが無かったときに読むページ（知-bm）。一覧に継ぐ文。読めなければ空（一覧だけ届ける）。"""
+        """抜粋に答えが無かったときに読むページ（知-bm）。一覧に継ぐ文。読めなければ、人に頼むよう添えた文だけ（知-ck）。"""
         try:
             r = await self._search_fn("fetch", {"url": url, "max_length": FETCH_ALL})
         except Exception:  # noqa: BLE001
             logger.warning("deferred search ページを読めなかった", exc_info=True)
-            return ""
+            return f"\n\n[読んだページ] {url}{unread_note(url, 0)}"
         if not r.ok:
             logger.warning("deferred search ページを読めなかった（%s）", chars(r.text))
-            return ""
+            return f"\n\n[読んだページ] {url}{unread_note(url, 0)}"
         page, seen = fit_page(r.text)
         # URL は出さない（固有名詞が入る・2026-11-02）
         logger.info(
@@ -349,7 +349,7 @@ class DeferredSearchTool:
             seen,
             len(page),
         )
-        return f"\n\n[読んだページ] {url}\n{page}"
+        return f"\n\n[読んだページ] {url}\n{page}{unread_note(url, seen)}"
 
     def drop(self, intent_ids: "list[str]") -> None:
         """返りを待つのをやめる。似た問いを「進行中」と断らず、同時に走れる数も空ける（出-eo 第 30 段）。

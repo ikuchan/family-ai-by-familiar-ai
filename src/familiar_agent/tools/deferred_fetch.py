@@ -9,7 +9,7 @@ import asyncio
 import logging
 from typing import Any, Awaitable, Callable
 
-from .page_text import FETCH_ALL, fit_page
+from .page_text import FETCH_ALL, fit_page, unread_note
 from ..core.redact import chars
 
 logger = logging.getLogger(__name__)
@@ -137,7 +137,7 @@ class DeferredFetchTool:
             if not r.ok:
                 # 取得の道具に代わりは無い。生の文はログにだけ（出-o）。
                 logger.warning("deferred fetch の道具が使えなかった（%s）", chars(r.text))
-                _msg = f"「{url}」は取得の道具が使えず失敗した"
+                _msg = f"「{url}」は取得の道具が使えず失敗した{unread_note(url, 0)}"
                 if (
                     not self._deliver(url, _msg, failed=True, intent_id=intent_id)
                     and len(self._pending) < _MAX_PENDING
@@ -147,6 +147,7 @@ class DeferredFetchTool:
                     )
                 return
             result, seen = fit_page(r.text)
+            result += unread_note(url, seen)
             # URL は出さない（固有名詞が入る・2026-11-02）
             logger.info(
                 "deferred fetch ページを読んだ（%d 字・見える字 %d 字 → %d 字）",
@@ -163,7 +164,9 @@ class DeferredFetchTool:
                 )
         except asyncio.CancelledError:
             logger.warning("deferred fetch timed out after %ds", _FETCH_TIMEOUT_SEC)
-            _msg = f"取得がタイムアウトしました（{_FETCH_TIMEOUT_SEC}秒）: {url}"
+            _msg = (
+                f"取得がタイムアウトしました（{_FETCH_TIMEOUT_SEC}秒）: {url}{unread_note(url, 0)}"
+            )
             if (
                 not self._deliver(url, _msg, failed=True, intent_id=intent_id)
                 and len(self._pending) < _MAX_PENDING
@@ -179,7 +182,7 @@ class DeferredFetchTool:
             raise
         except Exception as exc:
             logger.warning("deferred fetch failed: %s", exc, exc_info=True)
-            _msg = f"取得中にエラーが発生しました: {exc}"
+            _msg = f"取得中にエラーが発生しました: {exc}{unread_note(url, 0)}"
             if (
                 not self._deliver(url, _msg, failed=True, intent_id=intent_id)
                 and len(self._pending) < _MAX_PENDING
