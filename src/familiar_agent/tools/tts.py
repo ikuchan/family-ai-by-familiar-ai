@@ -587,11 +587,60 @@ class TTSTool:
                         os.unlink(tmp_path)
 
     async def voice_for_device(self, text: str) -> AsyncGenerator[bytes, None]:
+        """端末へ送る返事の声。家と同じく、Gemini で話せなければ控え（SBV2）で作る（出-fj・本人の選択 2027-01-02）。
+
+        途中まで話した声は、控えで言い直さない。控えでも作れなければ、Gemini の失敗を呼び手へ投げる（字だけ届く）。
+        """
+        spoke = False
+        failed: "Exception | None" = None
+        try:
+            async with contextlib.aclosing(self._gemini_for_device(text)) as voices:
+                async for chunk in voices:
+                    spoke = True
+                    yield chunk
+        except Exception as e:  # noqa: BLE001
+            failed = e
+        if not spoke and self._wakes_spare() and self._clean_for_speech(text):
+            try:
+                async with contextlib.aclosing(self._spare_for_device(text)) as voices:
+                    async for chunk in voices:
+                        yield chunk
+                return
+            except Exception as e:  # noqa: BLE001
+                logger.warning("TTS: 端末への声を控えでも作れなかった（%s）", type(e).__name__)
+        if failed is not None:
+            raise failed
+
+    async def _spare_for_device(self, text: str) -> AsyncGenerator[bytes, None]:
+        """控えの声を、端末へ送る生の音で返す。起きる途中なら、先に空の音（溜めずに流す合図）と、待ってほしいという録音を返す。"""
+        from ..core.voice_rules import split_for_speech
+        from ..io.device_link import wav_pcm
+
+        text = self._clean_for_speech(text)
+        if await asyncio.to_thread(_spare_is_waking, self.sbv2_url):
+            yield b""
+            yield await asyncio.to_thread(wav_pcm, str(_SPARE_WAKING_WAV), _SPARE_WAKING_WAV.name)
+        made = 0
+        for part in split_for_speech(text):
+            # 1 つ作れなくても、残りは話す（家の `_say_parts` と同じ）
+            try:
+                wav = await self._synth_sbv2(part)
+                pcm = await asyncio.to_thread(wav_pcm, io.BytesIO(wav), "控えの声")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("TTS: 控えの声の 1 つを作れなかった（%s）", type(e).__name__)
+                continue
+            if pcm:
+                made += 1
+                yield pcm
+        if not made:
+            raise OSError("控えから音が返らなかった")
+        logger.info("TTS: 端末への声を控え（sbv2）で作った（%d 字）", len(text))
+
+    async def _gemini_for_device(self, text: str) -> AsyncGenerator[bytes, None]:
         """端末へ送る返事の声（端-c c5・案 A・本人の決定 2026-12-12）。家と同じ字の整え方と同じ合成で、鳴らさずに生の音
         （`GEMINI_RATE`・16 bit・1 ch）を届いたそばから返す。
 
-        声が家と同じことがいちばん大事なので、家の声が Gemini でなければ作らない。Gemini が答えなければ何も返さない（家も
-        黙る・控えは置いていない）。合成の失敗は呼び手（端末の口）へ投げる。家の声の錠は取らない（家では鳴らさない）。
+        声が家と同じことがいちばん大事なので、家の声が Gemini でなければ作らない。合成の失敗は呼び手へ投げる。家の声の錠は取らない（家では鳴らさない）。
         WAV で届いたら、家と同じく全部そろえてから 1 つの WAV として読み、24 kHz でなければ送らない（違う高さに聞こえる）。
         声にした字は家の声の見張りに覚えさせない（見張りは家が話しているあいだいちばん新しい声とだけ比べるので、端末の声で
         上書きすると、家自身の声のかけらを人の言葉と取り違える）。
@@ -692,8 +741,8 @@ class TTSTool:
                             items.put((blob.data, str(blob.mime_type or "")))
                 items.put(None)
             except Exception as e:  # noqa: BLE001
-                # 家の声（`stop` の無い道）が回数切れで断られたら、控えを起こす（環-by）。端末への声は控えを使わない。
-                if stop is None and self._wakes_spare() and _refused_for_quota(e):
+                # 回数切れで断られたら、控えを起こす（環-by。端末への声も同じ・出-fj）。
+                if self._wakes_spare() and _refused_for_quota(e):
                     with contextlib.suppress(Exception):
                         _wake_spare()
                 items.put(e)

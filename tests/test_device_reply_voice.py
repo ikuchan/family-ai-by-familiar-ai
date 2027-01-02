@@ -200,6 +200,25 @@ def test_an_empty_reply_gets_no_voice():
     assert synth.texts == []
 
 
+def test_an_empty_first_sound_means_send_it_as_it_comes():
+    """控えの声を起こすあいだの「少し待ってね」は、縮めて送る設定でも、溜めずにすぐ流す（出-fj）。"""
+
+    async def waking(text):
+        yield b""
+        yield CHUNKS[0]
+        yield CHUNKS[0]
+
+    async def body(link, session, url):
+        ws = await _connect(session, url, "small")
+        link.send("tab", "say", {"text": "晴れです", "display": "晴れです"})
+        link.send("tab", "closed", {})
+        return await _frames(ws)
+
+    got = _run(body, waking)
+    assert _kinds(got) == ["say", "voice", "bytes", "bytes", "voice_end", "closed"]
+    assert got[1]["format"] == "pcm_s16le"
+
+
 def test_a_failing_synth_does_not_stop_the_link():
     async def broken(text):
         raise RuntimeError("合成が落ちた")

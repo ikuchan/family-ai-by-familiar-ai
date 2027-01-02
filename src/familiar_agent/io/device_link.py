@@ -41,6 +41,7 @@ import ipaddress
 import json
 import logging
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any, AsyncGenerator, Awaitable, Callable, Coroutine
 
@@ -123,33 +124,38 @@ _ALLOWED = (ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_network("100.64.0.
 _NO_KEY = b"\0" * KEY_MIN  # 組の無い名前と比べる字（名前の有る無しで、比べる長さを変えない）
 
 
-def recorded_pcm(name: str) -> bytes:
-    """作り置きの録音 `sounds/<name>.wav`（いまの声の版・出-bv）を、端末へ送る生の音（24 kHz・16 bit・1 ch）にする。
+def wav_pcm(source: "str | BytesIO", name: str) -> bytes:
+    """WAV（16 bit）を、端末へ送る生の音（24 kHz・16 bit・1 ch）にする。読めなければ空。`name` はログ用。
 
-    録音が無い・読めなければ空（声を送らず、字だけ届く）。速さが違う録音（SBV2 の 44.1 kHz）は線形に補って直す。
+    速さが違う音（SBV2 の 44.1 kHz）は線形に補って直す。
     """
     import wave
 
     import numpy as np
 
-    from ..core.reaction_cue import voiced
-
-    path = voiced(Path(__file__).resolve().parent.parent / "sounds" / f"{name}.wav")
     try:
-        with wave.open(str(path), "rb") as w:
+        with wave.open(source, "rb") as w:
             rate, channels, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
             frames = w.readframes(w.getnframes())
     except (OSError, EOFError, wave.Error):
-        logger.warning("device-link 録音を読めなかった：%s", path.name)
+        logger.warning("device-link 録音を読めなかった：%s", name)
         return b""
     if width != 2 or not frames:
-        logger.warning("device-link 録音の形が違う：%s", path.name)
+        logger.warning("device-link 録音の形が違う：%s", name)
         return b""
     data = np.frombuffer(frames, dtype="<i2").reshape(-1, channels).mean(axis=1)
     if rate != PCM_RATE:
         n = int(round(len(data) * PCM_RATE / rate))
         data = np.interp(np.linspace(0, len(data) - 1, n), np.arange(len(data)), data)
     return np.clip(np.round(data), -32768, 32767).astype("<i2").tobytes()
+
+
+def recorded_pcm(name: str) -> bytes:
+    """作り置きの録音 `sounds/<name>.wav`（いまの声の版・出-bv）を、端末へ送る生の音にする。無ければ空（字だけ届く）。"""
+    from ..core.reaction_cue import voiced
+
+    path = voiced(Path(__file__).resolve().parent.parent / "sounds" / f"{name}.wav")
+    return wav_pcm(str(path), path.name)
 
 
 async def _recorded_chunks(name: str) -> AsyncGenerator[bytes, None]:
@@ -404,7 +410,7 @@ class DeviceLink:
     ) -> None:
         """返事の声を作って送る：`voice`（形式）→ 音 → `voice_end`（秒）。音が 1 つも無ければ何も送らない。
 
-        生のままは届いたそばから流す。縮めるのは全部そろってから 1 つにまとめ、縮められなければ生のまま送る。`voice` を
+        生のままは届いたそばから流す（始めに空の音が来たら、縮める頼みでも流す）。縮めるのは全部そろってから 1 つにまとめ、縮められなければ生のまま送る。`voice` を
         送り始めたら、途中で止まっても、やめられても、必ず `voice_end` を送る（端末が待ち続けない）。秒は送った（縮めるなら、
         縮める前の）生の音のぶん。
         """
@@ -423,6 +429,8 @@ class DeviceLink:
                 async with contextlib.aclosing(source) as voices:
                     async for chunk in voices:
                         if not chunk:
+                            # まだ溜めていなければ、ここからは溜めずに流す（控えを起こすあいだの録音・出-fj）
+                            small = bool(kept)
                             continue
                         if small:
                             kept.append(chunk)

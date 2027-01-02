@@ -7,7 +7,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import queue
 import time
+import wave
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -199,16 +202,84 @@ def test_the_log_does_not_carry_the_reply(home, caplog):
     assert "ないしょ" not in caplog.text
 
 
-def test_the_phone_does_not_wake_the_home_voice(home):
-    """端末への声は家の Gemini の声だけで作る（端-c c5）。控えを起こしても使わない。"""
+def _wav(seconds: float = 0.5, rate: int = 44100) -> bytes:
+    """控えが返す形の音（44.1 kHz）。"""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x10\x00" * int(rate * seconds))
+    return buf.getvalue()
+
+
+def _phone(home, monkeypatch, text: str = "晴れです。", tool=None, bad=None) -> list[bytes]:
+    """端末への声を、終わりまで受け取る。`bad` は、2 つめのかたまりを作るときの失敗（例外か、返る音）。"""
+
+    async def post(_self, part):
+        if not home.alive:
+            raise OSError("つながらない")
+        home.spoken.append(part)
+        if bad is not None and len(home.spoken) == 2:
+            if isinstance(bad, Exception):
+                raise bad
+            return bad
+        return _wav()
+
+    monkeypatch.setattr(tts.TTSTool, "_post_sbv2", post)
 
     async def scene():
-        async for _ in _tool().voice_for_device("晴れです。"):
-            pass
+        return [c async for c in (tool or _tool()).voice_for_device(text)]
 
-    with pytest.raises(RuntimeError):
-        asyncio.run(scene())
+    return asyncio.run(scene())
+
+
+def test_the_phone_hears_the_spare_too(home, monkeypatch):
+    """端末への声も、回数切れなら家と同じ控えで作る（出-fj・本人の選択）。待ってほしいという録音も、家でなく端末へ送る。"""
+    got = _phone(home, monkeypatch)
+    assert home.spawned == 1 and home.spoken == ["晴れです。"]
+    assert home.played == []  # 家では鳴らさない
+    assert got[0] == b""  # ここからは溜めずに流す合図
+    with wave.open(str(tts._SPARE_WAKING_WAV)) as w:
+        seconds = w.getnframes() / w.getframerate()
+    assert len(got[1]) / 48000 == pytest.approx(seconds, abs=0.01)
+    assert len(got[2]) / 48000 == pytest.approx(0.5, abs=0.01)  # 24 kHz に直っている
+    assert len(got) == 3
+
+
+def test_an_awake_spare_answers_the_phone_at_once(home, monkeypatch):
+    home.alive = True
+    assert len(_phone(home, monkeypatch)) == 1
+
+
+def test_a_long_answer_reaches_the_phone_in_parts(home, monkeypatch):
+    home.alive = True
+    text = "今日は晴れです。" * 30
+    got = _phone(home, monkeypatch, text)
+    assert len(got) == len(home.spoken) > 1 and "".join(home.spoken) == text
+
+
+@pytest.mark.parametrize("why", ["空きが無い", "控えを置かない", "1 分の枠"])
+def test_the_phone_gets_only_letters_when_the_spare_cannot_speak(home, monkeypatch, why):
+    """声がそろわなければ、いままでどおり失敗を端末の口へ伝える（字だけ届く）。"""
+    if why == "空きが無い":
+        home.ram = 1.0
+    if why == "1 分の枠":
+        home.error = RuntimeError("429 RESOURCE_EXHAUSTED generate_requests_per_model, limit: 10")
+    with pytest.raises(RuntimeError, match="RESOURCE_EXHAUSTED"):
+        _phone(home, monkeypatch, tool=_tool("" if why == "控えを置かない" else "sbv2"))
     assert home.spawned == 0
+
+
+def test_a_voice_cut_halfway_is_not_said_again_by_the_spare(home, monkeypatch):
+    home.alive = True
+    items: "queue.Queue[object]" = queue.Queue()
+    for x in ((b"\x01\x00", "audio/L16;rate=24000"), QUOTA):
+        items.put(x)
+    monkeypatch.setattr(tts.TTSTool, "_gemini_items", lambda *_a, **_k: items)
+    with pytest.raises(RuntimeError):
+        _phone(home, monkeypatch)
+    assert home.spoken == []
 
 
 def test_a_server_that_dies_while_loading_is_not_tried_every_time(home, monkeypatch):
@@ -315,3 +386,37 @@ def test_a_broken_recording_does_not_stop_the_reply(home, monkeypatch):
 
     monkeypatch.setattr(tts.TTSTool, "_play_paths", broken)
     assert _say(_tool()).startswith("Said:")
+
+
+def test_the_phone_hears_the_spare_when_gemini_goes_silent(home, monkeypatch):
+    """断られずに、音が届かないまま終わったときも、家と同じく控えで話す。"""
+    home.alive = True
+    items: "queue.Queue[object]" = queue.Queue()
+    items.put(None)
+    monkeypatch.setattr(tts.TTSTool, "_gemini_items", lambda *_a, **_k: items)
+    assert len(_phone(home, monkeypatch)) == 1
+
+
+@pytest.mark.parametrize("bad", [OSError("500"), _wav(0.0), b"broken"])
+def test_one_broken_part_does_not_cut_the_rest(home, monkeypatch, bad):
+    """1 つのかたまりが作れなくても、残りは話す（家と同じ）。空の音は「溜めずに流す合図」なので渡さない。"""
+    home.alive = True
+    got = _phone(home, monkeypatch, "今日は晴れです。" * 40, bad=bad)
+    assert len(home.spoken) > 2 and len(got) == len(home.spoken) - 1 and all(got)
+
+
+def test_an_unreadable_spare_voice_is_not_called_a_success(home, monkeypatch, caplog):
+    home.alive = True
+    monkeypatch.setattr(tts.TTSTool, "_synth_sbv2", lambda _s, _t: _broken("ないしょの話"))
+    with caplog.at_level("INFO"), pytest.raises(RuntimeError, match="RESOURCE_EXHAUSTED"):
+        asyncio.run(_drain(_tool().voice_for_device("ないしょの話です。")))
+    assert "控え（sbv2）で作った" not in caplog.text and "ないしょ" not in caplog.text
+
+
+async def _broken(message: str) -> bytes:
+    raise OSError(message)
+
+
+async def _drain(voices) -> None:
+    async for _ in voices:
+        pass

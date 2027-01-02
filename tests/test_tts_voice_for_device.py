@@ -4,7 +4,7 @@
 
 - 字の整え方は家と同じ（丸括弧のト書きを落とす・`_clean_for_speech`）。合成は家と同じ Gemini の逐次の受け取り（`_gemini_items`）。
 - 家では鳴らさない（`pw-play` を起こさない）。生の音を、届いたそばから返す。WAV で届いたら、中の音だけを返す。
-- 家と同じく、Gemini が答えなければ何も返さない（控えの声は家にも置いていない・2026-11-10 本人の決定）。
+- 控えの声を置いていなければ、Gemini が答えないとき何も返さない（控えの声は `test_the_spare_voice_wakes_on_quota`）。
 - 声にした字は、家の声の見張りに覚えさせない（家が話しているあいだ、見張りはいちばん新しい声とだけ比べるので、端末の声で
   上書きすると、家自身の声のかけらを人の言葉と取り違える）。
 - 家の声が Gemini でなければ、端末へは声を作らない（家と同じ声にできないので）。
@@ -78,7 +78,7 @@ def test_a_wav_answer_gives_only_its_sound(monkeypatch):
 
 
 def test_nothing_when_gemini_does_not_answer(monkeypatch):
-    """**反証の側**：Gemini が失敗したら何も返さない（家も黙る）。例外は呼び手（端末の口）が受ける。"""
+    """**反証の側**：Gemini が失敗したら何も返さない（控えの無い道具）。例外は呼び手（端末の口）が受ける。"""
     tool = _tool()
     monkeypatch.setattr(
         tool, "_gemini_items", lambda text, stop=None: _items(RuntimeError("落ちた"))
