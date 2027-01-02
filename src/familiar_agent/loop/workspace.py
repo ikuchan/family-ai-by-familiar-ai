@@ -403,11 +403,12 @@ def just_returned(req: Request, *, idx: "frozenset[int] | None" = None) -> str:
 
 def recent_chains(oif, n: int, *, before: "datetime | None" = None) -> "list[tuple[str, list]]":
     """直近 n 往復の起点と、各起点から継起をさかのぼった鎖（新しい順）。引くのは 1 度。`before` があれば、その時刻より前に
-    始まった往復だけ（窓の前のやりとり・2026-12-19）。"""
+    始まった往復だけで、読めなければ呼び手へ伝える（窓の前のやりとり・2026-12-19、記-ar）。"""
+    quiet = (Exception,) if before is None else ()
     if n <= 0:
         return []
     origins: list[str] = []
-    with contextlib.suppress(Exception):
+    with contextlib.suppress(*quiet):
         cut = (
             {} if before is None else {"before": before}
         )  # 区切りがあるときだけ渡す（口の古い偽物は n だけを取る）
@@ -415,10 +416,51 @@ def recent_chains(oif, n: int, *, before: "datetime | None" = None) -> "list[tup
     out: "list[tuple[str, list]]" = []
     for origin in origins:
         chain: list = []
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(*quiet):
             chain = list(oif.exchanges(origin))
         out.append((origin, chain))
     return out
+
+
+#: 窓の前のやりとりの見出し（記-ar）。
+BEFORE_WINDOW_HEADING = (
+    "[窓の前のやりとり（窓の会話が始まる前・人との言葉だけ・古い順。時刻は話したとき）]"
+)
+#: 窓の前を探す起点の数。見回りなど、言葉の無い起点も並ぶので、往復数より多く見る（本番 7 日で、30 分に最大 17 件）。
+_BEFORE_ORIGINS = 20
+
+
+def before_window(
+    oif, opened_at: datetime, n: int, max_age_sec: int, skip: "set[str]"
+) -> "tuple[str, frozenset[str]]":
+    """窓が開く前の、人の言葉にパジュが答えたやりとり n 往復ぶんの文と、行の id（記-ar）。
+
+    口でも人でも分けない。あいだの、答えなかった言葉とパジュから話しかけた声も載せるが、往復には数えない。`skip` はいまの
+    窓の会話の記録。
+    """
+    chains: "list[tuple[str, list]]" = []
+    turns = 0
+    for origin, chain in recent_chains(oif, _BEFORE_ORIGINS, before=opened_at):
+        if origin in skip:
+            continue
+        # 前のやりとりへはさかのぼらない。答えは、窓が開いたあとに言い終えたもの（別の口への答え）も載せる
+        rows = [r for r in chain if r.depth == 0 and r.obs_id not in skip]
+        chains.append((origin, rows))
+        roles = {r.role for r in rows if not _happened(r)}
+        turns += "起点" in roles and bool(roles & {"答え", "つなぎ"})
+        if turns >= n:
+            break
+    rows, text, _ids = render_recent(
+        oif,
+        chains,
+        len(chains),
+        max_age_sec=max_age_sec,
+        now=opened_at,
+        ago=False,  # 窓のあいだ使い回す文なので、「何分前」は書かない
+        heading=BEFORE_WINDOW_HEADING,
+        happened=False,
+    )
+    return text, frozenset(r.obs_id for r in rows if not _happened(r))
 
 
 def render_recent(
@@ -429,7 +471,7 @@ def render_recent(
     max_age_sec: int = 0,
     now: "datetime | None" = None,
     talk: bool = True,
-    until: "datetime | None" = None,
+    ago: bool = True,
     heading: str = "",
     happened: bool = True,
 ) -> "tuple[list, str, dict[str, str]]":
@@ -438,7 +480,7 @@ def render_recent(
     `talk` が偽なら [直近のやりとり] を出さず、[そのあいだに起きたこと] だけを文にする（窓の会話が代わりに載るとき・
     環-ar 段 B）。行と対応表はどちらでも同じ。
 
-    `until` があれば、その時刻より前の行だけを載せる（窓の前のやりとり・2026-12-19）。`heading` があれば、やりとりの見出しを
+    `ago` が偽なら、いまからの距離（「何分前」）を書かない（窓の前のやりとり・記-ar）。`heading` があれば、やりとりの見出しを
     それにする。`happened` が偽なら [そのあいだに起きたこと] を出さない。
 
     `max_age_sec`（0 で無し）より古い行は、起点でも鎖でさかのぼった行でも載せない（出-ae(2)）。
@@ -461,9 +503,6 @@ def render_recent(
         if len(kept) < len(rows):
             logger.info("直近: %d 秒より古い %d 行を外した", max_age_sec, len(rows) - len(kept))
         rows = kept
-    if until is not None:
-        # 時刻帯の無い行もあるので、すぐ上の floor と同じく timestamp どうしで比べる（混ぜて比べると TypeError）。
-        rows = [r for r in rows if r.when and r.when.timestamp() < until.timestamp()]
     if not rows:
         return [], "", {}
     rows.sort(key=lambda r: r.when.timestamp() if r.when else 0.0)
@@ -488,7 +527,7 @@ def render_recent(
         # 時刻のあとに、いまからの距離を添える（出-ds）。窓の会話の行には付けない（環-ar 段 D の写しを保つ）。
         # 時刻は家の時計で書く（W の書き換えが、いまより後の時刻の行を昨日の行と読む・出-ek）。
         local = r.when.astimezone(clock.local_tz()) if getattr(r.when, "tzinfo", None) else r.when
-        at = clock.ts_to_time(local) + clock.since(r.when, now)
+        at = clock.ts_to_time(local) + (clock.since(r.when, now) if ago else "")
         if r.role in ("答え", "つなぎ"):
             heard = to.get(r.obs_id) or []
             who = f"{me}（{'・'.join(heard)}へ）" if heard else me
@@ -575,6 +614,8 @@ class Workspace:
     window_ids: "frozenset[str]" = frozenset()
     #: 窓の会話の見出しと行（主LLM の system へ 1 つずつ置く・環-ar 段 D）。窓の外・行がまだ無ければ空。
     window_blocks: "tuple[str, ...]" = ()
+    #: 窓の前のやりとり（記-ar）に載った記録の id。渡した記録の番号をログに残すのに使う。
+    before_ids: "frozenset[str]" = frozenset()
     #: 記憶の申告（Jev が答える・記-r）の母数と照合に使う対応表＝**過去の記憶の列だけ**（出-n 4）。
     #: 直近の枠は無条件に載せたもので、大事／不要を申告させて根づきを動かす意味がない。
     verdict_map: "dict[str, str]" = field(default_factory=dict)
@@ -626,17 +667,21 @@ class Workspace:
     def set_window(self, talk) -> None:
         """窓の会話（`WindowTalk`・窓の外は None）を入れる（環-ar 段 B〜D）。
 
-        窓の中では、窓が開く前のやりとりが [直近のやりとり] ではなく記憶の列に出る（本人の決定ア）。その id でも記憶の
-        申告を受けられるよう、対応表を窓の見え方で組み直す（直近として外していた id が、記憶の列の id になる）。
+        窓の会話の前には、窓が開く前のやりとりを置く（記-ar）。そこに載らないもっと前のやりとりは記憶の列に出る。その id でも
+        記憶の申告を受けられるよう、対応表を窓の見え方で組み直す（直近として外していた id が、記憶の列の id になる）。
         """
         # 窓の会話の行にも、今日の予定の関係と、いまから見た日付を添える（W と別に渡るので・出-eg ⑦・出-ek）。
         # 1 つのいまで、行ごとに 1 度だけ書き換え、窓の会話の文は書き換えた行をつないで作る（`WindowTalk.render` と同じ形）。
         now = _local_now()
-        self.window_blocks = (
-            tuple(_as_of_now(b, self.date_max_days, now) for b in talk.blocks())
-            if talk is not None
-            else ()
-        )
+        blocks: "tuple[str, ...]" = ()
+        if talk is not None:
+            # 窓が開く前のやりとりを先に置く（記-ar）。どの AI も、この窓の会話を通して同じ文を読む。
+            before = (talk.before + "\n",) if talk.before else ()
+            blocks = (*before, *talk.blocks())
+            # 同じ行を、思い出したことの列に 2 回並べない。最終版は調べた中身を持つので、列に残す。
+            self.before_ids = talk.before_ids
+            self.memories = [r for r in self.memories if r.mi.obs_id not in self.before_ids]
+        self.window_blocks = tuple(_as_of_now(b, self.date_max_days, now) for b in blocks)
         self.window_talk = "\n".join(self.window_blocks) if talk is not None else None
         self.window_ids = frozenset(talk.ids) if talk is not None else frozenset()
         if talk is None:
@@ -696,6 +741,7 @@ class Workspace:
         if log_as:
             # 渡した W の記録の番号だけを残す（記-an 決定 (8)・家で思い出せなかったとき、正解が W に載っていたかを分けるため）。
             # 思い出した列と、直近の枠（窓の会話を含む）に分けて書く。言葉は出さない。
+            shown |= self.before_ids
             past_ids = [r.mi.obs_id for r in _shown(_fit_in(mems), self.req, shown) if r.mi.obs_id]
             logger.info(
                 "W の記録（%s）：思い出した %d 件 %s｜直近 %d 件 %s",

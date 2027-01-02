@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from familiar_agent.backends.jev import JevAnswer
-from familiar_agent.loop.arbiter import BEFORE_WINDOW_HEADING
+from familiar_agent.loop.workspace import BEFORE_WINDOW_HEADING
 from tests._arbiter_fakes import decide
 
 
@@ -125,9 +125,9 @@ def test_the_judge_reads_what_jev_read_the_talk_before_the_window_and_the_hold()
     _run(
         _LIGHT,
         w,
-        workspace_ctx="[窓の会話（20:27:54 から）]\n- 20:27:54 パパ：もう書いてあるわ\n\n"
+        workspace_ctx=f"{BEFORE_WINDOW_HEADING}\n- 20:20:00 パジュ：朝9時が重なっています\n\n"
+        "[窓の会話（20:27:54 から）]\n- 20:27:54 パパ：もう書いてあるわ\n\n"
         "[思い出したこと]\n- 10/18 フットサルの予定",
-        before_window=lambda: f"{BEFORE_WINDOW_HEADING}\n- 20:20:00 パジュ：朝9時が重なっています",
         mood_ctx="快 0.17・不快 0.10（ふだんの幅 快 0.08〜0.17）",
         hold_now="0.50",
         quiet_line="掌握 0.45",
@@ -265,13 +265,15 @@ def test_the_judge_is_told_it_can_stay_quiet_by_mood():
     assert "「判定：気分で黙る」" in _judge_call(w).kwargs["system"]
 
 
-def test_a_failure_while_building_the_judge_prompt_replies():
-    """判定の文を組む所（W を組み直し、DB を読む）で失敗しても、調停は落ちずに返す（見直しの指摘）。"""
+def test_a_failure_while_building_the_judge_prompt_replies(monkeypatch):
+    """判定の文を組む所（W を組み直す）で失敗しても、調停は落ちずに返す（見直しの指摘）。"""
+    from familiar_agent.loop import arbiter
 
-    def broken() -> str:
-        raise RuntimeError("DB が読めない")
+    def broken(*a) -> str:
+        raise RuntimeError("組めない")
 
-    d = _run(_LIGHT, _writer(judge="判定：黙る"), before_window=broken)
+    monkeypatch.setattr(arbiter, "_silence_prompt", broken)
+    d = _run(_LIGHT, _writer(judge="判定：黙る"))
     assert (d.branch, d.text) == ("light", "うん、いいよ。")
 
 

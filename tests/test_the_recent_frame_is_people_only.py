@@ -107,8 +107,8 @@ def test_ids_from_both_frames_are_in_the_map():
 # ── 窓の前のやりとり（返すか黙るかの判定・2026-12-19 本人）──────────────────────
 
 
-def test_the_talk_before_the_window_keeps_only_rows_before_it_under_its_own_heading():
-    """窓の前のやりとりは、窓が開いた時刻より前の行だけを、渡された見出しで載せる。窓の中の行は窓の会話の側に載る。"""
+def test_the_talk_before_the_window_has_its_own_heading_and_no_distance():
+    """窓の前のやりとりは、渡された見出しで、「何分前」を書かずに載せる。"""
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
     from unittest.mock import MagicMock
@@ -134,45 +134,16 @@ def test_the_talk_before_the_window_keeps_only_rows_before_it_under_its_own_head
     rows = [
         row("a", "起点", "予定を見て", 120),
         row("b", "答え", "自分が答えた：朝9時が重なっています", 100),
-        row("c", "起点", "もう書いてあるわ", -5),  # 窓の中の行
     ]
     _, text, _ = workspace.render_recent(
-        oif, [("a", rows)], 3, now=opened, until=opened, heading="[窓の前]"
+        oif, [("a", rows)], 3, now=opened, ago=False, heading="[窓の前]"
     )
     assert text.startswith("[窓の前]\n")
     assert "朝9時が重なっています" in text and "予定を見て" in text
-    assert "もう書いてあるわ" not in text  # **反証の側**：窓の中の行は載せない
-    # **反証の側**：区切りが無ければ、いまどおり全部の行を、いつもの見出しで載せる
+    assert "分前" not in text
+    # **反証の側**：渡さなければ、いまどおり、いつもの見出しと「何分前」で載せる
     _, plain, _ = workspace.render_recent(oif, [("a", rows)], 3, now=opened)
-    assert "もう書いてあるわ" in plain and plain.startswith("[直近のやりとり")
-
-
-def test_the_talk_before_the_window_also_cuts_rows_without_a_time_zone():
-    """**反証の側**：時刻帯の無い行でも区切れる（混ぜて比べると TypeError になり、呼び手が握りつぶして常に空になる）。"""
-    from datetime import datetime, timedelta, timezone
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock
-
-    from familiar_agent.io.oif import OIF
-    from familiar_agent.loop import workspace
-
-    opened = datetime(2026, 12, 19, 11, 27, 54, tzinfo=timezone.utc)
-    naive = opened.replace(tzinfo=None)
-    mem = MagicMock()
-    mem.voices_of = MagicMock(return_value={})
-    mem.exchange_roles_of = MagicMock(return_value={})
-    oif = OIF(mem, names=lambda: ["パジュ"])
-    rows = [
-        SimpleNamespace(
-            obs_id="a",
-            role="起点",
-            content="予定を見て",
-            when=naive - timedelta(seconds=60),
-            direction="発話",
-        )
-    ]
-    _, text, _ = workspace.render_recent(oif, [("a", rows)], 3, until=opened, heading="[窓の前]")
-    assert "予定を見て" in text
+    assert "分前" in plain and plain.startswith("[直近のやりとり")
 
 
 def test_without_happenings_a_blank_line_in_a_record_keeps_the_newest_lines():

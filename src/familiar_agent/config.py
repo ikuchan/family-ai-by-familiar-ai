@@ -483,6 +483,10 @@ class MemoryConfig:
     recent_exchanges_max_sec: int = field(
         default_factory=lambda: int(_resolve_setting("MemoryConfig.recent_exchanges_max_sec", 300))
     )
+    # 窓が開く前のやりとり（記-ar・2027-01-02 本人の決定 A）。口（家・端末）と人で分けず、この往復数と時間（秒）まで、
+    # 窓の会話の前に置く。Jev・軽量LLM・主LLM・発話前の検査が同じ文を読む。
+    before_window_turns: int = 3
+    before_window_max_sec: int = 1800
     # W の日付を「3日後」のように、いまから見た言い方にする上限（日・0 で書き換えない）。これより離れた日付はもとのまま
     # （出-ek・2026-12-07 本人の決定ア。31 は仮）。
     relative_date_max_days: int = 31

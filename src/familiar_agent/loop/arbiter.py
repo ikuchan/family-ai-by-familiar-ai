@@ -565,10 +565,6 @@ class ArbiterInput:
     recent_ctx: str = ""
     #: 窓の会話の全部（環-ar 段 C）。書き手の文で、起点の言葉のすぐ前に置く。窓の外・行がまだ無ければ空。
     window_ctx: str = ""
-    #: 窓が開く前のやりとり（見出し `BEFORE_WINDOW_HEADING` つき・人との言葉だけ）を組む口。返すか黙るかの判定を走らせるとき
-    #: だけ呼ぶ（DB を読むので・2026-12-19・窓が開いた直後の言葉は、窓の前のパジュの言葉への返事のことがある）。窓の外・行が
-    #: 無ければ空を返す。
-    before_window: "Callable[[], str] | None" = None
     #: 発話の調停が Jev へ送った状態（調停が自分で入れる）。返すか黙るかの判定は、これを組み直さずに読む。空なら組む。
     jev_state: str = ""
     #: パジュ用のスキルの候補（`skills/`・環-au）と、すでに載せているものの名前（窓の中なら窓が閉じるまで）。
@@ -2017,8 +2013,6 @@ def _text_field(inp: ArbiterInput) -> str:
     return "text_talk" if inp.talking else "text_self"
 
 
-#: 窓の前のやりとりの見出し（返すか黙るかの判定・2026-12-19）。
-BEFORE_WINDOW_HEADING = "[窓の前のやりとり（窓が開く前・人との言葉だけ・古い順）]"
 #: 返すか黙るかを先に決めさせる軽量LLM の一言（出-db 段 E・本人の決定イ：軽く返す・聞き返すだけ）。
 _SILENCE_JUDGED = frozenset({"reply_light", "ask_back"})
 #: 名前で呼ばれたのに崩れて聞こえた言葉への聞き返しで、書き手に渡すこと（2026-12-07・本人の決定ア）。
@@ -2110,21 +2104,13 @@ def _silence_timeout_of(arbiter: "Arbiter") -> float:
 
 
 def _silence_prompt(arbiter: "Arbiter", inp: ArbiterInput) -> str:
-    """返すか黙るかに渡す文。調停の Jev と同じ状態に、窓の前のやりとりと、いまの掌握と沈んで黙る線を足す（2026-12-19、
-    2026-12-20 本人）。
-
-    窓の前のやりとりは、窓の会話の見出しの前に置く（古い順に読める）。窓の会話が無ければ状態の後ろに置く。
-    """
+    """返すか黙るかに渡す文。調停の Jev と同じ状態（窓の前のやりとりも入っている・記-ar）に、いまの掌握と沈んで黙る線を足す
+    （2026-12-19、2026-12-20 本人）。"""
     state = inp.jev_state or arbiter._jev_state(inp, "発話")
-    before = inp.before_window() if inp.before_window is not None else ""
     if state is None:
         # Jev の W が長すぎるときの予備：書き手の W には窓の会話が載らないので、窓の会話（無ければ直近）を足す。
         talk = inp.window_ctx or inp.recent_ctx
         state = arbiter._state(inp) + (f"\n\n[窓の会話（古い順）]\n{talk}" if talk else "")
-    if before:
-        block = f"{before}\n\n"
-        at = state.find("[窓の会話")
-        state = state[:at] + block + state[at:] if at >= 0 else f"{state}\n\n{block.rstrip()}"
     # 快や不快の数字は見せない。見せると、線の近くで誤り、不快が高いだけで無言で黙った（2026-12-20 の試し・決定 157）。
     hold = inp.hold_now or "測れていない"
     line = inp.quiet_line.removeprefix("掌握 ") or "測れていない"

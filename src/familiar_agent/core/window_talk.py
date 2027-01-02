@@ -63,6 +63,10 @@ class WindowTalk:
     session: int
     opened_at: datetime
     lines: list[str] = field(default_factory=list)
+    #: 窓が開く前のやりとり（記-ar・見出しつきの文）と、その行の記録の id。最初に要るときに 1 度だけ引き、書き換えない（主LLM の
+    #: キャッシュは前方一致）。まだ引いていなければ None、無ければ空。
+    before: "str | None" = None
+    before_ids: "frozenset[str]" = frozenset()
     #: この窓の、いま生きている最終版の id（段 E：窓の中の次の最終版が改訂で畳む）。
     final_id: str = ""
     #: 窓の最終版を書く背景の仕事の最後（段 E）。次の最終版はこれが済んでから書く（同じものを二度畳まない）。
