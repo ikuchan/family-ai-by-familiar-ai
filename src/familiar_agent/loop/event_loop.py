@@ -75,7 +75,14 @@ from ..core.heard import HEARD_DIRECTION
 from ..core.inner_state import asks_mood
 from ..io.oif import MI, Recalled
 from ..person_memory_manager import AGENT_SELF_ID, DEFAULT_PERSON_ID
-from .speech_check import ARRIVED_CHARS, PAST_CHARS, facts_ctx, fit_arrived, past_rows
+from .speech_check import (
+    ARRIVED_CHARS,
+    PAST_CHARS,
+    call_names_in,
+    facts_ctx,
+    fit_arrived,
+    past_rows,
+)
 from ..core.wake_window import WakeWindow
 from ..core.window_talk import Turn, WindowTalk, result_text as _talk_result
 from ..backends.types import system_text
@@ -6317,6 +6324,17 @@ class InformationProcessing:
             schedule=self._req.schedule_block,
             common=self._req.from_knowledge,
             mood=_mood_ctx() if self._mood_asked() else "",
+            names=call_names_in(
+                "\n".join(
+                    [self._req.schedule_block]
+                    + [
+                        k.result or ""
+                        for k in self._req.lookups
+                        if _action_family(k.action) == "family_schedule"
+                    ]
+                ),
+                str(getattr(self._agent, "_family_md", "") or ""),
+            ),
         )
 
     def _arrived(self, memories: "list[Recalled]") -> "list[str]":

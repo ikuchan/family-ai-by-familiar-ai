@@ -15,6 +15,9 @@
 
 from __future__ import annotations
 
+from ..core.parsing import parse_family_md
+from ..core.speaker_claim import aliases_of, call_name_of
+
 # 規則 `memory-evidence-confidence` が「仮説として扱う」と定める境目。
 CONF_UNCERTAIN = 0.55
 
@@ -34,6 +37,8 @@ _ARRIVED_HEAD = "この求めで届いた結果（{n}件・これも根拠）：
 #: 機器の知らせ（タイマー・アラームなど）は外から届いた事実で、知らせる返事の根拠なので「これも根拠」と書く（本人の決定ア）。
 #: 見出しの言葉を変えても Jev の判定は変わらなかった（jev-1.14.0・人が言った予定の言い返しと、アラームの知らせ・4 回）。
 _SCHEDULE_HEAD = "作業状態にいつも載る家族の予定（これも根拠）："
+#: 予定表の名前と呼び名の結び付き（出-fq）。無いと、予定どおりの「パパの予定は」を「知らないことを言っている」と差し戻した。
+_NAMES_HEAD = "予定表の名前と、家での呼び名（これも根拠）："
 _ASKED_HEAD = "この求めの頼み（人が言ったこと・根拠ではない）："
 _DEVICE_HEAD = "この求めのきっかけ（機器からの知らせ・これも根拠）："
 #: 名前は `me_name`（ME.md の呼び名の先頭・無ければ「わたし」）から差し込む（記-x の続き・2026-11-03・本人の決定）。
@@ -69,6 +74,26 @@ _KNOWN_LINE = (
 )
 
 
+def call_names_in(calendar: str, family_md: str) -> str:
+    """予定に名前が出ている家族の「名前＝呼び名」（出-fq・2027-01-02・本人の決定）。無ければ空。
+
+    渡すのは名前が出ている人の分だけで、`FAMILY.md` の紹介文は渡さない。2 人に当たる言い方は、だれか決まらないので落とす。
+    """
+    owners: dict[str, set[str]] = {}
+    for m in parse_family_md(family_md):
+        for v in aliases_of(m):
+            owners.setdefault(v, set()).add(call_name_of(m))
+    out: list[str] = []
+    # 長い言い方から当て、当たった所は消す（「はなこ」の中の「はな」を、別の人の名前と読まない）
+    for v in sorted(owners, key=len, reverse=True):
+        if v not in calendar:
+            continue
+        calendar = calendar.replace(v, "\n")
+        if len(owners[v]) == 1 and v not in owners[v]:
+            out.append(f"{v}＝{next(iter(owners[v]))}")
+    return "、".join(out)
+
+
 def facts_ctx(
     *,
     saw: bool,
@@ -83,6 +108,7 @@ def facts_ctx(
     schedule: str = "",
     common: bool = False,
     mood: str = "",
+    names: str = "",
 ) -> str:
     """この反復でループが知っていることを、そのまま並べる。
 
@@ -111,6 +137,8 @@ def facts_ctx(
     答えた予定を「根拠が無い」と 3 回差し戻した（2027-01-01 13:49・知-ci）。
 
     `mood` は、気分を聞かれた回の、いまの気分の数字とふだんの幅（出-fn）。
+
+    `names` は、予定に出ている名前と呼び名の結び付き（`call_names_in`・出-fq）。
 
     `common` は、だれでも知っていて変わらないことに答える回か（`Request.from_knowledge`）。
     """
@@ -154,6 +182,7 @@ def facts_ctx(
     else:
         arrived_line = ""
     schedule_line = f"\n{_SCHEDULE_HEAD}\n{schedule}" if schedule else ""
+    names_line = f"\n{_NAMES_HEAD}{names}" if names else ""
     mood_line = (
         f"\nあなたのいまの気分（1 が最大。10 のうちいくつかに直して言ってよい。快＝楽しさ、不快＝嫌な感じ、高ぶり＝気持ちの高ぶり、掌握＝自信）：{mood}"
         if mood
@@ -161,7 +190,7 @@ def facts_ctx(
     )
     return (
         f"[この反復で分かっていること]\n見たか：{seen_line}\n画像を受け取った：{pic}\n"
-        f"作業状態に並んだ記憶：{mem}\n{leaned_line}{mood_line}{schedule_line}{asked_line}{arrived_line}"
+        f"作業状態に並んだ記憶：{mem}\n{leaned_line}{mood_line}{schedule_line}{names_line}{asked_line}{arrived_line}"
         f"{_KNOWN_LINE if common else ''}"
     )
 
